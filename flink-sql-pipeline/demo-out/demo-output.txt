@@ -76,11 +76,11 @@ node 8  parallelism=2  bh_sink[5]: Writer  factory=SinkWriterOperatorFactory  ch
 5 -> 8  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
 ---- stage8
 vertices=2  checkpointInterval=30000 ms  checkpointMode=EXACTLY_ONCE
-JobVertex [c27dcf7b] "GroupAggregate[4] -> bh_sink[5]: Writer"  parallelism=2  slotSharingGroup=be0e18d62236ff180162a02c01646c02
+JobVertex [c27dcf7b] "GroupAggregate[4] -> bh_sink[5]: Writer"  parallelism=2  slotSharingGroup=a6269c381a9014b3b402cde21eb30adf
     input <- Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2] [cbc357cc]  distribution=ALL_TO_ALL
     chain: head=GroupAggregate[4] (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
            chained: bh_sink[5]: Writer (chainIndex=2) factory=SinkWriterOperatorFactory
-JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2]"  parallelism=1  slotSharingGroup=be0e18d62236ff180162a02c01646c02
+JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2]"  parallelism=1  slotSharingGroup=a6269c381a9014b3b402cde21eb30adf
     chain: head=Source: Collection Source (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
            chained: *anonymous_datastream_source$1*[1] (chainIndex=2) factory=SimpleOperatorFactory
            chained: Calc[2] (chainIndex=3) factory=CodeGenOperatorFactory
@@ -95,7 +95,7 @@ await() returned: the bounded job has finished.
 #### END caseA
 #### BEGIN caseB
 ---- sql
--- 简单作业：源表 -> 过滤 -> blackhole sink（整条链可以合并）
+-- 简单作业：源表 -> 过滤 -> blackhole sink（sink writer 不能并入以 legacy source 为链头的链）
 INSERT INTO bh_sink2
 SELECT category, product, sales FROM sales_src WHERE sales > 15
 ---- stage1
@@ -153,10 +153,10 @@ node 26  parallelism=1  bh_sink2[18]: Writer  factory=SinkWriterOperatorFactory 
 24 -> 26  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
 ---- stage8
 vertices=2  checkpointInterval=30000 ms  checkpointMode=EXACTLY_ONCE
-JobVertex [306d8342] "bh_sink2[18]: Writer"  parallelism=1  slotSharingGroup=e1784897f564d243c26d82127acdfa66
+JobVertex [306d8342] "bh_sink2[18]: Writer"  parallelism=1  slotSharingGroup=c3c9e050061bdceac6c9760db180af94
     input <- Source: Collection Source -> *anonymous_datastream_source$1*[16] -> Calc[17] [cbc357cc]  distribution=POINTWISE
     chain: head=bh_sink2[18]: Writer (chainIndex=1, chainStart=true, chainEnd=true) factory=SinkWriterOperatorFactory
-JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[16] -> Calc[17]"  parallelism=1  slotSharingGroup=e1784897f564d243c26d82127acdfa66
+JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[16] -> Calc[17]"  parallelism=1  slotSharingGroup=c3c9e050061bdceac6c9760db180af94
     chain: head=Source: Collection Source (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
            chained: *anonymous_datastream_source$1*[16] (chainIndex=2) factory=SimpleOperatorFactory
            chained: Calc[17] (chainIndex=3) factory=CodeGenOperatorFactory
@@ -167,6 +167,14 @@ JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$
 EXPLAIN PLAN FOR INSERT INTO bh_sink
 SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src WHERE sales > 15 GROUP BY category
 ---- explain_executeSql
+TableResult: resolved schema [result]
+row 1: field result has 20 lines, first 6 shown:
+  == Abstract Syntax Tree ==
+  LogicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
+  +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+     +- LogicalProject(category=[$0], sales=[$2])
+        +- LogicalFilter(condition=[>($2, 15)])
+           +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
 ---- explainSql
 == Abstract Syntax Tree ==
 LogicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])

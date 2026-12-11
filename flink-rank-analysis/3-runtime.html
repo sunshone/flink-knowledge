@@ -43,7 +43,7 @@
     <tr><td>数据交换</td><td><code>Exchange(distribution=[hash[...]])</code></td><td>按分区键计算哈希，把同一个分区的记录发送到同一个并行实例。</td></tr>
     <tr><td>算子</td><td><!--SNIPPET:src:flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java:80-85-->
 <a class="src" href="../../repos/flink/flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java" title="flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java">KeyedProcessOperator.java:80-85</a>
-<!--/SNIPPET:src:flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java:80-85--></td><td>为每条记录设置当前键，然后调用 <code>userFunction.processElement</code>。</td></tr>
+<!--/SNIPPET:src:flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java:80-85--></td><td>调用方在调用 <code>processElement</code> 之前先通过 <code>setKeyContextElement1</code> 为每条记录设置当前键，算子自身只调用 <code>userFunction.processElement</code>。</td></tr>
     <tr><td>Function</td><td><code>AbstractTopNFunction</code> 及其子类</td><td>更新状态，产生变更消息。</td></tr>
     <tr><td>状态与缓存</td><td><code>MapState</code>、<code>ValueState</code>、堆内 <code>TopNBuffer</code></td><td>保存分区的数据，减少对状态的访问。</td></tr>
   </tbody>
@@ -59,7 +59,7 @@
   <li><b>构造时的检查。</b>流模式只接受 <code>ROW_NUMBER</code>。名次范围必须是 <code>ConstantRankRange</code> 或 <code>VariableRankRange</code>，前者记下起止名次，后者记上界所在列的下标。</li>
   <li><b>初始化。</b><code>open()</code> 编译排序键的比较器，为动态范围准备 <code>rankEndState</code>，并注册指标。</li>
   <li><b>确定名次上界。</b><code>initRankEnd</code> 对固定范围直接返回常量；对动态范围，它读取输入行中的上界，并把该分区第一次看到的取值保存到状态里。</li>
-  <li><b>输出消息。</b><code>collectInsert</code>、<code>collectUpdateBefore</code>、<code>collectUpdateAfter</code>、<code>collectDelete</code> 只输出名次在范围内的记录。需要输出序号时，用 <code>JoinedRowData</code> 把序号拼在输入行的末尾；否则直接复用输入行并修改它的 <code>RowKind</code>。<code>collectUpdateBefore</code> 只在 <code>generateUpdateBefore</code> 为真时输出 <code>-U</code>。</li>
+  <li><b>输出消息。</b><code>collectInsert</code>、<code>collectUpdateBefore</code>、<code>collectUpdateAfter</code>、<code>collectDelete</code> 各有两个重载：带 <code>rank</code> 参数的重载只输出名次在范围内的记录；不带 <code>rank</code> 的重载直接输出，是否在范围内由调用它的算法判断。需要输出序号时，用 <code>JoinedRowData</code> 把序号拼在输入行的末尾；否则直接复用输入行并修改它的 <code>RowKind</code>。<code>collectUpdateBefore</code> 只在 <code>generateUpdateBefore</code> 为真时输出 <code>-U</code>。</li>
 </ul>
 <p><code>generateUpdateBefore</code> 来自规划期：下游需要更新前的值时为真。案例 A、C、D、F 的输出里带有 <code>-U</code>，是因为实跑时使用的收集结果算子需要完整的变更流，规划器因此把 <code>generateUpdateBefore</code> 设为真。</p>
 
@@ -74,7 +74,7 @@
 </div>
 <figcaption><b>图 3-1</b> 五个 Function 的状态模型。Flink State 中的内容会进入 checkpoint，堆内结构在作业失败后需要重建。</figcaption>
 </figure>
-<p>三个处理 Top-N 的 Function 都使用 <code>TopNBuffer</code> 作为堆内的有序结构。它本质是一个 <code>TreeMap</code>：键是排序键，值是排序键相同的记录的集合，集合内部保持记录到达的先后顺序（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:36-50-->
+<p>两个处理 Top-N 的 Function（<code>AppendOnlyTopNFunction</code> 与 <code>UpdatableTopNFunction</code>）都使用 <code>TopNBuffer</code> 作为堆内的有序结构。它本质是一个 <code>TreeMap</code>：键是排序键，值是排序键相同的记录的集合，集合内部保持记录到达的先后顺序（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:36-50-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java">TopNBuffer.java:36-50</a>
 <!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:36-50-->）。新记录能否进入缓冲由 <code>checkSortKeyInBufferRange</code> 判断（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:255-270-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java">TopNBuffer.java:255-270</a>
@@ -92,7 +92,7 @@
 <p>此时缓冲里已经有这条新记录。算法从头遍历缓冲，累计记录数得到每条记录的名次：</p>
 <ol>
   <li>到达新记录的排序键时，名次为新记录在缓冲中的位置，把它记为 <code>currentRow</code>。</li>
-  <li>继续向后遍历。对之后的每条记录，输出 <code>-U</code> 撤回 <code>currentRow</code> 的旧名次，输出 <code>+U</code> 给出它的新名次，名次加 1，然后把这条记录记为新的 <code>currentRow</code>。</li>
+  <li>继续向后遍历。对之后的每条记录，输出 <code>-U</code> 撤回这条记录的旧名次，输出 <code>+U</code> 给出 <code>currentRow</code> 的新名次，名次加 1，然后把这条记录记为新的 <code>currentRow</code>。</li>
   <li>遍历结束后，如果名次仍在范围内，说明缓冲未满，以 <code>+I</code> 输出 <code>currentRow</code>。</li>
   <li>把遍历中尚未经过、名次超出范围的排序键从缓冲和 <code>dataState</code> 中删除。</li>
 </ol>
@@ -134,7 +134,7 @@
   <li><b>已在 Top-N 中。</b>比较新的排序键与旧的排序键。二者相同，名次不变，输出一对 <code>-U</code>、<code>+U</code>。新的排序键更优时，把 <code>rowKey</code> 从旧的排序键下移到新的排序键下，修正旧排序键下各记录的组内序号，然后对名次受到影响的记录逐个输出 <code>-U</code>、<code>+U</code>。新的排序键更差的情况违反了策略的前提，代码默认只打印警告并尽力输出。</li>
   <li><b>不在 Top-N 中。</b>用 <code>checkSortKeyInBufferRange</code> 判断它能否进入缓冲。能进入时把它放入缓冲，输出名次变化的记录，并把名次超出范围的记录从 <code>rowKeyMap</code> 与状态中删除。与 <a href="#append">3.4</a> 一样，紧邻范围之外的那个排序键分组要等到下一次有记录挤入时才被删除。</li>
 </ul>
-<p>与 <code>AppendOnlyTopNFunction</code> 不同，这里的处理过程不写状态。被修改的 <code>RankRow</code> 只是标记为 <code>dirty</code>，等到 checkpoint 时再批量写入。</p>
+<p>与 <code>AppendOnlyTopNFunction</code> 不同，这里的处理过程不向状态写入记录，只把被挤出 Top-N 的记录从 <code>dataState</code> 中删除。被修改的 <code>RankRow</code> 只是标记为 <code>dirty</code>，等到 checkpoint 时再批量写入。</p>
 <p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:260-328-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java">UpdatableTopNFunction.java:260-328</a>
 <!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:260-328-->（分支判断）与 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:396-500-->
@@ -170,7 +170,7 @@
     <tr><td><code>AppendOnlyFirstNFunction</code></td><td>输入只有 <code>INSERT</code>，按单个处理时间列升序排序</td><td>每个分区一个整数计数，保存在 <code>ValueState</code> 中</td><td>计数小于上界时，计数加 1 并输出这条记录；否则丢弃。</td></tr>
   </tbody>
 </table>
-<p><code>FastTop1Function</code> 的注释说明，只需要 Top-1 时分区键就是唯一键：每个分区只保留一行，所以状态里只需要保存一行。<code>AppendOnlyFirstNFunction</code> 利用的是处理时间单调递增这一事实：先到达的记录永远排在前面，所以不需要比较排序键，也不需要缓存。</p>
+<p><code>FastTop1Function</code> 的注释写道：只需要 Top-1 时分区键就是唯一键（UpdateFast 的前提是上游的 upsert key 包含分区键）。每个分区只保留一行，所以状态里只需要保存一行。<code>AppendOnlyFirstNFunction</code> 利用的是处理时间单调递增这一事实：先到达的记录永远排在前面，所以不需要比较排序键，也不需要缓存。</p>
 
 <h2 id="checkpoint">3.8 缓存、checkpoint 与恢复</h2>
 <p>堆内缓存与堆内的 <code>TopNBuffer</code> 都不会进入 checkpoint。作业失败恢复后，缓存是空的，某个分区第一次被访问时由 <code>initHeapStates</code> 从状态中重建缓冲。因此，只要状态里的数据是完整的，缓存丢失不影响正确性。</p>
@@ -185,28 +185,32 @@
     <tr><td><code>table.exec.rank.topn-cache-size</code></td><td>配置项</td><td><code>10000</code></td><td>Rank 算子缓存中可容纳的记录数。缓存用来减少状态访问。</td></tr>
     <tr><td><code>table.exec.state.ttl</code></td><td>配置项</td><td>不启用</td><td>状态的存活时间。启用后缓存与状态都按这个时间过期。</td></tr>
     <tr><td><code>topn.cache.hitRate</code></td><td>Gauge</td><td>无</td><td>处理记录时在缓存中找到缓冲的比例。没有请求时为 1.0。</td></tr>
-    <tr><td><code>topn.cache.size</code></td><td>Gauge</td><td>无</td><td>在 <code>open()</code> 时按当时的缓存大小注册，之后不再变化。</td></tr>
+    <tr><td><code>topn.cache.size</code></td><td>Gauge</td><td>无</td><td>值在注册时固定，之后不再变化：<code>AppendOnlyTopNFunction</code> 与 <code>FastTop1Function</code> 注册 <code>open()</code> 时缓存条数乘 N，此时缓存为空，值为 0；<code>UpdatableTopNFunction</code> 注册配置的 <code>cacheSize</code>。</td></tr>
     <tr><td><code>topn.invalidTopSize</code></td><td>Counter</td><td>0</td><td>动态范围下，上界与该分区第一次取值不同的记录数。</td></tr>
   </tbody>
 </table>
-<p class="meta">配置项定义在 <!--SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->
+<p class="meta">配置项 <code>table.exec.rank.topn-cache-size</code> 定义在 <!--SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java" title="flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java">ExecutionConfigOptions.java:501-509</a>
-<!--/SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->，指标注册在 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->
+<!--/SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->，<code>table.exec.state.ttl</code> 定义在 <!--SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:52-61-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java" title="flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java">ExecutionConfigOptions.java:52-61</a>
+<!--/SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:52-61-->；Gauge 指标注册在 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:233-246</a>
-<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->。</p>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->，Counter <code>topn.invalidTopSize</code> 注册在 <code>open()</code> 中（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:140-182-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:140-182</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:140-182-->）。</p>
 
 <h2 id="cost">3.10 五个 Function 的对比</h2>
 <table class="grid">
   <thead><tr><th>Function</th><th>每个分区保存在状态中的记录</th><th>每条记录引起的状态访问</th><th>堆内结构</th></tr></thead>
   <tbody>
-    <tr><td><code>AppendOnlyTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>进入 Top-N 的记录写一次 <code>MapState</code>；缓存未命中时全量读取一次</td><td><code>TreeMap</code></td></tr>
-    <tr><td><code>UpdatableTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>平时不访问；checkpoint 或缓存淘汰时批量写入</td><td><code>TreeMap</code> 与 <code>HashMap</code></td></tr>
+    <tr><td><code>AppendOnlyTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>进入 Top-N 的记录写一次 <code>MapState</code>；缓存未命中时全量读取一次</td><td><code>LRU 缓存</code> 与 <code>TreeMap</code></td></tr>
+    <tr><td><code>UpdatableTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>平时不写入，只删除被挤出 Top-N 的记录；checkpoint 或缓存淘汰时批量写入</td><td><code>LRU 缓存</code>、<code>TreeMap</code> 与 <code>HashMap</code></td></tr>
     <tr><td><code>RetractableTopNFunction</code></td><td>分区内的全部记录</td><td>每条记录读写一次 <code>ValueState</code>，并读写 <code>MapState</code></td><td>无</td></tr>
     <tr><td><code>FastTop1Function</code></td><td>1 条</td><td>平时不访问；checkpoint 或缓存淘汰时写入</td><td>LRU 缓存</td></tr>
     <tr><td><code>AppendOnlyFirstNFunction</code></td><td>1 个计数</td><td>上界之内的记录各读写一次 <code>ValueState</code></td><td>无</td></tr>
   </tbody>
 </table>
-<p>从这个对比可以看出策略选择的意义：输入只有 <code>INSERT</code> 时状态访问最少；输入带更新但排序字段单调时，状态同样只有 N 条左右，而且状态访问被推迟到 checkpoint；只有在排序字段不单调时，才需要保存分区内的全部记录。</p>
+<p>从这个对比可以看出策略选择的意义：输入只有 <code>INSERT</code> 时状态访问最少；输入带更新，同时具有包含分区键的唯一键并且排序字段单调时，状态同样只有 N 条左右，而且状态写入被推迟到 checkpoint；缺少这样的唯一键或排序字段不单调时，才需要保存分区内的全部记录。</p>
 
 </main>
 <script src="assets/app.js"></script>

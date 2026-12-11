@@ -98,7 +98,7 @@ public class PipelineProbe {
 
         begin("caseB");
         section("sql");
-        System.out.println("-- 简单作业：源表 -> 过滤 -> blackhole sink（整条链可以合并）\nINSERT INTO bh_sink2\n" + simpleQuery);
+        System.out.println("-- 简单作业：源表 -> 过滤 -> blackhole sink（sink writer 不能并入以 legacy source 为链头的链）\nINSERT INTO bh_sink2\n" + simpleQuery);
         walk(tEnv, "INSERT INTO bh_sink2\n" + simpleQuery);
         end("caseB");
 
@@ -108,7 +108,19 @@ public class PipelineProbe {
         System.out.println("-- EXPLAIN 语句本身\n" + explain);
         section("explain_executeSql");
         try {
-            tEnv.executeSql(explain);
+            TableResult result = tEnv.executeSql(explain);
+            System.out.println("TableResult: resolved schema " + result.getResolvedSchema().getColumnNames());
+            java.util.Iterator<Row> rows = result.collect();
+            int printed = 0;
+            while (rows.hasNext() && printed < 3) {
+                String[] lines = String.valueOf(rows.next().getField(0)).split("\n");
+                System.out.println("row " + (printed + 1) + ": field result has " + lines.length
+                        + " lines, first 6 shown:");
+                for (int i = 0; i < Math.min(lines.length, 6); i++) {
+                    System.out.println("  " + lines[i]);
+                }
+                printed++;
+            }
         } catch (Throwable t) {
             System.out.println(t.getClass().getSimpleName() + ": " + firstLine(t.getMessage()));
         }
@@ -314,7 +326,7 @@ public class PipelineProbe {
     // stage 7: StreamGraph
     // ----------------------------------------------------------------------------------------
 
-    /** Every node of the graph, reached from the sinks and ordered by id. */
+    /** Every node of the graph: all vertex IDs returned by getVertexIDs(), ordered by id. */
     static List<StreamNode> streamNodes(StreamGraph g) throws Exception {
         // getVertexIDs() is protected; the public getSinkIDs() only knows legacy sinks
         java.lang.reflect.Method m = StreamGraph.class.getDeclaredMethod("getVertexIDs");

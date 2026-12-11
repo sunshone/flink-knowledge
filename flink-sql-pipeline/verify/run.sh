@@ -7,9 +7,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 FLINK_HOME="${FLINK_HOME:?set FLINK_HOME to a native Flink 1.19 installation}"
 # The probe calls planner classes directly, so the planner jar replaces the loader jar that
-# would hide the planner behind its own class loader.
+# would hide the planner behind its own class loader. Gluten jars deployed into lib/ shadow the
+# native planner classes, so they are left out.
 PLANNER_JAR="$(ls "$FLINK_HOME"/opt/flink-table-planner_2.12-*.jar)"
-CP="$(ls "$FLINK_HOME"/lib/*.jar | grep -v 'flink-table-planner-loader' | tr '\n' ':')$PLANNER_JAR"
+CP="$(ls "$FLINK_HOME"/lib/*.jar | grep -v 'flink-table-planner-loader' | grep -v '/gluten-' | tr '\n' ':')$PLANNER_JAR"
 mkdir -p verify/out demo-out
 rm -f demo-out/javac.log demo-out/probe-stderr.log
 rm -rf verify/out && mkdir -p verify/out

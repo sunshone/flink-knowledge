@@ -58,7 +58,7 @@ WHERE rk &lt;= 2</code></pre>
 <h2 id="rank-operator">6.2 批模式：RankOperator 的计算过程</h2>
 <p>两个 Rank 节点都由 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java:87-113-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java">RankOperator.java:87-113</a>
-<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java:87-113--> 实现。它与流模式的实现完全不同：不使用 keyed state，也不维护缓冲。输入已经排好序，算子逐行扫描，只用两个变量记住上一行与当前名次：</p>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java:87-113--> 实现。它与流模式的实现完全不同：不使用 keyed state，也不维护缓冲。输入已经排好序，算子逐行扫描，只用三个变量记住上一行、行数与当前名次：</p>
 <ol>
   <li>行数 <code>rowNum</code> 加 1。</li>
   <li>如果分区键与上一行不同，说明进入了新的分区：<code>rank</code> 与 <code>rowNum</code> 都置为 1。</li>
@@ -123,9 +123,9 @@ WHERE rk &lt;= 2</code></pre>
     <tr><td><code>WindowRankProcessor</code></td><td>窗口触发时，它把窗口状态中的记录读入一个 <code>TopNBuffer</code>，按顺序给记录编号，输出名次在范围内的记录。已经触发的窗口之后到达的记录会被丢弃。</td></tr>
   </tbody>
 </table>
-<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-124-->
-<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java">TopNRecordsCombiner.java:95-124</a>
-<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-124--> 与 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java:150-213-->
+<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-133-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java">TopNRecordsCombiner.java:95-133</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-133--> 与 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java:150-213-->
 <a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java">WindowRankProcessor.java:150-213</a>
 <!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java:150-213-->。</p>
 <p>因为窗口的结束时间固定，窗口 Top-N 只需要在窗口触发时输出一次结果，输出全部是 <code>+I</code>。它与不带窗口的 Top-N 相比有三点不同：数据按窗口切片分开保存，状态会随窗口结束被清理；不需要输出更新消息；同样只支持 <code>ROW_NUMBER</code>，遇到 <code>RANK</code> 或 <code>DENSE_RANK</code> 时 <code>StreamExecWindowRank</code> 会抛出异常。</p>

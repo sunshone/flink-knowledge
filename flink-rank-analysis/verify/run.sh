@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fixed inputs of the SQL cases live in data/*.csv (the same rows are embedded in RankDemo.java).
+# Fixed inputs of three sources live in data/*.csv (sales_src, clicks_src, orders_src); the rows
+# of sales_evict_src, timed_src and limits_src are only embedded in RankDemo.java.
 # Step 1 (RankDemo): run the SQL cases against a NATIVE Flink 1.19 distribution (in-process
 # MiniCluster, parallelism 1). It does not submit anything to a cluster that is already running.
 # Step 2 (StateProbe): feed the walkthrough inputs to the original rank function classes and

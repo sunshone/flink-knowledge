@@ -69,12 +69,12 @@ PAGES = {}
 # ----------------------------------------------------------------------------------------
 PAGES["2-ast-to-operation.html"] = ("2 AST → Operation", "阶段 2：AST → Operation", """
 <h1>阶段 2：AST → Operation</h1>
-<p class="lead">Operation 是 Flink 对一条语句的结构化表示：DDL 语句对应各种 Command，查询对应 QueryOperation，写入对应 ModifyOperation。把 SqlNode 变成 Operation 之前，规划器先对它做校验；对查询语句，这一阶段还会用 Calcite 生成关系代数（RelNode）。</p>
+<p class="lead">Operation 是 Flink 对一条语句的结构化表示：DDL 语句对应各种 <code>ExecutableOperation</code>（如 CreateTableOperation），查询对应 QueryOperation，写入对应 ModifyOperation。把 SqlNode 变成 Operation 之前，规划器先对它做校验；对查询语句，这一阶段还会用 Calcite 生成关系代数（RelNode）。</p>
 
 <h2 id="what">这一阶段做了什么</h2>
 <ol>
-  <li><b>校验。</b><code>FlinkPlannerImpl.validate</code> 使用 Calcite 的 SqlValidator 检查表是否存在、列的类型是否匹配、函数的签名是否正确，并为每个节点补上类型信息。表不存在、列不存在这类错误都在这里报出。</li>
-  <li><b>分派。</b><code>SqlNodeToOperationConversion.convertValidatedSqlNode</code> 先把节点交给已注册的转换器（<code>SqlNodeConverters</code>），由它们按语句类型（SqlKind）认领；没有转换器认领时，再由 SqlNodeToOperationConversion 自己的方法处理其余 DDL 与 INSERT。</li>
+  <li><b>校验。</b><code>FlinkPlannerImpl.validate</code> 使用 Calcite 的 SqlValidator 检查表是否存在、列的类型是否匹配、函数的签名是否正确，并为每个节点补上类型信息。查询中引用的表不存在、列不存在这类错误都在这里报出；写入的目标表是否存在不在这里检查，而是在同一阶段随后的 <code>convertSqlInsert</code> 中由 <code>catalogManager.getTableOrError</code> 检查。</li>
+  <li><b>分派。</b><code>SqlNodeToOperationConversion.convertValidatedSqlNode</code> 先把节点交给已注册的转换器（<code>SqlNodeConverters</code>），由它们先按 SqlNode 的类、再按语句类型（SqlKind）认领；没有转换器认领时，再由 SqlNodeToOperationConversion 自己的方法处理其余 DDL 与 INSERT。</li>
   <li><b>查询语句。</b><code>SqlQueryConverter</code> 调用 SqlToRelConverter，把 SELECT 翻译成 RelNode 树，包装成 <code>PlannerQueryOperation</code>。RelNode 保存在它的 <code>calciteTree</code> 中。</li>
   <li><b>写入语句。</b><code>convertSqlInsert</code> 根据目标表得到 <code>SinkModifyOperation</code>，它记录目标表和作为子节点的 QueryOperation。</li>
 </ol>
@@ -87,7 +87,7 @@ PAGES["2-ast-to-operation.html"] = ("2 AST → Operation", "阶段 2：AST → O
 <table class="grid">
   <thead><tr><th>类或关系</th><th>说明</th></tr></thead>
   <tbody>
-    <tr><td><code>Operation</code> 的三个分支</td><td><code>QueryOperation</code> 表示查询，<code>ModifyOperation</code> 表示写入、更新或删除，<code>Command</code> 表示 DDL 与其它命令。</td></tr>
+    <tr><td><code>Operation</code> 的三个分支</td><td><code>QueryOperation</code> 表示查询，<code>ModifyOperation</code> 表示写入、更新或删除，<code>ExecutableOperation</code> 表示可以自己执行的 DDL 与命令；<code>SET</code>、<code>HELP</code> 等少数命令直接实现 Operation。</td></tr>
     <tr><td><code>PlannerQueryOperation</code></td><td>查询的载体。除了 RelNode，它还提供解析后的 schema。</td></tr>
     <tr><td><code>SinkModifyOperation</code></td><td>写入语句的载体。child 指向被写入的查询，另带有动态选项与静态分区信息。</td></tr>
     <tr><td><code>SqlNodeConverter</code> 的实现类</td><td>每类语句一个转换器，例如 SqlQueryConverter 只认领 SqlKind.QUERY。</td></tr>
@@ -105,11 +105,11 @@ PAGES["2-ast-to-operation.html"] = ("2 AST → Operation", "阶段 2：AST → O
 <h3>校验错误在这一阶段被发现</h3>
 <p>列不存在：</p>
 %s
-<p>写入的目标表不存在：</p>
+<p>写入的目标表不存在（由 <code>convertSqlInsert</code> 调用 <code>catalogManager.getTableOrError</code> 检查）：</p>
 %s
-<p>另外两条与解析相关的约束。一次传入两条语句时，ParserImpl 在第 1 阶段之后拒绝执行：</p>
+<p>另外两条与解析相关的行为。一次传入两条语句时，ParserImpl 在第 1 阶段之后拒绝执行：</p>
 %s
-<p><code>executeSql</code> 不接受 EXPLAIN 语句，EXPLAIN 需要使用 <code>explainSql</code>：</p>
+<p><code>executeSql</code> 也接受 EXPLAIN 语句：<code>convertRichExplain</code> 生成 <code>ExplainOperation</code>，<code>executeInternal</code> 遇到它时调用 <code>explainInternal</code>，把解释结果作为 TableResult 的内容返回；<code>explainSql</code> 则直接返回解释字符串：</p>
 %s
 
 <h2 id="explain">EXPLAIN 输出的是什么</h2>
@@ -137,8 +137,8 @@ PAGES["3-operation-to-relnode.html"] = ("3 Operation → RelNodes", "阶段 3：
 <h2 id="what">这一阶段做了什么</h2>
 <ol>
   <li><b>取出查询的计划。</b><code>translateToRel</code> 调用 RelBuilder 的 <code>queryOperation(child).build()</code>，得到第 2 阶段保存在 PlannerQueryOperation 中的 RelNode。</li>
-  <li><b>找到 sink。</b>对写入操作，规划器通过 CatalogManager 找到目标表，并创建对应的 <code>DynamicTableSink</code>。</li>
-  <li><b>接上 sink 节点。</b><code>DynamicSinkUtils.convertSinkToRel</code> 校验查询结果与 sink 的列类型，必要时插入隐式类型转换，并与 sink 协商需要哪种变更流，最后创建 <code>LogicalSink</code> 节点作为整棵树的根。</li>
+  <li><b>找到 sink。</b>对写入操作，规划器从 SinkModifyOperation 携带的 ContextResolvedTable 取出目标表（第 2 阶段已由 CatalogManager 解析），再用 <code>FactoryUtil.createDynamicTableSink</code> 创建对应的 <code>DynamicTableSink</code>（旧式连接器经 <code>TableFactoryUtil.findAndCreateTableSink</code>）。</li>
+  <li><b>接上 sink 节点。</b><code>DynamicSinkUtils.convertSinkToRel</code> 先准备 sink（校验分区、INSERT OVERWRITE 与元数据写入能力），再校验查询结果与 sink 的列类型，必要时插入隐式类型转换，最后创建 <code>LogicalSink</code> 节点作为整棵树的根。</li>
 </ol>
 <p>流模式与批模式共用 PlannerBase 中的这段逻辑，区别在于各自的子类 StreamPlanner 与 BatchPlanner 提供了不同的优化器和翻译方法。</p>
 
@@ -149,8 +149,8 @@ PAGES["3-operation-to-relnode.html"] = ("3 Operation → RelNodes", "阶段 3：
   <tbody>
     <tr><td><code>PlannerBase</code></td><td>规划器的基类。translate 是整条翻译流程的入口，依次调用 translateToRel、optimize、translateToExecNodeGraph、translateToPlan。</td></tr>
     <tr><td><code>StreamPlanner</code> 与 <code>BatchPlanner</code></td><td>流模式与批模式的规划器，决定了使用哪套优化规则和哪套物理节点。</td></tr>
-    <tr><td><code>RelBuilder</code></td><td>Calcite 的计划构建器，这里只用来取出已存在的 RelNode。</td></tr>
-    <tr><td><code>DynamicSinkUtils</code></td><td>把 sink 接到查询计划上，负责类型校验与变更流协商。</td></tr>
+    <tr><td><code>FlinkRelBuilder</code></td><td>Flink 的计划构建器，继承 Calcite 的 RelBuilder；queryOperation 是它自己的方法，这里只用来取出已存在的 RelNode。</td></tr>
+    <tr><td><code>DynamicSinkUtils</code></td><td>把 sink 接到查询计划上，负责分区、OVERWRITE、元数据的校验与列类型校验。与 sink 协商变更流模式不在这里，而在第 4 阶段的 <code>FlinkChangelogModeInferenceProgram</code>。</td></tr>
   </tbody>
 </table>
 
@@ -168,18 +168,18 @@ PAGES["3-operation-to-relnode.html"] = ("3 Operation → RelNodes", "阶段 3：
        anchors([
            ("PlannerBase.translate", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala:170-183"),
            ("PlannerBase.translateToRel", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala:187-310"),
-           ("DynamicSinkUtils.convertSinkToRel", "flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/connectors/DynamicSinkUtils.java:193-291"),
+           ("DynamicSinkUtils.convertSinkToRel", "flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/connectors/DynamicSinkUtils.java:193-299"),
        ])))
 
 # ----------------------------------------------------------------------------------------
 PAGES["4-optimize.html"] = ("4 RelNodes → OptimizedRelNodes", "阶段 4：RelNodes → OptimizedRelNodes", """
 <h1>阶段 4：RelNodes → OptimizedRelNodes</h1>
-<p class="lead">优化器把以 LogicalSink 为根的逻辑计划改写成物理计划。流模式使用 <code>StreamCommonSubGraphBasedOptimizer</code>：它先把计划按 sink 切成若干块，再对每个块执行一条由十一个程序组成的优化链。</p>
+<p class="lead">优化器把以 LogicalSink 为根的逻辑计划改写成物理计划。流模式使用 <code>StreamCommonSubGraphBasedOptimizer</code>：它先把计划按 sink 切成若干块，再对每个块执行一条优化程序链：默认由十一个程序组组成，开启 <code>table.optimizer.join-reorder-enabled</code> 后为十二个。</p>
 
 <h2 id="what">这一阶段做了什么</h2>
 <ol>
   <li><b>切块。</b><code>RelNodeBlockPlanBuilder</code> 为每个 sink 建立一个块，并找出块之间的公共子计划。多个 sink 共用的子计划只优化一次。</li>
-  <li><b>构造优化链。</b><code>FlinkStreamProgram.buildProgram</code> 按配置构造一条 <code>FlinkChainedProgram</code>。程序分两类：Hep 程序按规则集合反复匹配，直到没有规则再命中；Volcano 程序枚举等价计划并按代价选择。</li>
+  <li><b>构造优化链。</b><code>FlinkStreamProgram.buildProgram</code> 按配置构造一条 <code>FlinkChainedProgram</code>。程序分三类：Hep 程序按规则集合反复匹配；Volcano 程序枚举等价计划并按代价选择；其余是直接改写计划的自定义程序，例如去相关、时间指示器转换和 changelog 推断。</li>
   <li><b>逻辑优化与改写。</b>先展开子查询、去相关、下推谓词、整理投影，再用一次 Volcano 搜索把 Calcite 的 Logical 节点换成 FlinkLogical 节点，然后执行流模式特有的逻辑改写，例如识别 Top-N。</li>
   <li><b>物理转换。</b>再一次 Volcano 搜索把计划换成 StreamPhysical 节点，要求根节点的特征为 STREAM_PHYSICAL。</li>
   <li><b>物理改写。</b>移动 watermark 节点、推断每个节点的 changelog 特征、处理 mini-batch，并执行其余物理改写规则。</li>
@@ -193,7 +193,7 @@ PAGES["4-optimize.html"] = ("4 RelNodes → OptimizedRelNodes", "阶段 4：RelN
 <table class="grid">
   <thead><tr><th>类或关系</th><th>说明</th></tr></thead>
   <tbody>
-    <tr><td><code>Optimizer</code> 与两个实现</td><td>流模式与批模式各有一个基于公共子图的优化器，都继承自 Optimizer。</td></tr>
+    <tr><td><code>Optimizer</code> 与两个实现</td><td>流模式与批模式各有一个基于公共子图的优化器，都继承自抽象类 <code>CommonSubGraphBasedOptimizer</code>，后者实现 <code>Optimizer</code> 接口。</td></tr>
     <tr><td><code>RelNodeBlock</code></td><td>计划中的一个块，保存原始计划与优化后的计划，并记录它依赖的子块。</td></tr>
     <tr><td><code>FlinkStreamProgram</code></td><td>把各个程序按固定顺序组装成 FlinkChainedProgram。</td></tr>
     <tr><td><code>FlinkHepRuleSetProgram</code> 与 <code>FlinkVolcanoProgram</code></td><td>两种执行 Calcite 规则的程序。前者传入规则集合，后者还要求输出计划带有指定特征。</td></tr>
@@ -209,7 +209,7 @@ PAGES["4-optimize.html"] = ("4 RelNodes → OptimizedRelNodes", "阶段 4：RelN
 %s
 
 %s
-""" % (figure("flow-optimize-programs", "流模式的优化程序链。黄色节点使用 Volcano 代价搜索，其余使用 Hep 规则匹配。", "4-1"),
+""" % (figure("flow-optimize-programs", "流模式的优化程序链。黄色节点使用 Volcano 代价搜索，其余使用 Hep 规则匹配或自定义程序直接改写计划。", "4-1"),
        figure("class-stage4", "阶段 4 涉及的类。", "4-2"),
        figure("seq-stage4", "优化器对每个计划块执行优化程序链。", "4-3"),
        probe("caseA", "stage4"),
@@ -226,9 +226,9 @@ PAGES["5-execnodegraph.html"] = ("5 OptimizedRelNodes → ExecNodeGraph", "阶�
 
 <h2 id="what">这一阶段做了什么</h2>
 <ol>
-  <li><b>检查。</b><code>PlannerBase.translateToExecNodeGraph</code> 先确认所有节点都是 FlinkPhysicalRel，否则抛出异常。</li>
+  <li><b>检查。</b><code>PlannerBase.translateToExecNodeGraph</code> 先确认每个根节点（每个 sink 对应的 RelNode）都是 FlinkPhysicalRel，否则抛出异常。</li>
   <li><b>递归转换。</b><code>ExecNodeGraphGenerator.generate</code> 从根节点出发做后序遍历：先转换所有输入，再转换当前节点。当前节点调用物理节点的 <code>translateToExecNode()</code>，得到一个 ExecNode。</li>
-  <li><b>连接输入。</b>为每个输入创建一条 ExecEdge，记录来源节点与目标节点，以及目标节点对输入的要求（例如是否要求特定分布）。生成器用一张表记录已经转换过的物理节点，同一个物理节点只转换一次。</li>
+  <li><b>连接输入。</b>为每个输入创建一条 ExecEdge，只记录来源节点与目标节点（目前只支持 FORWARD 类型的 shuffle）。目标节点对输入的要求（例如是否要求特定分布）保存在目标 ExecNode 自己的 inputProperties 中。生成器用一张表记录已经转换过的物理节点，同一个物理节点只转换一次。</li>
   <li><b>二次处理。</b>流模式没有注册任何处理器；批模式注册了多个处理器，在生成的图上做进一步调整。</li>
 </ol>
 
@@ -260,7 +260,7 @@ PAGES["5-execnodegraph.html"] = ("5 OptimizedRelNodes → ExecNodeGraph", "阶�
            ("PlannerBase.translateToExecNodeGraph", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala:337-357"),
            ("ExecNodeGraphGenerator.generate", "flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/ExecNodeGraphGenerator.java:51-83"),
            ("FlinkPhysicalRel.translateToExecNode", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/FlinkPhysicalRel.scala:52-65"),
-           ("StreamPhysicalCalc.translateToExecNode", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalCalc.scala:46-58"),
+           ("StreamPhysicalCalc.translateToExecNode", "flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalCalc.scala:46-61"),
        ])))
 
 # ----------------------------------------------------------------------------------------
@@ -274,7 +274,7 @@ PAGES["6-transformations.html"] = ("6 ExecNodeGraph → Transformations", "阶�
   <li><b>模板方法。</b><code>ExecNodeBase.translateToPlan</code> 是 final 方法：如果当前节点还没有生成 Transformation，就先为它组装 ExecNodeConfig，再调用子类实现的 <code>translateToPlanInternal</code>。生成的 Transformation 缓存在节点里，同一个节点只翻译一次。</li>
   <li><b>翻译顺序。</b>每个节点先取得输入节点的 Transformation，所以翻译从 sink 出发递归向下进行，最先生成的是 source。</li>
   <li><b>生成算子。</b>以 Calc 为例，<code>CommonExecCalc.translateToPlanInternal</code> 调用 CalcCodeGenerator 生成一段 Java 源码，包装成 <code>CodeGenOperatorFactory</code>，再创建 OneInputTransformation。数据交换节点只创建一个 PartitionTransformation，不带算子。</li>
-  <li><b>并行度。</b>输入中含有 SINGLETON 分布的节点会被强制把并行度设为 1；其余节点的并行度在生成 StreamGraph 时确定。</li>
+  <li><b>并行度。</b>对于只生成一个 Transformation 的节点，如果它的输入要求 SINGLETON 分布，并行度会被强制设为 1。其余节点在这一阶段按输入的并行度设置，或者保持 -1；保持 -1 的在生成 StreamGraph 时改用环境配置的并行度。</li>
 </ol>
 
 <h2 id="class">类图</h2>
@@ -285,7 +285,7 @@ PAGES["6-transformations.html"] = ("6 ExecNodeGraph → Transformations", "阶�
     <tr><td><code>ExecNodeBase.translateToPlan</code></td><td>final 模板方法，负责缓存与配置；具体翻译逻辑由各个 ExecNode 实现。</td></tr>
     <tr><td><code>SingleTransformationTranslator</code></td><td>约定该节点翻译成恰好一个 Transformation。</td></tr>
     <tr><td><code>Transformation</code> 的子类</td><td>OneInputTransformation 对应一输入算子，PartitionTransformation 对应数据交换，SinkTransformation 对应新式的 sink。</td></tr>
-    <tr><td><code>StreamOperatorFactory</code> 的实现</td><td>CodeGenOperatorFactory 携带生成的代码，SimpleOperatorFactory 与 SinkWriterOperatorFactory 直接携带算子实例。</td></tr>
+    <tr><td><code>StreamOperatorFactory</code> 的实现</td><td>CodeGenOperatorFactory 携带生成的代码，SimpleOperatorFactory 直接携带算子实例；SinkWriterOperatorFactory 只携带 Sink，它要到第 7 阶段生成 StreamGraph 时才由 SinkTransformationTranslator 创建。</td></tr>
   </tbody>
 </table>
 
@@ -293,7 +293,7 @@ PAGES["6-transformations.html"] = ("6 ExecNodeGraph → Transformations", "阶�
 %s
 
 <h2 id="evidence">示例作业在这一阶段的产物</h2>
-<p>示例作业生成六个 Transformation。编号是探针为了便于阅读加上的，名称中方括号里的数字是 Flink 为每个 Transformation 分配的编号。并行度为 -1 表示沿用环境配置；Calc 及其上游的并行度为 1，因为它们是从并行度为 1 的数据源派生出来的。</p>
+<p>示例作业生成六个 Transformation。编号是探针为了便于阅读加上的，名称中方括号里的数字是对应 ExecNode 的编号（由 ExecNodeContext.newNodeId 分配），例如 Calc[2] 表示编号为 2 的 StreamExecCalc；Transformation 自身的编号是另一套，在生成 StreamGraph 时用作节点编号。并行度为 -1 表示沿用环境配置；Calc 及其上游的并行度为 1，因为它们是从并行度为 1 的数据源派生出来的。</p>
 %s
 
 <h3>不经过聚合的作业</h3>
@@ -319,8 +319,8 @@ PAGES["7-streamgraph.html"] = ("7 Transformations → StreamGraph", "阶段 7：
 <ol>
   <li><b>入口。</b><code>DefaultExecutor.createPipeline</code> 先把 Table 的配置应用到 StreamExecutionEnvironment，再调用 <code>generateStreamGraph(transformations)</code>。</li>
   <li><b>创建生成器。</b>StreamExecutionEnvironment 为每次生成创建一个 StreamGraphGenerator，并传入 Transformation 列表的副本。</li>
-  <li><b>递归转换。</b><code>StreamGraphGenerator.generate</code> 对每个 Transformation 调用 <code>transform</code>：先递归处理它的输入，再按 Transformation 的类型找到对应的 <code>TransformationTranslator</code>。</li>
-  <li><b>翻译。</b>translator 调用 StreamGraph 的 <code>addOperator</code>、<code>addSource</code>、<code>addSink</code> 创建 StreamNode，再用 <code>addEdge</code> 创建带有分区器的 StreamEdge。PartitionTransformation 不创建节点，只修改上游节点的输出分区器。</li>
+  <li><b>递归转换。</b><code>StreamGraphGenerator.generate</code> 对每个 Transformation 调用 <code>transform</code>：先按 Transformation 的类型找到对应的 <code>TransformationTranslator</code>，再在 <code>translate</code> 中递归处理它的输入，最后调用 translator。</li>
+  <li><b>翻译。</b>translator 调用 StreamGraph 的 <code>addOperator</code>、<code>addSource</code>、<code>addSink</code> 创建 StreamNode，再用 <code>addEdge</code> 创建带有分区器的 StreamEdge。PartitionTransformation 不创建 StreamNode：它的 translator 用 <code>addVirtualPartitionNode</code> 登记一个虚拟分区节点，记下分区器与交换模式；下游用 <code>addEdge</code> 连接这个虚拟编号时，StreamGraph 把它解析回真实的上游节点，并把分区器放到新建的 StreamEdge 上。</li>
   <li><b>去重。</b>生成器记录已经处理过的 Transformation，同一个 Transformation 再次出现时直接返回它对应的节点编号。</li>
 </ol>
 
@@ -340,7 +340,7 @@ PAGES["7-streamgraph.html"] = ("7 Transformations → StreamGraph", "阶段 7：
 %s
 
 <h2 id="evidence">示例作业在这一阶段的产物</h2>
-<p>示例作业的 StreamGraph 有五个节点。聚合节点与 Calc 节点之间的边使用 KeyGroupStreamPartitioner，其余的边使用 ForwardPartitioner。各节点的算子工厂类型不同：Calc 使用代码生成的 CodeGenOperatorFactory，其它节点使用直接携带算子实例的工厂。</p>
+<p>示例作业的 StreamGraph 有五个节点。聚合节点与 Calc 节点之间的边使用 KeyGroupStreamPartitioner，其余的边使用 ForwardPartitioner。各节点的算子工厂类型不同：Calc 使用代码生成的 CodeGenOperatorFactory，sink writer 使用持有 Sink、运行时才创建 SinkWriterOperator 的 SinkWriterOperatorFactory，其余节点使用直接携带算子实例的 SimpleOperatorFactory（或其子类）。</p>
 %s
 
 <h3>不经过聚合的作业</h3>
@@ -353,7 +353,7 @@ PAGES["7-streamgraph.html"] = ("7 Transformations → StreamGraph", "阶段 7：
        probe("caseA", "stage7"), probe("caseB", "stage7"),
        anchors([
            ("DefaultExecutor.createPipeline", "flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/delegation/DefaultExecutor.java:73-100"),
-           ("StreamExecutionEnvironment.generateStreamGraph", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/environment/StreamExecutionEnvironment.java:2517-2540"),
+           ("StreamExecutionEnvironment.generateStreamGraph 与 getStreamGraphGenerator", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/environment/StreamExecutionEnvironment.java:2517-2543"),
            ("StreamGraphGenerator.generate", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamGraphGenerator.java:274-305"),
            ("StreamGraphGenerator.transform", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamGraphGenerator.java:481-545"),
            ("StreamGraphGenerator.translate", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamGraphGenerator.java:786-815"),
@@ -373,7 +373,7 @@ PAGES["8-jobgraph.html"] = ("8 StreamGraph → JobGraph", "阶段 8：StreamGrap
   <li>下游节点只有这一条输入边；</li>
   <li>作业允许链化，且上下游在同一个槽共享组；</li>
   <li>上下游算子的链化策略允许（上游不能是 NEVER，下游不能是 NEVER 或 HEAD）；</li>
-  <li>边的分区器是 Forward 或 Rescale，而不是按 key 分组或重平衡；</li>
+  <li>边的分区器是 Forward，且交换模式不是 BATCH，而不是按 key 分组、重平衡或 Rescale；</li>
   <li>属于 YieldingOperatorFactory 的下游算子（例如 sink writer）不能接到以 legacy source 为链头的链上。</li>
 </ul>
 
@@ -411,7 +411,7 @@ PAGES["8-jobgraph.html"] = ("8 StreamGraph → JobGraph", "阶段 8：StreamGrap
            ("PipelineExecutorUtils.getJobGraph", "flink-clients/src/main/java/org/apache/flink/client/deployment/executors/PipelineExecutorUtils.java:50-73"),
            ("StreamGraphTranslator.translateToJobGraph", "flink-clients/src/main/java/org/apache/flink/client/StreamGraphTranslator.java:50-57"),
            ("StreamingJobGraphGenerator.createJobGraph", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamingJobGraphGenerator.java:237-330"),
-           ("createChain", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamingJobGraphGenerator.java:663-800"),
+           ("createChain", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamingJobGraphGenerator.java:663-777"),
            ("isChainable 与 areOperatorsChainable", "flink-streaming-java/src/main/java/org/apache/flink/streaming/api/graph/StreamingJobGraphGenerator.java:1516-1600"),
        ])))
 

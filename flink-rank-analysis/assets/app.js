@@ -12,7 +12,7 @@
     append: 'AppendOnlyTopNFunction：MapState data-state-with-append',
     updatable: 'UpdatableTopNFunction：rowKeyMap 与 data-state-with-update',
     retract: 'RetractableTopNFunction：sorted-map 与 data-state',
-    top1: 'FastTop1Function：Top1-Rank-State',
+    top1: 'FastTop1Function：堆内 kvCache（checkpoint 或淘汰时写回 Top1-Rank-State）',
     firstn: 'AppendOnlyFirstNFunction：counterState'
   };
 

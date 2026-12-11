@@ -61,7 +61,7 @@ def pipeline_overview():
     for a, b in zip(nodes, nodes[1:]):
         f.edge(a["key"], b["key"])
     f.c.note(nx, nodes[0]["y"] - 40, ["前六个阶段属于 Table 层。", "EXPLAIN 输出的三个计划分别来自", "第 3、4、5 阶段的产物。"], width=nw)
-    f.c.note(nx, nodes[6]["y"] - 40, ["第 7、8 阶段属于 DataStream 层，", "在构造 Pipeline 时才执行。", "JobGraph 随后被提交给集群，", "由 JobMaster 展开成 ExecutionGraph。"], width=nw)
+    f.c.note(nx, nodes[6]["y"] - 40, ["第 7、8 阶段属于 DataStream 层：", "StreamGraph 在构造 Pipeline 时生成，", "JobGraph 在提交作业（executeAsync）时", "由执行器生成。JobGraph 随后提交给集群，", "由 JobMaster 展开成 ExecutionGraph。"], width=nw)
     return f.render(left=20, right=20)
 
 
@@ -89,7 +89,7 @@ def flow_column(f, specs, y0, gap, note_width=340):
 @builder.figure("class-stage1")
 def class_stage1():
     d = ClassDiagram("svg-class-stage1", "阶段 1 类图：SQL 文本如何变成 SqlNode")
-    env = UmlClass("TableEnvironmentImpl", ["statement: String"], ["executeSql(statement)", "explainSql(statement, details)"])
+    env = UmlClass("TableEnvironmentImpl", ["planner: Planner"], ["executeSql(statement)", "explainSql(statement, format, details)"])
     planner = UmlClass("Planner", [], ["getParser(): Parser", "translate(modifyOperations)", "explain(operations, ...)"], kind="interface")
     base = UmlClass("PlannerBase (abstract)", ["parserFactory", "parser", "currentDialect"], ["getParser()"], kind="abstract")
     parser = UmlClass("Parser", [], ["parse(statement): List<Operation>"], kind="interface")
@@ -100,10 +100,10 @@ def class_stage1():
     extended = UmlClass("ExtendedParser", [], ["parse(statement): Optional<Operation>"], kind="object")
     sql_parser = UmlClass("SqlParser (Calcite)", [], ["create(sql, config)", "parseStmtList()"], kind=EXT)
     node = UmlClass("SqlNode (Calcite, abstract)", ["kind: SqlKind"], ["getKind()", "toSqlString()"], kind=EXT)
-    call = UmlClass("SqlCall", ["operator", "operandList"], [])
-    ident = UmlClass("SqlIdentifier", ["names"], [])
-    literal = UmlClass("SqlLiteral", ["value"], [])
-    nodelist = UmlClass("SqlNodeList", [], ["getList()"])
+    call = UmlClass("SqlCall", ["operator", "operandList"], [], kind=EXT)
+    ident = UmlClass("SqlIdentifier", ["names"], [], kind=EXT)
+    literal = UmlClass("SqlLiteral", ["value"], [], kind=EXT)
+    nodelist = UmlClass("SqlNodeList", [], ["getList()"], kind=EXT)
     width = grid(d, [
         [(env, 60), (planner, 210), (base, 350)],
         [(parser, 60), (impl, 200), (factory, 380), (default_factory, 470)],
@@ -120,7 +120,7 @@ def class_stage1():
     d.edge(impl, calcite, kind="dep", a="right", b="left", ta=0.3, tb=0.3, label="calciteParserSupplier")
     d.edge(impl, extended, kind="dep", a="right", b="left", ta=0.7, tb=0.5, label="先尝试解析命令")
     d.edge(calcite, sql_parser, kind="dep", a="right", b="left", label="SqlParser.create(sql, config)")
-    d.edge(sql_parser, node, a="bottom", b="top", label="parseStmtList() 的元素类型", tlabel=0.5, dx=8, dy=4,
+    d.edge(sql_parser, node, kind="dep", a="bottom", b="top", label="parseStmtList() 的元素类型", tlabel=0.5, dx=8, dy=4,
            label_anchor="start")
     tree(d, node, [call, ident, literal, nodelist], 445)
     return d.render(width, 600)
@@ -142,7 +142,7 @@ def seq_stage1():
     s.msg("env", "impl", "`parse(statement)`")
     s.msg("impl", "ext", "`EXTENDED_PARSER.parse(statement)`")
     s.ret("ext", "impl", "`Optional.empty()`")
-    s.note("ext", ["SHOW、USE、DESCRIBE 等命令", "在这里直接返回 Command，", "不经过 Calcite。"])
+    s.note("ext", ["SET、RESET、CLEAR、HELP、QUIT 等命令", "在这里直接返回 Operation，", "不经过 Calcite。"])
     s.msg("impl", "cp", "`parseSqlList(statement)`")
     s.msg("cp", "sp", "`SqlParser.create(sql, config)`")
     s.ret("sp", "cp", "`SqlParser`")
@@ -166,30 +166,30 @@ def class_stage2():
     pq = UmlClass("PlannerQueryOperation", ["calciteTree: RelNode"], ["getCalciteTree()"])
     modify = UmlClass("ModifyOperation", [], ["getChild(): QueryOperation"], kind="interface")
     sink = UmlClass("SinkModifyOperation", ["contextResolvedTable", "dynamicOptions"], ["getChild()", "getDynamicOptions()"])
-    command = UmlClass("Command", [], ["DDL 与命令语句"], kind="interface")
-    create = UmlClass("CreateTableOperation", ["table: CatalogBaseTable"], ["getTable()"])
+    executable = UmlClass("ExecutableOperation", [], ["execute(ctx)"], kind="interface")
+    create = UmlClass("CreateTableOperation", ["catalogTable: CatalogTable", "tableIdentifier"], ["getCatalogTable()", "getTableIdentifier()"])
     conv = UmlClass("SqlNodeToOperationConversion", ["flinkPlanner", "catalogManager"], ["convert(planner, catalogManager, sqlNode)", "convertValidatedSqlNode(...)", "convertSqlInsert(...)"])
     planner = UmlClass("FlinkPlannerImpl", ["validator"], ["validate(sqlNode): SqlNode", "rel(validatedSqlNode): RelRoot"])
     validator = UmlClass("SqlValidator / SqlToRelConverter", [], ["validate(sqlNode)", "convertQuery(sqlNode)"], kind=EXT)
-    convs = UmlClass("SqlNodeConverters", ["converterMap"], ["convertSqlNode(node, context)"], kind="object")
+    convs = UmlClass("SqlNodeConverters", ["CLASS_CONVERTERS", "SQLKIND_CONVERTERS"], ["convertSqlNode(node, context)"], kind="object")
     qc = UmlClass("SqlQueryConverter", [], ["convertSqlNode(node, context)"])
     sc = UmlClass("SqlNodeConverter", [], ["supportedSqlKinds()", "convertSqlNode(node, context)"], kind="interface")
     width = grid(d, [
         [(op, 60), (query, 180), (pq, 300), (conv, 470), (planner, 660), (validator, 830)],
         [(modify, 180), (sink, 300), (convs, 470)],
-        [(command, 180), (create, 300), (sc, 470), (qc, 660)],
+        [(executable, 180), (create, 300), (sc, 470), (qc, 660)],
     ])
-    tree(d, op, [query, modify, command], 140, tc=[0.5, 0.5, 0.5])
+    tree(d, op, [query, modify, executable], 140, tc=[0.5, 0.5, 0.5])
     d.edge(pq, query, a="top", b="bottom")
     d.edge(sink, modify, a="top", b="bottom")
-    d.edge(create, command, a="top", b="bottom")
+    d.edge(create, executable, a="top", b="bottom", label="经 CreateOperation 间接实现")
     d.edge(sink, pq, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="child")
     d.edge(conv, convs, kind="dep", a="right", b="left", label="先查转换器")
-    d.edge(convs, sc, kind="assoc", a="right", b="left", label="按 SqlKind 查找")
+    d.edge(convs, sc, kind="assoc", a="right", b="left", label="先按类、再按 SqlKind 查找")
     d.edge(qc, sc, kind="impl", a="top", b="bottom")
     d.edge(conv, planner, kind="dep", a="bottom", b="top", label="validate(sqlNode)")
     d.edge(planner, validator, kind="dep", a="bottom", b="top", label="委派给 Calcite")
-    d.edge(qc, planner, kind="dep", a="left", b="right", ta=0.5, tb=0.5, label="toRelRoot(node)")
+    d.edge(qc, planner, kind="dep", a="left", b="right", ta=0.5, tb=0.5, label="rel(node)（经 SqlNodeConvertContext.toRelRoot）")
     return d.render(width, 1000)
 
 
@@ -199,9 +199,10 @@ def seq_stage2():
     s.p("impl", "ParserImpl", "planner")
     s.p("conv", "SqlNodeToOperationConversion", "planner")
     s.p("planner", "FlinkPlannerImpl", "planner")
-    s.p("validator", "SqlValidator", "Calcite")
+    s.p("validator", "FlinkCalciteSqlValidator", "planner")
     s.p("convs", "SqlNodeConverters", "planner")
     s.p("qc", "SqlQueryConverter", "planner")
+    s.p("ctx", "SqlNodeConvertContext", "planner")
     s.p("rel", "SqlToRelConverter", "Calcite")
     s.msg("impl", "conv", "`convert(planner, catalogManager, sqlNode)`")
     s.msg("conv", "planner", "`validate(sqlNode)`")
@@ -213,11 +214,14 @@ def seq_stage2():
     s.msg("conv", "convs", "`convertSqlNode(validated, context)`")
     s.begin("alt", "节点是查询（SqlKind.QUERY）")
     s.msg("convs", "qc", "`convertSqlNode(node, context)`")
-    s.msg("qc", "rel", "`context.toRelRoot(node)`")
-    s.self_("rel", "`convertQuery(sqlNode)`：生成 LogicalProject / Filter / TableScan")
-    s.ret("rel", "qc", "`RelRoot`")
+    s.msg("qc", "ctx", "`context.toRelRoot(node)`")
+    s.msg("ctx", "planner", "`flinkPlanner.rel(sqlNode)`")
+    s.msg("planner", "rel", "`convertQuery(sqlNode, false, true)`：生成 LogicalProject / Filter / TableScan")
+    s.ret("rel", "planner", "`RelRoot`")
+    s.ret("planner", "ctx", "`RelRoot`")
+    s.ret("ctx", "qc", "`RelRoot`")
     s.ret("qc", "convs", "`new PlannerQueryOperation(relational.project(), ...)`")
-    s.branch("[else] 没有已注册的转换器")
+    s.branch("[else] 没有转换器认领（按类、按 SqlKind 都未命中）")
     s.ret("convs", "conv", "`Optional.empty()`")
     s.end()
     s.self_("conv", "剩下的分支：`convertSqlInsert` 等方法处理 INSERT 与 DDL，`new SinkModifyOperation(contextResolvedTable, childOperation)`")
@@ -237,9 +241,10 @@ def class_stage3():
     base = UmlClass("PlannerBase (abstract)", ["catalogManager"], ["translate(modifyOperations)", "translateToRel(modifyOperation)", "optimize(relNode)", "translateToExecNodeGraph(...)", "translateToPlan(execGraph)"], kind="abstract")
     stream = UmlClass("StreamPlanner", [], ["getOptimizer()", "translateToPlan(execGraph)"])
     batch = UmlClass("BatchPlanner", [], ["getOptimizer()", "translateToPlan(execGraph)"])
-    builder = UmlClass("RelBuilder (Calcite)", [], ["queryOperation(query)", "push(rel)", "build(): RelNode"], kind=EXT)
+    builder = UmlClass("FlinkRelBuilder", [], ["queryOperation(query)", "push(rel)", "build(): RelNode"])
     utils = UmlClass("DynamicSinkUtils", [], ["convertSinkToRel(...)", "validateSchemaAndApplyImplicitCast(...)"], kind="object")
-    logical_sink = UmlClass("LogicalSink / LogicalLegacySink", ["tableSink", "input"], ["create(...)"], kind=EXT)
+    logical_sink = UmlClass("LogicalSink", ["tableSink", "input"], ["create(...)"])
+    legacy_sink = UmlClass("LogicalLegacySink", ["sink", "input"], ["create(...)"])
     rel = UmlClass("RelNode (Calcite)", [], ["explain()", "getInputs()"], kind=EXT)
     agg = UmlClass("LogicalAggregate / LogicalFilter / LogicalTableScan", [], [], kind=EXT)
     width = grid(d, [
@@ -247,13 +252,15 @@ def class_stage3():
         [(base, 60), (stream, 330)],
         [(batch, 330)],
         [(builder, 60), (utils, 200), (logical_sink, 370), (rel, 520), (agg, 660)],
+        [(legacy_sink, 370)],
     ])
     tree(d, base, [stream, batch], 292)
     d.edge(base, sink_op, kind="assoc", a="left", b="right", ta=0.15, tb=0.5, label="translateToRel(modifyOperation)")
     d.edge(base, builder, kind="dep", a="right", b="left", ta=0.15, tb=0.3, label="queryOperation(child).build()")
     d.edge(base, utils, kind="dep", a="right", b="left", ta=0.45, tb=0.3, label="DynamicTableSink")
     d.edge(utils, logical_sink, kind="create", a="bottom", b="top")
-    d.edge(logical_sink, rel, a="bottom", b="top", label="input")
+    d.edge(logical_sink, rel, a="bottom", b="top")
+    d.edge(legacy_sink, rel, a="bottom", b="right")
     d.edge(agg, rel, a="top", b="bottom")
     return d.render(width, 780)
 
@@ -264,8 +271,8 @@ def seq_stage3():
     s.p("env", "TableEnvironmentImpl", "table-api-java")
     s.p("base", "PlannerBase", "planner")
     s.p("op", "SinkModifyOperation", "operations")
-    s.p("rb", "RelBuilder", "Calcite")
-    s.p("cm", "CatalogManager", "catalog")
+    s.p("rb", "FlinkRelBuilder", "planner")
+    s.p("fu", "FactoryUtil", "factories")
     s.p("utils", "DynamicSinkUtils", "planner")
     s.msg("env", "base", "`translate([SinkModifyOperation])`")
     s.self_("base", "`beforeTranslation()`：记录翻译开始时间等上下文")
@@ -275,10 +282,11 @@ def seq_stage3():
     s.msg("base", "rb", "`queryOperation(child).build()`")
     s.note("rb", ["把第 2 阶段保存在 PlannerQueryOperation 中的 RelNode 原样压入并取出。"])
     s.ret("rb", "base", "`RelNode`（LogicalAggregate ...）")
-    s.msg("base", "cm", "`getTable(contextResolvedTable, dynamicOptions)`")
-    s.ret("cm", "base", "`(ResolvedCatalogTable, DynamicTableSink)`")
+    s.self_("base", "`getTableSink(contextResolvedTable, dynamicOptions)`")
+    s.msg("base", "fu", "`createDynamicTableSink(factory, identifier, table, ...)`")
+    s.ret("fu", "base", "`DynamicTableSink`（与 ResolvedCatalogTable 一起包装成 Option）")
     s.msg("base", "utils", "`convertSinkToRel(relBuilder, input, sinkOperation, sink)`")
-    s.self_("utils", "校验 sink 与查询的物理列类型，必要时插入隐式 CAST，协商 changelog 模式")
+    s.self_("utils", "准备 sink（校验分区、OVERWRITE、元数据），校验查询与 sink 的列类型，必要时插入隐式 CAST")
     s.ret("utils", "base", "`LogicalSink`")
     s.note(("base", "rb"), ["translate() 随后依次执行 optimize、", "translateToExecNodeGraph、translateToPlan，", "对应第 4、5、6 阶段。"])
     return s.render()
@@ -291,45 +299,49 @@ def seq_stage3():
 @builder.figure("class-stage4")
 def class_stage4():
     d = ClassDiagram("svg-class-stage4", "阶段 4 类图：优化器与程序链")
-    opt = UmlClass("Optimizer (abstract)", [], ["optimize(roots: Seq[RelNode])", "doOptimize(roots)"], kind="abstract")
+    opt = UmlClass("Optimizer (trait)", [], ["optimize(roots: Seq[RelNode])"], kind="interface")
+    csg = UmlClass("CommonSubGraphBasedOptimizer (abstract)", ["NEXT_ID"], ["optimize(roots)", "doOptimize(roots)"], kind="abstract")
     stream_opt = UmlClass("StreamCommonSubGraphBasedOptimizer", ["planner: StreamPlanner"], ["doOptimize(roots)", "optimizeBlock(block)", "optimizeTree(plan, ...)"])
     batch_opt = UmlClass("BatchCommonSubGraphBasedOptimizer", ["planner: BatchPlanner"], ["doOptimize(roots)"])
     blocks = UmlClass("RelNodeBlockPlanBuilder", [], ["buildRelNodeBlockPlan(roots, config)"], kind="object")
-    block = UmlClass("RelNodeBlock", ["children", "plan: RelNode"], ["setOptimizedPlan(plan)"])
+    block = UmlClass("RelNodeBlock", ["outputNode: RelNode", "optimizedPlan", "childBlocks"], ["getPlan()", "setOptimizedPlan(plan)"])
     program = UmlClass("FlinkStreamProgram", [], ["buildProgram(tableConfig): FlinkChainedProgram"], kind="object")
     rules = UmlClass("FlinkStreamRuleSets", ["LOGICAL_OPT_RULES", "LOGICAL_REWRITE", "PHYSICAL_OPT_RULES"], [], kind="object")
-    chain = UmlClass("FlinkChainedProgram", ["programs"], ["optimize(context)", "addLast(name, program)"])
+    chain = UmlClass("FlinkChainedProgram", ["programNames", "programMap"], ["optimize(context)", "addLast(name, program)"])
     group = UmlClass("FlinkGroupProgram", ["programs"], ["optimize(context)"])
     hep = UmlClass("FlinkHepRuleSetProgram", ["rules", "matchOrder"], ["optimize(context)"])
     volcano = UmlClass("FlinkVolcanoProgram", ["rules", "requiredOutputTraits"], ["optimize(context)"])
     custom = UmlClass("FlinkChangelogModeInferenceProgram 等自定义程序", [], ["optimize(context)"])
     calcite = UmlClass("HepPlanner / VolcanoPlanner", [], ["规则匹配 / 代价搜索"], kind=EXT)
     width = grid(d, [
-        [(opt, 60), (program, 230), (rules, 370)],
-        [(stream_opt, 60), (chain, 230)],
-        [(batch_opt, 60), (group, 230), (hep, 370), (volcano, 510)],
-        [(blocks, 60), (block, 210), (custom, 370), (calcite, 510)],
-    ], gap=120)
-    tree(d, opt, [stream_opt, batch_opt], 38)
-    d.edge(stream_opt, blocks, a="bottom", b="bottom", ta=0.5, tb=0.85, label="按 sink 切块", tlabel=0.5, dy=15)
-    d.edge(blocks, block, a="bottom", b="top")
-    d.edge(stream_opt, program, a="bottom", b="top", ta=0.3, tb=0.8, label="getStreamProgram（可配置替换）", tlabel=0.5, dy=-5)
-    d.edge(program, chain, kind="create", a="right", b="left", label="addLast(...)")
-    d.edge(chain, group, kind="assoc", a="right", b="left", ta=0.3, tb=0.3)
-    d.edge(chain, hep, kind="assoc", a="right", b="left", ta=0.5, tb=0.15)
-    d.edge(chain, volcano, kind="assoc", a="bottom", b="left", ta=0.5, tb=0.5)
-    d.edge(hep, rules, kind="dep", a="left", b="right", ta=0.9, tb=0.5, label="add(ruleSet)")
-    d.edge(hep, calcite, kind="dep", a="right", b="left", ta=0.5, tb=0.2)
+        [(opt, 60), (batch_opt, 230), (blocks, 430)],
+        [(csg, 60), (stream_opt, 230), (block, 430)],
+        [(program, 230), (chain, 430), (volcano, 600)],
+        [(group, 230), (hep, 430)],
+        [(custom, 230), (rules, 430), (calcite, 600)],
+    ], gap=80)
+    d.edge(csg, opt, a="left", b="right")
+    tree(d, csg, [batch_opt, stream_opt], 199, tc=[0.5, 0.53])
+    d.edge(stream_opt, blocks, kind="dep", a="bottom", b="top", ta=0.3, tb=0.8, label="按 sink 切块")
+    d.edge(blocks, block, kind="create", a="right", b="left")
+    d.edge(stream_opt, program, kind="dep", a="right", b="left", ta=0.3, tb=0.5, label="getStreamProgram（可配置替换）")
+    d.edge(program, chain, kind="create", a="bottom", b="top", label="addLast(...)", label_anchor="end", dx=-6)
+    d.edge(chain, group, kind="assoc", a="top", b="bottom", ta=0.8)
+    d.edge(chain, hep, kind="assoc", a="right", b="left", ta=0.8, tb=0.4)
+    d.edge(chain, volcano, kind="assoc", a="bottom", b="top")
+    d.edge(hep, rules, kind="dep", a="right", b="left", ta=0.3, tb=0.5, label="add(ruleSet)")
+    d.edge(hep, calcite, kind="dep", a="right", b="left", ta=0.8, tb=0.2)
     d.edge(volcano, calcite, kind="dep", a="right", b="left", ta=0.5, tb=0.8)
-    return d.render(width, 640)
+    return d.render(width, 740)
 
 
 @builder.figure("flow-optimize-programs")
 def flow_optimize_programs():
     f = Flow("svg-optimize-programs", "流模式的优化程序链（FlinkStreamProgram.buildProgram）")
     groups = [
-        ("g0", "SUBQUERY_REWRITE", ["表引用改写、半连接、子查询展开；correlate 转为时态表 join"], None),
-        ("g1", "TEMPORAL_JOIN_REWRITE", ["去相关：PRE_DECORRELATION_RULES 与 FlinkDecorrelateProgram"], None),
+        ("g0", "SUBQUERY_REWRITE", ["表引用改写、子查询改写为半连接、子查询展开"], None),
+        ("g1", "TEMPORAL_JOIN_REWRITE", ["correlate 转为时态表 join；", "应用 EnumerableToLogicalTableScan 规则"], None),
+        ("g1b", "DECORRELATE", ["去相关：PRE_DECORRELATION_RULES 与 FlinkDecorrelateProgram"], None),
         ("g2", "DEFAULT_REWRITE", ["DEFAULT_REWRITE_RULES：默认的逻辑改写"], None),
         ("g3", "PREDICATE_PUSHDOWN", ["谓词改写；分区与过滤条件下推到 TableScan；裁剪空结果"], None),
         ("g4", "JOIN_REORDER（可配置开关）", ["先合并为 MultiJoin，再做 join 重排"], None),
@@ -342,8 +354,8 @@ def flow_optimize_programs():
     nodes, nx, nw = flow_column(f, groups, 66, 20)
     for a, b in zip(nodes, nodes[1:]):
         f.edge(a["key"], b["key"])
-    f.c.note(nx, nodes[0]["y"] - 40, ["黄色：Volcano 程序，按代价搜索；", "其余：Hep 程序，", "按规则集合反复匹配。"], width=nw)
-    f.c.note(nx, nodes[6]["y"] - 40, ["LOGICAL 把 Calcite 的 Logical* 节点", "换成 FlinkLogical* 节点；", "PHYSICAL 再换成 StreamPhysical* 节点。"], width=nw)
+    f.c.note(nx, nodes[0]["y"] - 40, ["黄色：Volcano 程序，按代价搜索；", "其余：Hep 程序，", "或直接改写计划的自定义程序。"], width=nw)
+    f.c.note(nx, nodes[7]["y"] - 40, ["LOGICAL 把 Calcite 的 Logical* 节点", "换成 FlinkLogical* 节点；", "PHYSICAL 再换成 StreamPhysical* 节点。"], width=nw)
     return f.render(left=20, right=20)
 
 
@@ -355,6 +367,7 @@ def seq_stage4():
     s.p("blk", "RelNodeBlockPlanBuilder", "planner")
     s.p("prog", "FlinkStreamProgram", "planner")
     s.p("chain", "FlinkChainedProgram", "planner")
+    s.p("program", "FlinkHepRuleSetProgram 等", "FlinkOptimizeProgram")
     s.p("calcite", "Calcite Planner", "Hep / Volcano")
     s.msg("base", "opt", "`optimize([LogicalSink])`")
     s.msg("opt", "blk", "`buildRelNodeBlockPlan(roots, tableConfig)`")
@@ -364,13 +377,19 @@ def seq_stage4():
     s.ret("prog", "opt", "`FlinkChainedProgram`")
     s.msg("opt", "chain", "`optimize(context)`（对每个块）")
     s.begin("loop", "程序链中的每个 Program")
-    s.msg("chain", "calcite", "`optimize(context)`")
+    s.msg("chain", "program", "`program.optimize(input, context)`")
     s.begin("alt", "Hep 程序：规则集合")
-    s.self_("calcite", "`HepPlanner`：按匹配顺序反复应用规则，直到没有规则再命中")
+    s.msg("program", "calcite", "`FlinkHepProgram` 创建 `new HepPlanner(hepProgram)`")
+    s.self_("calcite", "`setRoot(input)` 后 `findBestExp()`：按匹配顺序反复应用规则，直到没有规则再命中")
+    s.ret("calcite", "program", "新的 RelNode")
     s.branch("[else] Volcano 程序：代价搜索")
+    s.msg("program", "calcite", "`Programs.ofRules(rules).run(...)`")
     s.self_("calcite", "`VolcanoPlanner`：枚举等价计划，按代价选择满足 trait 的一个")
+    s.ret("calcite", "program", "新的 RelNode")
+    s.branch("[else] 自定义程序：直接改写计划")
+    s.self_("program", "`FlinkChangelogModeInferenceProgram` 等用访问器直接改写 RelNode")
     s.end()
-    s.ret("calcite", "chain", "新的 RelNode")
+    s.ret("program", "chain", "新的 RelNode")
     s.end()
     s.ret("chain", "opt", "StreamPhysicalSink")
     s.ret("opt", "base", "`Seq[StreamPhysicalRel]`")
@@ -388,34 +407,38 @@ def class_stage5():
     phys = UmlClass("FlinkPhysicalRel (trait)", [], ["translateToExecNode(isCompiled)"], kind="interface")
     sp = UmlClass("StreamPhysicalRel", [], ["requireWatermark"], kind="interface")
     bp = UmlClass("BatchPhysicalRel", [], [], kind="interface")
-    calc = UmlClass("StreamPhysicalCalc", ["projection", "condition"], ["translateToExecNode()"])
+    calc = UmlClass("StreamPhysicalCalc", ["calcProgram: RexProgram", "outputRowType"], ["translateToExecNode()"])
     gen = UmlClass("ExecNodeGraphGenerator", ["visitedRels: IdentityHashMap"], ["generate(relNodes, isCompiled): ExecNodeGraph", "generate(rel, isCompiled): ExecNode<?>"])
     graph = UmlClass("ExecNodeGraph", ["rootNodes"], ["getRootNodes()"])
-    node = UmlClass("ExecNode", [], ["getDescription()", "getInputEdges()", "translateToPlan(planner)"], kind="interface")
-    edge = UmlClass("ExecEdge", ["source", "target", "inputProperty"], [])
+    trans = UmlClass("ExecNodeTranslator", [], ["translateToPlan(planner)"], kind="interface")
+    node = UmlClass("ExecNode", [], ["getDescription()", "getInputEdges()"], kind="interface")
+    edge = UmlClass("ExecEdge", ["source", "target", "shuffle", "exchangeMode"], [])
     base = UmlClass("ExecNodeBase (abstract)", ["persistedConfig", "inputEdges"], ["translateToPlan(planner)", "setInputEdges(edges)"], kind="abstract")
     sn = UmlClass("StreamExecNode", [], [], kind="interface")
-    ec = UmlClass("StreamExecCalc", ["projection", "condition"], ["translateToPlanInternal(planner, config)"])
-    es = UmlClass("StreamExecSink", ["table", "changelogMode", "sink"], ["translateToPlanInternal(planner, config)"])
+    cec = UmlClass("CommonExecCalc", ["projection", "condition"], ["translateToPlanInternal(planner, config)"])
+    ec = UmlClass("StreamExecCalc", [], [])
+    es = UmlClass("StreamExecSink", ["tableSinkSpec（CommonExecSink）", "inputChangelogMode", "upsertMaterialize", "inputUpsertKey"], ["translateToPlanInternal(planner, config)"])
     proc = UmlClass("ExecNodeGraphProcessor", [], ["process(graph, context)"], kind="interface")
     width = grid(d, [
         [(phys, 60), (sp, 240), (bp, 340), (calc, 450)],
-        [(gen, 60), (node, 240), (base, 400), (ec, 560)],
-        [(graph, 60), (edge, 240), (sn, 400), (es, 560)],
+        [(gen, 60), (trans, 200), (node, 330), (base, 455), (cec, 610), (ec, 770)],
+        [(graph, 60), (edge, 330), (sn, 455), (es, 610)],
         [(proc, 60)],
     ], left=44)
     tree(d, phys, [sp, bp], 205)
     d.edge(calc, sp, a="left", b="left", ta=0.5, tb=0.5, label="继承")
     d.edge(gen, phys, kind="dep", a="left", b="right", ta=0.3, tb=0.6, label="translateToExecNode()")
     d.edge(gen, graph, kind="create", a="right", b="left", label="new ExecNodeGraph(rootNodes)")
-    d.edge(graph, proc, kind="dep", a="right", b="left", label="流模式没有注册处理器")
-    d.edge(gen, edge, a="bottom", b="top", ta=0.5, tb=0.3, label="为每个输入连接 ExecEdge", tlabel=0.5, dy=-5)
-    d.edge(base, node, a="top", b="bottom", ta=0.25)
-    d.edge(sn, node, kind="impl", a="top", b="bottom", ta=0.7, tb=0.75)
-    d.edge(edge, node, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="source / target")
-    tree(d, base, [ec], 528, ta=0.5)
-    tree(d, sn, [es], 528, ta=0.5)
-    return d.render(width, 700)
+    d.edge(proc, graph, kind="dep", a="left", b="right", label="process(graph, context)；流模式没有注册处理器")
+    d.edge(gen, edge, kind="create", a="bottom", b="top", ta=0.85, tb=0.3, label="为每个输入连接 ExecEdge", tlabel=0.5, dy=-5)
+    tree(d, trans, [node], 310)
+    d.edge(base, node, kind="impl", a="top", b="bottom", ta=(node.x + node.w / 2 - base.x) / base.w)
+    d.edge(sn, node, kind="ext", a="left", b="right", ta=0.5, tb=0.85)
+    d.edge(edge, node, kind="assoc", a="left", b="right", ta=0.25, tb=0.3, label="source / target")
+    tree(d, base, [cec], 586)
+    tree(d, cec, [ec], 742)
+    d.edge(es, sn, kind="impl", a="top", b="bottom", ta=(sn.x + sn.w / 2 - es.x) / es.w)
+    return d.render(width, 810)
 
 
 @builder.figure("seq-stage5")
@@ -426,6 +449,7 @@ def seq_stage5():
     s.p("rel", "StreamPhysicalRel", "物理计划节点")
     s.p("node", "ExecNode", "StreamExecCalc 等")
     s.p("proc", "ExecNodeGraphProcessor", "processor")
+    s.note("base", ["先检查根节点都是 FlinkPhysicalRel，否则抛出 TableException。"])
     s.msg("base", "gen", "`generate([StreamPhysicalSink], isCompiled = false)`")
     s.begin("loop", "每个物理节点（后序遍历：先输入，后自身）")
     s.self_("gen", "`visitedRels.get(rel)`：同一个 RelNode 只转换一次")
@@ -437,9 +461,8 @@ def seq_stage5():
     s.msg("gen", "node", "`setInputEdges([ExecEdge(source = input, target = this)])`")
     s.end()
     s.ret("gen", "base", "`ExecNodeGraph(rootNodes)`")
-    s.note("base", ["先检查所有节点都是 FlinkPhysicalRel，否则抛出 TableException。"])
     s.msg("base", "proc", "`process(graph, context)`")
-    s.note("proc", ["流模式（StreamPlanner）没有注册任何处理器；", "批模式有多个处理器，例如为 join 估算数据量、调整算子并行度。"])
+    s.note("proc", ["流模式（StreamPlanner）没有注册任何处理器；", "批模式有多个处理器，例如检测并拆解死锁、", "把多个算子合并成多输入节点、", "为缺少哈希 Exchange 的输入补充 Exchange 节点。"])
     return s.render()
 
 
@@ -451,29 +474,29 @@ def seq_stage5():
 def class_stage6():
     d = ClassDiagram("svg-class-stage6", "阶段 6 类图：ExecNode 翻译成 Transformation")
     base = UmlClass("ExecNodeBase (abstract)", ["transformation"], ["translateToPlan(planner)  final", "translateToPlanInternal(planner, config)  abstract"], kind="abstract")
-    single = UmlClass("SingleTransformationTranslator", [], ["translateToPlanInternal(planner, config)"], kind="interface")
-    calc = UmlClass("StreamExecCalc", ["projection", "condition"], ["translateToPlanInternal(planner, config)"])
-    config = UmlClass("ExecNodeConfig", ["tableConfig", "persistedConfig"], ["of(tableConfig, persistedConfig, isCompiled)"], kind="object")
+    single = UmlClass("SingleTransformationTranslator", [], [], kind="interface")
+    calc = UmlClass("CommonExecCalc", ["projection", "condition"], ["translateToPlanInternal(planner, config)"])
+    config = UmlClass("ExecNodeConfig", ["tableConfig", "nodeConfig", "isCompiled"], ["of(tableConfig, nodeConfig, isCompiled)"])
     factory = UmlClass("StreamOperatorFactory", [], ["createStreamOperator(parameters)", "getChainingStrategy()"], kind="interface")
-    simple = UmlClass("SimpleOperatorFactory / SinkWriterOperatorFactory", ["operator"], [])
-    codegen = UmlClass("CodeGenOperatorFactory", ["generatedOperator"], [])
-    t = UmlClass("Transformation (abstract)", ["name", "parallelism", "inputs", "outputType"], ["getInputs()", "setParallelism(p)"])
+    simple = UmlClass("SimpleOperatorFactory", ["operator"], [])
+    codegen = UmlClass("CodeGenOperatorFactory", ["generatedClass"], [])
+    t = UmlClass("Transformation (abstract)", ["name", "parallelism", "outputType"], ["getInputs()  abstract", "setParallelism(p)"], kind="abstract")
     one = UmlClass("OneInputTransformation", ["operatorFactory", "input"], [])
     sink = UmlClass("SinkTransformation", ["sink", "chainingStrategy"], [])
     part = UmlClass("PartitionTransformation", ["partitioner", "exchangeMode"], [])
     width = grid(d, [
         [(base, 60), (single, 270), (calc, 400)],
         [(config, 60), (factory, 270), (simple, 420), (codegen, 570)],
-        [(t, 60), (one, 270), (sink, 400)],
+        [(t, 60), (one, 270)],
         [(part, 270)],
+        [(sink, 270)],
     ], left=44)
-    d.edge(single, base, kind="dep", a="top", b="bottom")
-    d.edge(calc, single, kind="impl", a="top", b="bottom")
+    d.edge(base, single, kind="dep", a="bottom", b="top", label="instanceof 检查", label_anchor="start", dx=6)
+    d.edge(calc, single, kind="impl", a="top", b="bottom", ta=(single.x + single.w / 2 - calc.x) / calc.w)
     d.edge(base, config, kind="create", a="right", b="left", ta=0.3, tb=0.3)
     d.edge(base, t, kind="create", a="top", b="top", ta=0.7, tb=0.3, label="translateToPlanInternal() 创建", tlabel=0.5, dy=-5)
-    tree(d, t, [one, part], (t.bottom + one.y) / 2, ta=0.6, tc=[0.5, 0.5])
-    d.edge(sink, t, kind="impl", a="left", b="left", ta=0.5, tb=0.8)
-    d.edge(simple, factory, a="top", b="bottom")
+    tree(d, t, [one, part, sink], (t.bottom + one.y) / 2, ta=0.6, tc=[0.5, 0.5, 0.5])
+    d.edge(simple, factory, kind="impl", a="top", b="bottom", ta=(factory.x + factory.w / 2 - simple.x) / simple.w)
     d.edge(codegen, factory, kind="impl", a="left", b="left", ta=0.5, tb=0.3)
     d.edge(calc, codegen, kind="create", a="bottom", b="top", ta=0.5, tb=0.5)
     d.edge(one, factory, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="operatorFactory", dy=-5)
@@ -486,25 +509,30 @@ def seq_stage6():
     s.p("planner", "StreamPlanner", "planner")
     s.p("sink", "StreamExecSink", "ExecNode")
     s.p("agg", "StreamExecGroupAggregate", "ExecNode")
+    s.p("exchange", "StreamExecExchange", "ExecNode")
     s.p("calc", "StreamExecCalc", "ExecNode")
-    s.p("gen", "算子代码生成", "CodeGenOperatorFactory")
+    s.p("gen", "CalcCodeGenerator", "codegen")
     s.p("tr", "Transformation", "api.dag")
     s.msg("planner", "sink", "`translateToPlan(planner)`")
     s.self_("sink", "`transformation == null`：只翻译一次，之后直接复用缓存")
-    s.msg("sink", "agg", "`getInputEdges().get(0).getSource().translateToPlan(planner)`")
-    s.msg("agg", "calc", "`getInputEdges().get(0).getSource().translateToPlan(planner)`")
+    s.msg("sink", "agg", "`getInputEdges().get(0).translateToPlan(planner)`")
+    s.msg("agg", "exchange", "`getInputEdges().get(0).translateToPlan(planner)`")
+    s.msg("exchange", "calc", "`getInputEdges().get(0).translateToPlan(planner)`")
     s.self_("calc", "`ExecNodeConfig.of(tableConfig, persistedConfig, isCompiled)`")
     s.msg("calc", "gen", "`CalcCodeGenerator.generateCalcOperator(...)`")
     s.note("gen", ["生成的算子是一段 Java 源码（Janino 编译），", "由 CodeGenOperatorFactory 携带，在 TaskManager 上实例化。"])
     s.ret("gen", "calc", "`CodeGenOperatorFactory`")
     s.msg("calc", "tr", "`new OneInputTransformation(input, \"Calc[2]\", factory, outputType, parallelism)`")
-    s.ret("calc", "agg", "`Transformation`（Calc）")
-    s.msg("agg", "tr", "`new PartitionTransformation(calc, \"Exchange[3]\", KeyGroupStreamPartitioner)`")
+    s.note(("calc", "tr"), ["每个节点翻译完自己的 Transformation 后都留在 `translateToPlan` 中检查：", "`this instanceof SingleTransformationTranslator` 且", "`inputsContainSingleton(transformation)` 时 `setParallelism(1)`"])
+    s.ret("calc", "exchange", "`Transformation`（Calc）")
+    s.msg("exchange", "tr", "`new PartitionTransformation(input, new KeyGroupStreamPartitioner(keySelector, 128))`")
+    s.self_("exchange", "`createTransformationMeta(\"exchange\", config).fill(transformation)`：名称 Exchange[3]")
+    s.ret("exchange", "agg", "`PartitionTransformation`（Exchange[3]）")
     s.msg("agg", "tr", "`new OneInputTransformation(exchange, \"GroupAggregate[4]\", factory, ...)`")
     s.ret("agg", "sink", "`Transformation`（GroupAggregate）")
-    s.msg("sink", "tr", "`new SinkTransformation(...)`（SinkWriterOperatorFactory）")
+    s.msg("sink", "tr", "`DataStreamSink.forSink(dataStream, sink, ...)`：`new SinkTransformation(input, sink, outputType, \"Sink\", parallelism, ...)`")
+    s.note("tr", ["SinkTransformation 只保存 Sink，不带算子工厂；", "SinkWriterOperatorFactory 在第 7 阶段", "由 SinkTransformationTranslator 创建。"])
     s.ret("sink", "planner", "`SinkTransformation`")
-    s.self_("planner", "`inputsContainSingleton(transformation)` 为真时 `setParallelism(1)`")
     s.self_("planner", "返回 `transformations ++ planner.extraTransformations`")
     s.note(("calc", "gen"), ["翻译顺序从 sink 出发递归向下：", "输入的 Transformation 先生成，", "所以每个节点都能直接引用它的输入。"])
     return s.render()
@@ -520,15 +548,15 @@ def class_stage7():
     env = UmlClass("StreamExecutionEnvironment", ["transformations", "configuration"], ["generateStreamGraph(transformations)", "executeAsync(streamGraph)"])
     gen = UmlClass("StreamGraphGenerator", ["alreadyTransformed", "translatorMap"], ["generate(): StreamGraph", "transform(t)", "translate(translator, t)"])
     tt = UmlClass("TransformationTranslator", [], ["translateForStreaming(t, context)", "translateForBatch(t, context)"], kind="interface")
-    ctx = UmlClass("Context", [], ["getStreamGraph()", "generateOperatorName(...)"], kind="interface")
+    ctx = UmlClass("Context", [], ["getStreamGraph()", "getStreamNodeIds(t)"], kind="interface")
     graph = UmlClass("StreamGraph", ["streamNodes", "sinks", "sources"], ["addOperator(...)", "addNode(...)", "addEdge(...)"])
     node = UmlClass("StreamNode", ["operatorFactory", "parallelism", "inEdges", "outEdges"], ["getId()", "getOperatorName()"])
     impls = UmlClass("TransformationTranslator 的实现类", ["OneInputTransformationTranslator", "SourceTransformationTranslator", "SinkTransformationTranslator", "PartitionTransformationTranslator", "LegacySourceTransformationTranslator"], ["translateInternal(...)"])
-    p = UmlClass("StreamPartitioner (abstract)", [], ["selectChannels(value, n)"], kind="abstract")
-    edge = UmlClass("StreamEdge", ["sourceId", "targetId", "partitioner"], ["getPartitioner()"])
-    fwd = UmlClass("ForwardPartitioner", [], [])
-    key = UmlClass("KeyGroupStreamPartitioner", [], [])
-    reb = UmlClass("RebalancePartitioner", [], [])
+    p = UmlClass("StreamPartitioner (abstract)", [], ["copy()", "isPointwise()", "getDownstreamSubtaskStateMapper()"], kind="abstract")
+    edge = UmlClass("StreamEdge", ["sourceId", "targetId", "outputPartitioner"], ["getPartitioner()"])
+    fwd = UmlClass("ForwardPartitioner", [], ["selectChannel(record)"])
+    key = UmlClass("KeyGroupStreamPartitioner", [], ["selectChannel(record)"])
+    reb = UmlClass("RebalancePartitioner", [], ["selectChannel(record)"])
     width = grid(d, [
         [(env, 60), (graph, 260), (p, 580)],
         [(gen, 60), (node, 260), (edge, 490)],
@@ -539,7 +567,7 @@ def class_stage7():
     d.edge(gen, tt, kind="assoc", a="right", b="left", ta=0.2, tb=0.2, label="translatorMap.get(t.getClass())")
     d.edge(tt, ctx, kind="assoc", a="right", b="left", ta=0.5, tb=0.5, label="ContextImpl")
     d.edge(impls, tt, kind="impl", a="top", b="bottom")
-    d.edge(gen, graph, a="bottom", b="top", ta=0.2, tb=0.6, label="generate()", tlabel=0.5, dy=-5)
+    d.edge(gen, graph, kind="dep", a="bottom", b="top", ta=0.2, tb=0.6, label="generate()", tlabel=0.5, dy=-5)
     d.edge(graph, node, kind="create", a="right", b="left", label="addNode", tlabel=0.5, dy=-5)
     d.edge(graph, edge, kind="create", a="right", b="left", ta=0.85, tb=0.5, label="addEdge", tlabel=0.6, dy=-5)
     d.edge(node, edge, kind="assoc", a="bottom", b="top", ta=0.8, tb=0.8, label="inEdges / outEdges")
@@ -557,7 +585,7 @@ def seq_stage7():
     s.p("exec", "DefaultExecutor", "planner")
     s.p("env", "StreamExecutionEnvironment", "streaming-api")
     s.p("gen", "StreamGraphGenerator", "streaming-api")
-    s.p("tt", "TransformationTranslator", "runtime.translators")
+    s.p("tt", "TransformationTranslator", "streaming-api（实现在 runtime.translators）")
     s.p("graph", "StreamGraph", "streaming-api")
     s.p("node", "StreamNode", "streaming-api")
     s.msg("exec", "env", "`generateStreamGraph(transformations)`")
@@ -566,18 +594,18 @@ def seq_stage7():
     s.begin("loop", "从每个 sink Transformation 开始")
     s.msg("gen", "gen", "`transform(transformation)`")
     s.note("gen", ["alreadyTransformed 记录已经处理过的 Transformation；", "再次遇到时直接返回它对应的节点编号。"])
+    s.msg("gen", "gen", "`translatorMap.get(transform.getClass())`")
     s.msg("gen", "gen", "`transform(input)`：先递归处理输入")
-    s.msg("gen", "tt", "`translatorMap.get(transform.getClass())`")
     s.msg("gen", "tt", "`translateForStreaming(transform, context)`")
     s.msg("tt", "graph", "`addOperator(...)` / `addSource(...)` / `addSink(...)`")
-    s.msg("graph", "node", "`new StreamNode(id, slotSharingGroup, coLocationGroup, operatorFactory, parallelism, ...)`")
+    s.msg("graph", "node", "`new StreamNode(id, slotSharingGroup, coLocationGroup, operatorFactory, operatorName, jobVertexClass)`")
     s.ret("node", "graph", "`StreamNode`")
     s.ret("graph", "tt", "节点编号")
-    s.msg("tt", "graph", "`addEdge(inputIds, outputId, typeNumber, partitioner, exchangeMode)`")
+    s.msg("tt", "graph", "`addEdge(inputId, outputId, typeNumber)`")
     s.ret("tt", "gen", "`Collection<Integer>`：生成的节点编号")
     s.end()
     s.ret("gen", "env", "`StreamGraph`")
-    s.note(("exec", "gen"), ["这一阶段只构建图，不运行作业。", "PartitionTransformation 不产生算子，", "只给上游节点换一个分区器。"])
+    s.note(("exec", "gen"), ["这一阶段只构建图，不运行作业。", "PartitionTransformation 不产生算子，", "只在它与下游之间的边上设置分区器。"])
     return s.render()
 
 
@@ -591,13 +619,13 @@ def class_stage8():
     utils = UmlClass("PipelineExecutorUtils", [], ["getJobGraph(pipeline, configuration, classLoader)"], kind="object")
     transif = UmlClass("FlinkPipelineTranslator", [], ["translateToJobGraph(...)", "translateToJSONExecutionPlan(...)"], kind="interface")
     trans = UmlClass("StreamGraphTranslator", [], ["translateToJobGraph(...)"])
-    job = UmlClass("JobGraph", ["vertices", "checkpointingSettings"], ["addVertex(vertex)", "getCheckpointingSettings()"])
+    job = UmlClass("JobGraph", ["taskVertices", "snapshotSettings"], ["addVertex(vertex)", "getCheckpointingSettings()"])
     gen = UmlClass("StreamingJobGraphGenerator", ["streamGraph", "jobGraph", "chainedConfigs"], ["createJobGraph(classLoader, streamGraph, jobID)", "setChaining(...)", "createChain(...)", "createJobVertex(...)", "setPhysicalEdges()", "isChainable(edge, streamGraph)", "configureCheckpointing()"])
     hasher = UmlClass("StreamGraphHasherV2", [], ["traverseStreamGraphAndGenerateHashes(streamGraph)"])
-    vertex = UmlClass("JobVertex", ["name", "parallelism", "inputs", "producedDataSets"], ["setParallelism(p)", "connectNewDataSetAsInput(...)"])
-    jedge = UmlClass("JobEdge", ["sourceId", "distributionPattern"], ["getDistributionPattern()"])
+    vertex = UmlClass("JobVertex", ["name", "parallelism", "inputs", "results"], ["setParallelism(p)", "connectNewDataSetAsInput(...)", "getProducedDataSets()"])
+    jedge = UmlClass("JobEdge", ["source", "target", "distributionPattern"], ["getSourceId()", "getDistributionPattern()"])
     dataset = UmlClass("IntermediateDataSet", ["id", "producer", "resultType"], ["getId()", "getProducer()"])
-    sc = UmlClass("StreamConfig", ["configuration"], ["setChainStart()", "setChainIndex(i)", "setTransitiveChainedTaskConfigs(configs)", "isChainStart() / isChainEnd()"])
+    sc = UmlClass("StreamConfig", ["config"], ["setChainStart()", "setChainIndex(i)", "setTransitiveChainedTaskConfigs(configs)", "isChainStart() / isChainEnd()"])
     ck = UmlClass("JobCheckpointingSettings", ["checkpointCoordinatorConfiguration"], [])
     width = grid(d, [
         [(utils, 60), (hasher, 240)],
@@ -611,10 +639,10 @@ def class_stage8():
     d.edge(gen, hasher, kind="dep", a="left", b="right", label="生成算子哈希")
     d.edge(gen, job, kind="create", a="top", b="bottom", ta=0.9, tb=0.3, label="addVertex(...)", tlabel=0.5, dy=-5)
     d.edge(gen, vertex, kind="create", a="right", b="left", ta=0.4, tb=0.3, label="new JobVertex(...)", tlabel=0.5, dy=-5)
-    d.edge(gen, jedge, a="bottom", b="top", ta=0.2, tb=0.15, label="setPhysicalEdges()", tlabel=0.5, dy=-5)
-    d.edge(gen, dataset, a="bottom", b="top", ta=0.8, tb=0.2)
+    d.edge(gen, jedge, kind="dep", a="bottom", b="top", ta=0.2, tb=0.15, label="connect(...)", tlabel=0.5, dy=-5)
+    d.edge(gen, dataset, kind="dep", a="bottom", b="top", ta=0.8, tb=0.2, label="connectNewDataSetAsInput(...)", tlabel=0.5, dy=-5)
     d.edge(vertex, jedge, kind="assoc", a="bottom", b="top", ta=0.2, tb=0.85, label="inputs", tlabel=0.3, dy=-5)
-    d.edge(jedge, dataset, kind="assoc", a="right", b="left", label="sourceId")
+    d.edge(jedge, dataset, kind="assoc", a="right", b="left", label="source")
     d.edge(vertex, sc, kind="assoc", a="bottom", b="top", label="即链头的 StreamConfig")
     d.add(ck, gen.x, max(jedge.bottom, sc.bottom) + 60)
     d.edge(gen, ck, kind="create", a="left", b="left", ta=0.8, tb=0.5, label="configureCheckpointing()", tlabel=0.5, dx=-4, dy=-5)
@@ -626,9 +654,9 @@ def flow_jobgraph_steps():
     f = Flow("svg-jobgraph-steps", "StreamingJobGraphGenerator.createJobGraph 的步骤")
     steps = [
         ("k0", "1. 生成算子哈希", ["`StreamGraphHasherV2` 为每个算子生成确定性的哈希，", "哈希决定算子在恢复时的状态归属。"], None),
-        ("k1", "2. 链化：setChaining 与 createChain", ["从每个 sink 出发递归向上，逐条边判断能否链化；", "链头节点生成一个 JobVertex，其余节点只生成 StreamConfig。"], "#fefce8"),
-        ("k2", "3. 设置输出", ["算子级与顶点级的 NonChainedOutput，", "描述经过网络传输的输出。"], None),
-        ("k3", "4. setPhysicalEdges", ["JobVertex 之间用 IntermediateDataSet 与 JobEdge 连接，", "确定 POINTWISE 或 ALL_TO_ALL 的分发方式。"], None),
+        ("k1", "2. 链化：setChaining 与 createChain", ["从每个 source 出发沿出边递归向下，逐条出边判断能否链化；", "链头节点生成一个 JobVertex，其余节点只生成 StreamConfig。"], "#fefce8"),
+        ("k2", "3. 设置输出", ["算子级与顶点级的 NonChainedOutput，描述经过网络传输的输出；", "顶点级输出设置时调用 `connect`，用 IntermediateDataSet 与 JobEdge", "连接 JobVertex，按分区器是否 pointwise 选 POINTWISE 或 ALL_TO_ALL。"], None),
+        ("k3", "4. setPhysicalEdges", ["把 `connect` 记录的物理边按下游顶点归并，", "写入该顶点 StreamConfig 的 `setInPhysicalEdges`。"], None),
         ("k4", "5. 槽共享与协同定位", ["`setSlotSharingAndCoLocation`：", "同一个槽共享组的顶点可以共用 slot。"], None),
         ("k5", "6. 内存与 checkpoint", ["`setManagedMemoryFraction`、`configureCheckpointing`，", "再写入 ExecutionConfig 与作业配置。"], None),
         ("k6", "7. 序列化 StreamConfig", ["并行序列化每个顶点的算子工厂与链内配置，", "JobGraph 随后交给执行器提交。"], None),
@@ -636,7 +664,7 @@ def flow_jobgraph_steps():
     nodes, nx, nw = flow_column(f, steps, 66, 22)
     for a, b in zip(nodes, nodes[1:]):
         f.edge(a["key"], b["key"])
-    f.c.note(nx, nodes[1]["y"] - 40, ["链化是这一阶段的核心决策。", "只有 Forward 或 Rescale 分区、", "同一槽共享组、且算子允许链化时，", "上下游才会合并进同一个 JobVertex。"], width=nw)
+    f.c.note(nx, nodes[1]["y"] - 40, ["链化是这一阶段的核心决策。", "只有 Forward 分区、", "同一槽共享组、且算子允许链化时，", "上下游才会合并进同一个 JobVertex。"], width=nw)
     return f.render(left=20, right=20)
 
 
@@ -653,15 +681,18 @@ def seq_stage8():
     s.msg("exec", "exec", "`executionEnvironment.generateStreamGraph(transformations)`（第 7 阶段）")
     s.ret("exec", "env", "`StreamGraph`（它实现了 Pipeline 接口）")
     s.msg("env", "exec", "`executeAsync(pipeline)`")
-    s.msg("exec", "utils", "`getJobGraph(pipeline, configuration, classLoader)`")
+    s.msg("exec", "exec", "`executionEnvironment.executeAsync(streamGraph)`")
+    s.msg("exec", "exec", "→ `PipelineExecutor.execute(streamGraph, configuration, classLoader)`")
+    s.msg("exec", "utils", "`getJobGraph(pipeline, configuration, classLoader)`（由 PipelineExecutor 的实现调用）")
+    s.self_("utils", "`FlinkPipelineTranslationUtil.getJobGraph(classLoader, pipeline, configuration, parallelism)` 选择 translator")
     s.msg("utils", "tr", "`translateToJobGraph(pipeline, configuration, parallelism)`")
     s.msg("tr", "gen", "`streamGraph.getJobGraph(classLoader, jobID)`")
-    s.self_("gen", "preValidate → 生成算子哈希 → setChaining(createChain) → 设置输出")
-    s.self_("gen", "setPhysicalEdges → setSlotSharingAndCoLocation → setManagedMemoryFraction → configureCheckpointing")
-    s.begin("loop", "每条算子链")
+    s.self_("gen", "preValidate → 生成算子哈希 → setChaining(createChain)")
+    s.begin("loop", "每条算子链（createChain 回到链头时调用 createJobVertex）")
     s.msg("gen", "job", "`jobGraph.addVertex(new JobVertex(...))`")
     s.end()
-    s.msg("gen", "job", "`setCheckpointingSettings(...)`, `setExecutionConfig(...)`, `setJobConfiguration(...)`")
+    s.self_("gen", "设置输出 → setPhysicalEdges → setSlotSharingAndCoLocation → setManagedMemoryFraction → configureCheckpointing")
+    s.msg("gen", "job", "`setSnapshotSettings(...)`, `setExecutionConfig(...)`, `setJobConfiguration(...)`")
     s.self_("gen", "并行序列化各顶点的 StreamConfig，等待全部完成")
     s.ret("gen", "tr", "`JobGraph`")
     s.ret("tr", "utils", "`JobGraph`")

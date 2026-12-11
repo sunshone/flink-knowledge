@@ -689,10 +689,11 @@ class RetractableTopNFunction(AbstractTopNFunction):
                         prev_row = current_row
                         finds_sort_key = True
                         del inputs[j]
-                    elif finds_sort_key:
-                        self.collect_update_before(prev_row, current_rank)
-                        self.collect_update_after(current_row, current_rank)
-                        prev_row = current_row
+                    else:
+                        if finds_sort_key:
+                            self.collect_update_before(prev_row, current_rank)
+                            self.collect_update_after(current_row, current_rank)
+                            prev_row = current_row
                         j += 1
                     current_rank += 1
                 if not inputs:
@@ -743,8 +744,8 @@ class RetractableTopNFunction(AbstractTopNFunction):
                         next_rank -= 1
                         finds_sort_key = True
                         del inputs[j]
-                    elif finds_sort_key:
-                        if next_rank == self.rank_end:
+                    else:
+                        if finds_sort_key and next_rank == self.rank_end:
                             self.collect_insert(prev_row, next_rank)
                         j += 1
                     next_rank += 1
@@ -772,7 +773,7 @@ class RetractableTopNFunction(AbstractTopNFunction):
 
 
 class FastTop1Function(AbstractTopNFunction):
-    """Top-1: a single ValueState row per partition key, mirrored by an LRU cache."""
+    """Top-1: one row per partition key in the heap LRU cache (kvCache), written back to ValueState Top1-Rank-State at checkpoint or eviction."""
 
     def new_state(self):
         return {"row": None}
@@ -1086,6 +1087,24 @@ D(fruit, 3, 44)
 I(fruit, 5, 22)"""
     check("Retractable.testConstantRankRangeWithoutOffsetWithoutRowNumber",
           RetractableTopNFunction(**TEST_KW, rank_end=2, output_rank_number=False), inputs_b, expected_r3)
+
+    # ---- reproducers derived from the Java source (not copied from a unit test): two rows share a
+    # sort key and the later one is retracted, so the loop has to scan past the first row
+    inputs_s = [i("book", 1, 10), i("book", 2, 10), i("book", 3, 5), ub("book", 2, 10)]
+    expected_s = """I(book, 1, 10, 1)
+I(book, 2, 10, 2)
+UB(book, 2, 10, 2)
+UA(book, 3, 5, 2)"""
+    check("Retractable.retractTiedRowWithRowNumber",
+          RetractableTopNFunction(**dict(TEST_KW, cmp=desc), rank_end=2), inputs_s, expected_s)
+
+    expected_s2 = """I(book, 1, 10)
+I(book, 2, 10)
+D(book, 2, 10)
+I(book, 3, 5)"""
+    check("Retractable.retractTiedRowWithoutRowNumber",
+          RetractableTopNFunction(**dict(TEST_KW, cmp=desc), rank_end=2, output_rank_number=False),
+          inputs_s, expected_s2)
 
     return len(failures)
 

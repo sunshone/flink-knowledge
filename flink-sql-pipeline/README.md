@@ -29,7 +29,7 @@
 index.html, 1-*.html ...     页面
 assets/style.css, app.js     页面样式与导航高亮
 assets/stages.js             总览页的“阶段”切换组件
-diagrams/*.svg               十九张图（总览、八张类图、八张时序图、两张流程图、一张程序链）
+diagrams/*.svg               十九张图（总览、八张类图、八张时序图、两张流程图，其中一张是优化程序链）
 diagrams/preview/*.png       不用浏览器查看图时的 PNG 预览（不含中文字形）
 verify/PipelineProbe.java    逐阶段打印产物并运行示例作业
 verify/run.sh                编译并运行探针

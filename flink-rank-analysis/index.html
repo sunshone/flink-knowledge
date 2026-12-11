@@ -29,7 +29,7 @@
   <li>Flink SQL 没有 Top-N 关键字。<code>ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...) </code>加上对序号的过滤条件（例如 <code>WHERE rn &lt;= N</code>），会被优化器识别并改写成 <code>Rank</code> 节点。</li>
   <li>流模式只支持 <code>ROW_NUMBER()</code>。<code>RANK()</code> 与 <code>DENSE_RANK()</code> 能通过逻辑计划阶段，但在 <code>StreamExecRank</code> 被翻译成算子时抛出 <code>TableException</code>。</li>
   <li>批模式恰好相反：只有 <code>RANK()</code> 会被改写成 <code>Rank</code> 节点（局部加全局两阶段），<code>ROW_NUMBER()</code> 与 <code>DENSE_RANK()</code> 仍由 <code>OverAggregate</code> 计算。</li>
-  <li>流模式的 Rank 算子按分区维护一个有序的 Top-N 缓冲，并把它持久化到状态。新记录进入 Top-N 时，它以及名次被挤后的记录会以 <code>-U</code>、<code>+U</code> 的形式发往下游。AppendFast 与 UpdateFast 两种策略下，状态里只保留 Top-N 附近的少量记录；Retract 策略下，状态里保留分区内的全部记录。</li>
+  <li>流模式的 Rank 算子按分区维护一个有序的 Top-N 缓冲，并把它持久化到状态。新记录进入 Top-N 时，它以及名次被挤后的记录会以 <code>-U</code>、<code>+U</code>（缓冲未满时还会出现 <code>+I</code>）的形式发往下游。AppendFast 与 UpdateFast 两种策略下，状态里只保留 Top-N 附近的少量记录；Retract 策略下，状态里保留分区内的全部记录。</li>
   <li>规划期根据输入流的特征选出一种处理策略（AppendFast、UpdateFast 或 Retract），运行期再据此选择五个 Function 之一。选择结果可以用 <code>EXPLAIN</code> 在 <code>Rank(strategy=[...])</code> 中直接看到。</li>
   <li>五个 Function 中有三个使用堆内的 LRU 缓存来减少状态访问，其中两个还带一个有序缓冲 <code>TopNBuffer</code>；UpdatableTopNFunction 与 FastTop1Function 把状态写入推迟到 checkpoint 或缓存淘汰时。</li>
 </ol>
@@ -83,7 +83,7 @@ FLINK_HOME=/path/to/flink-1.19.2 bash verify/run.sh
 
 # 2. 重新生成全部图，并把图与实跑结果写回页面
 python3 tools/build.py</code></pre>
-<p>推演数据经过三层核对：模拟器先与 Flink 单元测试中的 13 个测试方法（分别对三个 Function 运行，共 23 组输入与期望输出）逐条对照；再把八个案例的输出与 Flink 1.19.2 的真实输出逐行比较；最后由 <code>StateProbe</code> 把每一步之后的缓冲与状态与 Flink 原版 Function 类的实际内容逐项比较。三者全部一致后，才使用 <code>demo-out/walkthrough.json</code> 中的推演数据。</p>
+<p>推演数据经过三层核对：模拟器先与 Flink 单元测试中的 14 个测试方法（分别对三个 Function 运行，共 23 组输入与期望输出）逐条对照；再把八个案例的输出与 Flink 1.19.2 的真实输出逐行比较；最后由 <code>StateProbe</code> 把每一步之后的缓冲与状态与 Flink 原版 Function 类的实际内容逐项比较。三者全部一致后，才使用 <code>demo-out/walkthrough.json</code> 中的推演数据。</p>
 
 </main>
 <script src="assets/app.js"></script>
