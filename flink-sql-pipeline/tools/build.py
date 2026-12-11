@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.environ.get("SKILL_SCRIPTS", '/root/gfv/skills/flink-operator-html-analysis/scripts'))
 
 from pagebuild import PageBuilder, esc, pre  # noqa: E402
-from svgkit import ClassDiagram, Flow, Sequence, UmlClass, frame, rich_width, row, tree  # noqa: E402,F401
+from svgkit import ClassDiagram, Flow, Sequence, UmlClass, frame, grid, rich_width, row, tree  # noqa: E402,F401
 
 builder = PageBuilder(root=ROOT, flink_repo=os.environ.get("FLINK_REPO", '/root/gfv/repos/flink'))
 
@@ -86,18 +86,6 @@ def flow_column(f, specs, y0, gap, note_width=340):
     return nodes, 20, note_width
 
 
-def grid(d, cols, left=20, gap=44):
-    """Place classes column by column; a column is a list of (UmlClass, y). Returns the canvas width."""
-    x = left
-    for col in cols:
-        width = 0
-        for cls, y in col:
-            d.add(cls, x, y)
-            width = max(width, cls.w)
-        x += width + gap
-    return x - gap + left
-
-
 @builder.figure("class-stage1")
 def class_stage1():
     d = ClassDiagram("svg-class-stage1", "阶段 1 类图：SQL 文本如何变成 SqlNode")
@@ -116,15 +104,13 @@ def class_stage1():
     ident = UmlClass("SqlIdentifier", ["names"], [])
     literal = UmlClass("SqlLiteral", ["value"], [])
     nodelist = UmlClass("SqlNodeList", [], ["getList()"])
-    x4 = grid(d, [
+    width = grid(d, [
         [(env, 60), (planner, 210), (base, 350)],
         [(parser, 60), (impl, 200), (factory, 380), (default_factory, 470)],
         [(calcite, 200), (extended, 340)],
-    ]) + 44
-    d.add(sql_parser, x4, 60)
-    d.add(node, x4, 210)
-    kids = row(d, [call, ident, literal, nodelist], x4, 480, gap=16)
-    width = max(kids[-1].right, x4 + max(sql_parser.w, node.w)) + 20
+        [(sql_parser, 60), (node, 210)],
+        [(call, 480)], [(ident, 480)], [(literal, 480)], [(nodelist, 480)],
+    ]) + 20
     d.edge(env, planner, kind="assoc", a="bottom", b="top", label="getPlanner()")
     d.edge(base, planner, a="top", b="bottom")
     d.edge(impl, parser, a="top", b="bottom")
@@ -134,8 +120,9 @@ def class_stage1():
     d.edge(impl, calcite, kind="dep", a="right", b="left", ta=0.3, tb=0.3, label="calciteParserSupplier")
     d.edge(impl, extended, kind="dep", a="right", b="left", ta=0.7, tb=0.5, label="先尝试解析命令")
     d.edge(calcite, sql_parser, kind="dep", a="right", b="left", label="SqlParser.create(sql, config)")
-    d.edge(sql_parser, node, a="bottom", b="top", label="parseStmtList() 的元素类型")
-    tree(d, node, kids, 445, ta=(call.right - node.x) / node.w)
+    d.edge(sql_parser, node, a="bottom", b="top", label="parseStmtList() 的元素类型", tlabel=0.5, dx=8, dy=4,
+           label_anchor="start")
+    tree(d, node, [call, ident, literal, nodelist], 445)
     return d.render(width, 600)
 
 
@@ -189,8 +176,8 @@ def class_stage2():
     sc = UmlClass("SqlNodeConverter", [], ["supportedSqlKinds()", "convertSqlNode(node, context)"], kind="interface")
     width = grid(d, [
         [(op, 60), (query, 180), (pq, 300), (conv, 470), (planner, 660), (validator, 830)],
-        [(modify, 180), (sink, 300), (convs, 470), (qc, 660)],
-        [(command, 180), (create, 300), (sc, 470)],
+        [(modify, 180), (sink, 300), (convs, 470)],
+        [(command, 180), (create, 300), (sc, 470), (qc, 660)],
     ])
     tree(d, op, [query, modify, command], 140, tc=[0.5, 0.5, 0.5])
     d.edge(pq, query, a="top", b="bottom")
@@ -199,11 +186,10 @@ def class_stage2():
     d.edge(sink, pq, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="child")
     d.edge(conv, convs, kind="dep", a="right", b="left", label="先查转换器")
     d.edge(convs, sc, kind="assoc", a="right", b="left", label="按 SqlKind 查找")
-    d.edge(qc, sc, kind="impl", a="right", b="left")
+    d.edge(qc, sc, kind="impl", a="top", b="bottom")
     d.edge(conv, planner, kind="dep", a="bottom", b="top", label="validate(sqlNode)")
     d.edge(planner, validator, kind="dep", a="bottom", b="top", label="委派给 Calcite")
     d.edge(qc, planner, kind="dep", a="left", b="right", ta=0.5, tb=0.5, label="toRelRoot(node)")
-    d.edge(conv, planner, kind="dep", a="bottom", b="top")
     return d.render(width, 1000)
 
 
@@ -323,17 +309,16 @@ def class_stage4():
         [(stream_opt, 60), (chain, 230)],
         [(batch_opt, 60), (group, 230), (hep, 370), (volcano, 510)],
         [(blocks, 60), (block, 210), (custom, 370), (calcite, 510)],
-    ])
-    d.edge(stream_opt, opt, a="left", b="right")
-    d.edge(batch_opt, opt, a="top", b="top")
-    d.edge(stream_opt, blocks, a="bottom", b="bottom", label="按 sink 切块", tlabel=0.5, dy=15)
+    ], gap=120)
+    tree(d, opt, [stream_opt, batch_opt], 38)
+    d.edge(stream_opt, blocks, a="bottom", b="bottom", ta=0.5, tb=0.85, label="按 sink 切块", tlabel=0.5, dy=15)
     d.edge(blocks, block, a="bottom", b="top")
     d.edge(stream_opt, program, a="bottom", b="top", ta=0.3, tb=0.8, label="getStreamProgram（可配置替换）", tlabel=0.5, dy=-5)
     d.edge(program, chain, kind="create", a="right", b="left", label="addLast(...)")
     d.edge(chain, group, kind="assoc", a="right", b="left", ta=0.3, tb=0.3)
-    d.edge(chain, hep, kind="assoc", a="right", b="left", ta=0.5, tb=0.5)
-    d.edge(chain, volcano, kind="assoc", a="right", b="left", ta=0.7, tb=0.7)
-    d.edge(hep, rules, kind="dep", a="left", b="right", ta=0.5, tb=0.5, label="各 Program 用 add(ruleSet) 引用规则集")
+    d.edge(chain, hep, kind="assoc", a="right", b="left", ta=0.5, tb=0.15)
+    d.edge(chain, volcano, kind="assoc", a="bottom", b="left", ta=0.5, tb=0.5)
+    d.edge(hep, rules, kind="dep", a="left", b="right", ta=0.9, tb=0.5, label="add(ruleSet)")
     d.edge(hep, calcite, kind="dep", a="right", b="left", ta=0.5, tb=0.2)
     d.edge(volcano, calcite, kind="dep", a="right", b="left", ta=0.5, tb=0.8)
     return d.render(width, 640)
@@ -425,8 +410,8 @@ def class_stage5():
     d.edge(gen, graph, kind="create", a="right", b="left", label="new ExecNodeGraph(rootNodes)")
     d.edge(graph, proc, kind="dep", a="right", b="left", label="流模式没有注册处理器")
     d.edge(gen, edge, a="bottom", b="top", ta=0.5, tb=0.3, label="为每个输入连接 ExecEdge", tlabel=0.5, dy=-5)
-    d.edge(base, node, a="top", b="bottom", ta=0.3)
-    d.edge(sn, node, kind="impl", a="top", b="bottom", ta=0.7, tb=0.3)
+    d.edge(base, node, a="top", b="bottom", ta=0.25)
+    d.edge(sn, node, kind="impl", a="top", b="bottom", ta=0.7, tb=0.75)
     d.edge(edge, node, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="source / target")
     tree(d, base, [ec], 528, ta=0.5)
     tree(d, sn, [es], 528, ta=0.5)
@@ -490,7 +475,7 @@ def class_stage6():
     d.edge(sink, t, kind="impl", a="left", b="left", ta=0.5, tb=0.8)
     d.edge(simple, factory, a="top", b="bottom")
     d.edge(codegen, factory, kind="impl", a="left", b="left", ta=0.5, tb=0.3)
-    d.edge(calc, codegen, kind="create", a="bottom", b="left", ta=0.5, tb=0.5)
+    d.edge(calc, codegen, kind="create", a="bottom", b="top", ta=0.5, tb=0.5)
     d.edge(one, factory, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="operatorFactory", dy=-5)
     return d.render(width, 720)
 
@@ -545,8 +530,8 @@ def class_stage7():
     key = UmlClass("KeyGroupStreamPartitioner", [], [])
     reb = UmlClass("RebalancePartitioner", [], [])
     width = grid(d, [
-        [(env, 60), (graph, 260), (p, 540)],
-        [(gen, 60), (node, 260), (edge, 420)],
+        [(env, 60), (graph, 260), (p, 580)],
+        [(gen, 60), (node, 260), (edge, 490)],
         [(tt, 60), (impls, 260)],
         [(ctx, 60)],
     ])
@@ -558,12 +543,12 @@ def class_stage7():
     d.edge(graph, node, kind="create", a="right", b="left", label="addNode", tlabel=0.5, dy=-5)
     d.edge(graph, edge, kind="create", a="right", b="left", ta=0.85, tb=0.5, label="addEdge", tlabel=0.6, dy=-5)
     d.edge(node, edge, kind="assoc", a="bottom", b="top", ta=0.8, tb=0.8, label="inEdges / outEdges")
-    d.edge(edge, p, kind="assoc", a="left", b="right", ta=0.5, tb=0.5, label="partitioner")
-    d.add(fwd, 20, 680)
-    d.add(key, fwd.right + 20, 680)
-    d.add(reb, key.right + 20, 680)
-    tree(d, p, [fwd, key, reb], 648)
-    return d.render(width, 780)
+    d.edge(edge, p, kind="assoc", a="left", b="right", ta=0.8, tb=0.5, label="partitioner")
+    d.add(fwd, 20, 720)
+    d.add(key, fwd.right + 20, 720)
+    d.add(reb, key.right + 20, 720)
+    tree(d, p, [fwd, key, reb], 688)
+    return d.render(width, 820)
 
 
 @builder.figure("seq-stage7")
@@ -621,14 +606,14 @@ def class_stage8():
         [(job, 60), (vertex, 240), (sc, 560)],
     ])
     d.edge(utils, transif, kind="dep", a="right", b="left", ta=0.3, tb=0.3, label="getJobGraph(...)")
-    d.edge(trans, transif, kind="impl", a="top", b="bottom")
+    d.edge(trans, transif, kind="impl", a="left", b="right")
     d.edge(trans, gen, kind="create", a="bottom", b="top", label="streamGraph.getJobGraph(classLoader, jobID)")
     d.edge(gen, hasher, kind="dep", a="left", b="right", label="生成算子哈希")
     d.edge(gen, job, kind="create", a="top", b="bottom", ta=0.9, tb=0.3, label="addVertex(...)", tlabel=0.5, dy=-5)
     d.edge(gen, vertex, kind="create", a="right", b="left", ta=0.4, tb=0.3, label="new JobVertex(...)", tlabel=0.5, dy=-5)
-    d.edge(gen, jedge, a="bottom", b="top", ta=0.2, tb=0.8, label="setPhysicalEdges()", tlabel=0.5, dy=-5)
+    d.edge(gen, jedge, a="bottom", b="top", ta=0.2, tb=0.15, label="setPhysicalEdges()", tlabel=0.5, dy=-5)
     d.edge(gen, dataset, a="bottom", b="top", ta=0.8, tb=0.2)
-    d.edge(vertex, jedge, kind="assoc", a="bottom", b="top", ta=0.2, tb=0.9, label="inputs", tlabel=0.5, dy=-5)
+    d.edge(vertex, jedge, kind="assoc", a="bottom", b="top", ta=0.2, tb=0.85, label="inputs", tlabel=0.3, dy=-5)
     d.edge(jedge, dataset, kind="assoc", a="right", b="left", label="sourceId")
     d.edge(vertex, sc, kind="assoc", a="bottom", b="top", label="即链头的 StreamConfig")
     d.add(ck, gen.x, max(jedge.bottom, sc.bottom) + 60)

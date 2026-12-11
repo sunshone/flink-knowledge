@@ -15,7 +15,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from svgkit import (Canvas, Flow, Sequence, UmlClass, overlap, package, route, uml_edge,  # noqa: E402
+from svgkit import (Canvas, ClassDiagram, Flow, Sequence, UmlClass, frame, grid, overlap, package,  # noqa: E402
+                    row, route, tree, uml_edge,
                     text_width, LINE, MUTED, PALETTE)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -83,10 +84,10 @@ def fig_planner_pipeline():
     order = ["sql", "parse", "window", "rank", "rewrite", "dedup", "phys", "strategy", "exec", "trans", "run"]
     end = stack_vertical([nodes[k] for k in order], 54, 30)
     for a, b in zip(order, order[1:]):
-        f.edge(a, b, "否" if a == "dedup" else None, dy=-4)
+        f.edge(a, b, "否" if a == "dedup" else None, dy=(-4, 10)[a == "dedup"])
     dedup_yes = f.node("dedup_yes", ["`StreamPhysicalDeduplicateRule` 先匹配：改写成去重算子，", "不再生成 Rank 节点"],
-                       1105, nodes["dedup"]["y"], shape="proc", fill="#f1f5f9")
-    f.edge("dedup", "dedup_yes", "是", a_side="right", b_side="left", dy=-5)
+                       1170, nodes["dedup"]["y"], shape="proc", fill="#f1f5f9")
+    f.edge("dedup", "dedup_yes", "是", a_side="right", b_side="left", tlabel=0.35, dy=-5)
     c = f.c
     ny = nodes["rank"]["y"]
     c.note(905, ny - 34, ["匹配条件",
@@ -107,7 +108,7 @@ def fig_planner_pipeline():
     c.note(905, ny - 34, ["流模式只接受 ROW_NUMBER",
                           "RANK / DENSE_RANK 在这一步",
                           "抛出 TableException"], size=11.5)
-    f.width = 1330
+    f.width = 1400
     return f.render(left=20, right=20)
 
 
@@ -130,7 +131,7 @@ def fig_strategy_inference():
     f.edge("d1", "r1", "是", a_side="bottom", b_side="top", dx=12, dy=5)
     f.edge("d2", "r2", "否", a_side="bottom", b_side="top", dx=12, dy=5)
     f.edge("d3", "r3", "是", a_side="bottom", b_side="top", dx=12, dy=5)
-    f.edge("d3", "r4", "否", a_side="bottom", b_side="top", dx=12, dy=5)
+    f.edge("d3", "r4", "否", a_side="right", b_side="right", dx=12, dy=5)
     f.c.note(330, 330, ["`FlinkChangelogModeInferenceProgram.visitRankStrategies` 按列表顺序逐个尝试：",
                         "UpdateFastStrategy 要求子节点能提供 ONLY_UPDATE_AFTER，RetractStrategy 要求 BEFORE_AND_AFTER，",
                         "返回第一个能满足 `UpdateKindTrait` 要求的方案。"], size=11.5, width=860)
@@ -154,16 +155,15 @@ def fig_function_selection():
     f.node("f4", ["`UpdatableTopNFunction`", "MapState<rowKey, (row, innerRank)>"], 1100, 510, fill="#ffedd5", w=340)
     f.node("f5", ["`RetractableTopNFunction`", "MapState + ValueState<SortedMap>"], 1100, 600, fill="#ffedd5", w=340)
     f.node("f6", ["抛出 `TableException`", "rank strategy is not supported"], 1100, 700, fill="#f1f5f9", w=340)
-    for key in ("append", "update", "retract", "other"):
-        f.edge("root", key, a_side="right", b_side="left")
+    f.fan("root", ["append", "update", "retract", "other"])
     f.edge("append", "d1", a_side="right", b_side="left")
     f.edge("d1", "f1", "是", a_side="right", b_side="left", dy=-5, tlabel=0.3)
     f.edge("d1", "d2", "否", dx=12, dy=5)
     f.edge("d2", "f2", "是", a_side="right", b_side="left", dy=-5, tlabel=0.3)
     f.edge("d2", "f3", "否", a_side="bottom", b_side="left", dx=0, dy=-5, tlabel=0.72)
     f.edge("update", "d3", a_side="right", b_side="left")
-    f.edge("d3", "f2", "是", a_side="right", b_side="left", dy=-5, tlabel=0.72, tb=0.78)
-    f.edge("d3", "f4", "否", a_side="bottom", b_side="left", dx=0, dy=-5, tlabel=0.72)
+    f.edge("d3", "f2", "是", a_side="right", b_side="left", dy=-5, tlabel=0.5, tb=0.78)
+    f.edge("d3", "f4", "否", a_side="bottom", b_side="left", ta=0.25, tb=0.5, dx=0, dy=-5)
     f.edge("retract", "f5", a_side="right", b_side="left")
     f.edge("other", "f6", a_side="right", b_side="left")
     f.c.note(330, 630, ["AppendFast 与 UpdateFast 在 Top-1 时都复用 `FastTop1Function`：此时分区键就是唯一键，",
@@ -218,104 +218,6 @@ def fig_state_model():
 # generic helpers for class diagrams
 # ----------------------------------------------------------------------------------------
 
-def seg_hits_rect(p, q, rect):
-    (x1, y1), (x2, y2) = p, q
-    rx, ry, rw, rh = rect
-
-    def inside(x, y):
-        return rx < x < rx + rw and ry < y < ry + rh
-
-    if inside(x1, y1) or inside(x2, y2):
-        return True
-    dx, dy = x2 - x1, y2 - y1
-    # Liang-Barsky
-    t0, t1 = 0.0, 1.0
-    for pp, qq in ((-dx, x1 - rx), (dx, rx + rw - x1), (-dy, y1 - ry), (dy, ry + rh - y1)):
-        if pp == 0:
-            if qq < 0:
-                return False
-            continue
-        t = qq / pp
-        if pp < 0:
-            t0 = max(t0, t)
-        else:
-            t1 = min(t1, t)
-        if t0 > t1:
-            return False
-    return True
-
-
-class ClassDiagram:
-    """Draws edges first and the class boxes on top of them, then checks the geometry."""
-
-    def __init__(self, uid, title=None):
-        self.c = Canvas(uid, title)
-        self.classes = []
-        self.polylines = []
-
-    def add(self, cls, x, y):
-        cls.place(x, y)
-        self.classes.append(cls)
-        return cls
-
-    def edge(self, src, dst, **kw):
-        pts = uml_edge(self.c, src, dst, **kw)
-        self.polylines.append((pts, src, dst))
-
-    def render(self, width, height):
-        for a, b in overlap(self.classes, [k.name for k in self.classes]):
-            self.c.warnings.append("classes overlap: %s / %s" % (a, b))
-        for pts, src, dst in self.polylines:
-            for k in self.classes:
-                if k is src or k is dst:
-                    continue
-                rect = (k.x, k.y, k.w, k.h)
-                if any(seg_hits_rect(p, q, rect) for p, q in zip(pts, pts[1:])):
-                    self.c.warnings.append("edge %s -> %s crosses %s" % (src.name, dst.name, k.name))
-            for p in pts:
-                if p[0] < 0 or p[1] < 0 or p[0] > width or p[1] > height:
-                    self.c.warnings.append("edge %s -> %s leaves the canvas" % (src.name, dst.name))
-        for k in self.classes:
-            if k.x < 0 or k.y < 0 or k.right > width or k.bottom > height:
-                self.c.warnings.append("class leaves the canvas: %s" % k.name)
-        for cls in self.classes:
-            cls.draw(self.c)
-        return self.c.render(width, height)
-
-
-def tree(d, parent, children, bus_y, ta=0.5, tc=None):
-    """Generalization bus: every child's top meets one horizontal line, a single hollow
-    triangle points from that line to the parent."""
-    c = d.c
-    px, py = parent.anchor("bottom", ta)
-    xs = []
-    for i, ch in enumerate(children):
-        x, y = ch.anchor("top", (tc[i] if tc else 0.5))
-        xs.append(x)
-        c.line(x, bus_y, x, y, stroke=LINE, sw=1.3)
-    c.line(min(xs + [px]), bus_y, max(xs + [px]), bus_y, stroke=LINE, sw=1.3)
-    c.polyline([(px, bus_y), (px, py)], marker_end="tri")
-    d.polylines.append(([(px, bus_y), (px, py)], parent, children[0]))
-
-
-def row(d, specs, x0, y, gap):
-    out = []
-    x = x0
-    for cls in specs:
-        out.append(d.add(cls, x, y))
-        x = cls.right + gap
-    return out
-
-
-def frame(d, boxes, title, pad=14, extra_bottom=0):
-    x0 = min(b.x for b in boxes) - pad
-    y0 = min(b.y for b in boxes) - pad - 16
-    x1 = max(b.right for b in boxes) + pad
-    y1 = max(b.bottom for b in boxes) + pad + extra_bottom
-    package(d.c, x0, y0, x1 - x0, y1 - y0, title)
-    return (x0, y0, x1, y1)
-
-
 @figure("class-plan-nodes")
 def fig_class_plan_nodes():
     d = ClassDiagram("svg-class-plan-nodes", "计划节点类图：Rank 节点、RankRange 模型与 ExecNode")
@@ -354,8 +256,8 @@ def fig_class_plan_nodes():
     exec_base = d.add(UmlClass("ExecNodeBase<RowData>", ["ExecNode：可序列化的执行计划节点"],
                               kind="external"), 960, 700)
 
-    d.edge(rank, rank_type, kind="assoc", a="left", b="top", ta=0.9, label="rankType", tlabel=0.5, dy=-5)
-    d.edge(rank, rank_range, kind="assoc", a="left", b="top", ta=0.76, label="rankRange", tlabel=0.5, dy=-5)
+    d.edge(rank, rank_type, kind="assoc", a="left", b="top", ta=0.76, tb=0.5, label="rankType", tlabel=0.6, dy=-5)
+    d.edge(rank, rank_range, kind="assoc", a="left", b="top", ta=0.9, tb=0.86, label="rankRange", tlabel=0.45, dy=-5)
     d.edge(stream_rank, stream_exec, kind="create", label="translateToExecNode()", tlabel=0.55, dy=-5)
     d.edge(batch_rank, batch_exec, kind="create", label="translateToExecNode()", tlabel=0.55, dy=-5)
     d.edge(stream_exec, exec_base, a="bottom", b="top", ta=0.7, tb=0.15)
@@ -404,7 +306,7 @@ def fig_class_rules_strategy():
     tree(d, base, [range_end, const_range], 492)
     d.edge(base, util, kind="dep", a="top", b="bottom", ta=0.5, tb=0.5, label="extractRankRange", dy=-5)
     d.edge(program, strategy, kind="dep", a="bottom", b="bottom", ta=0.5, tb=0.5,
-           label="analyzeRankProcessStrategies", dy=-5, r=80)
+           label="analyzeRankProcessStrategies", dy=15, r=80)
 
     s_rule = d.add(UmlClass("StreamPhysicalRankRule", ["extends ConverterRule", "LOGICAL → STREAM_PHYSICAL",
                                                         "要求按 partitionKey HASH 分布", "strategy 先置为 UNDEFINED"], []), 30, 790)
@@ -481,8 +383,10 @@ def fig_class_runtime():
         c.line(min(x, 155), 470, max(x, 155), 470, stroke=LINE, sw=1.3)
     d.edge(top1, ckpt, a="left", b="right", ta=0.2, tb=0.6)
     d.edge(updatable, ckpt, a="left", b="left", ta=0.15, tb=0.6)
+    append.col, buf.col = 0, 1
     d.edge(append, buf, kind="assoc", a="right", b="left", ta=0.3, tb=0.3, label="buffer", dy=-5)
     d.edge(updatable, rank_row, kind="assoc", a="right", b="left", ta=0.25, tb=0.5)
+    retract.col, cmp_cls.col = 0, 1
     d.edge(retract, cmp_cls, kind="assoc", a="right", b="left", ta=0.2, tb=0.2, label="serializableComparator", dy=-5)
     return d.render(1460, 930)
 
@@ -511,17 +415,17 @@ def fig_class_batch_window():
     proc = d.add(UmlClass("WindowRankProcessor", ["windowState: WindowMapState<Long, ...>",
                                                   "rankStart / rankEnd: long"],
                           ["processElement(key, element)", "fireWindow(timerTimestamp, windowEnd)",
-                           "prepareCheckpoint()"]), 760, 230)
+                           "prepareCheckpoint()"]), 760, 270)
     comb = d.add(UmlClass("TopNRecordsCombiner", ["dataState: WindowMapState<...>", "topN: long"],
-                          ["combine(windowKey, records)"]), 1130, 230)
-    buf = d.add(UmlClass("TopNBuffer", [], ["put(sortKey, value)", "checkSortKeyInBufferRange(sortKey, topNum)"]), 950, 400)
+                          ["combine(windowKey, records)"]), 1130, 270)
+    buf = d.add(UmlClass("TopNBuffer", [], ["put(sortKey, value)", "checkSortKeyInBufferRange(sortKey, topNum)"]), 950, 450)
     frame(d, [builder, agg_op, proc, comb, buf], "窗口 Top-N：operators.rank.window（ExecNode 为 StreamExecWindowRank）")
     d.edge(builder, agg_op, kind="create", a="right", b="left", label="build()", dy=-5)
     d.edge(builder, proc, kind="create", a="bottom", b="top", ta=0.2, label="new", tlabel=0.3, dy=-5)
     d.edge(builder, comb, kind="create", a="bottom", b="top", ta=0.85, tb=0.5, label="new", tlabel=0.5, dy=-5)
     d.edge(proc, buf, kind="dep", a="bottom", b="top", ta=0.2, tb=0.2, label="fireWindow 时构建", tlabel=0.35, dy=-5)
     d.edge(comb, buf, kind="dep", a="bottom", b="top", ta=0.5, tb=0.8, label="combine 时构建", tlabel=0.65, dy=-5)
-    return d.render(1420, 500)
+    return d.render(1420, 550)
 
 
 # ----------------------------------------------------------------------------------------

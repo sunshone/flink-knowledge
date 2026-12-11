@@ -78,6 +78,11 @@ class Canvas:
         self.rects = []  # (x, y, w, h) of the boxes that may contain text
         self.texts = []  # (x, y, w, size, text) for the overflow check
         self.warnings = []
+        self.pending_labels = []  # edge labels, drawn after the boxes so that nothing covers them
+        self.label_rects = []  # (x0, y0, x1, y1, text, owner) of the drawn edge labels
+        self.segments = []  # ((x1, y1), (x2, y2), owner) of every line, for the overlap checks
+        self.edge_names = {}  # owner -> "Source -> Target label", for readable warnings
+        self._owner = 0
 
     def add(self, fragment):
         self.parts.append(fragment)
@@ -91,17 +96,30 @@ class Canvas:
         if container:
             self.rects.append((x, y, w, h))
 
-    def line(self, x1, y1, x2, y2, stroke=LINE, sw=1.2, dash=None):
+    def line(self, x1, y1, x2, y2, stroke=LINE, sw=1.2, dash=None, owner=None):
         dash_attr = ' stroke-dasharray="%s"' % dash if dash else ""
         self.add('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="%s"%s/>'
                  % (x1, y1, x2, y2, stroke, sw, dash_attr))
+        self._register(x1, y1, x2, y2, owner)
 
-    def polyline(self, pts, stroke=LINE, sw=1.3, dash=None, marker_end=None, fill="none"):
+    def _register(self, x1, y1, x2, y2, owner):
+        if owner is not None and (abs(x1 - x2) > 0.5 or abs(y1 - y2) > 0.5):
+            self.segments.append(((x1, y1), (x2, y2), owner))
+
+    def new_owner(self):
+        """A key that ties the lines and the label of one edge together."""
+        self._owner += 1
+        return self._owner
+
+    def polyline(self, pts, stroke=LINE, sw=1.3, dash=None, marker_end=None, fill="none", owner=None):
         dash_attr = ' stroke-dasharray="%s"' % dash if dash else ""
         marker = ' marker-end="url(#%s)"' % (self.uid + "-" + marker_end) if marker_end else ""
         d = " ".join("%.1f,%.1f" % p for p in pts)
         self.add('<polyline points="%s" fill="%s" stroke="%s" stroke-width="%s"%s%s '
                  'stroke-linejoin="round"/>' % (d, fill, stroke, sw, dash_attr, marker))
+        if owner is not None:
+            for p, q in zip(pts, pts[1:]):
+                self._register(p[0], p[1], q[0], q[1], owner)
 
     def text(self, x, y, s, cls="t", anchor="start", fill=None, bold=False, italic=False,
              size=None, rotate=None):
@@ -146,14 +164,26 @@ class Canvas:
             self.texts.append((left, y, total, size, line))
 
     def label(self, x, y, s, size=11.5, mono=True, anchor="middle", fill=INK, bold=False,
-              bg="#ffffff", pad=3):
-        """A short text on top of a line: a background patch keeps the line from crossing it."""
+              bg="#ffffff", pad=3, owner=None):
+        """Draw an edge label now (use defer_label for lines that belong to boxes)."""
         w = text_width(s, size, mono=mono, bold=bold)
         h = size + 2 * pad
         left = x - (w / 2 if anchor == "middle" else w if anchor == "end" else 0)
+        rect = (left - pad, y - size - 2, left + w + pad, y - size - 2 + h)
         self.add('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>' %
-                 (left - pad, y - size - 2, w + 2 * pad, h, bg))
+                 (rect[0], rect[1], w + 2 * pad, h, bg))
         self.text(left if anchor == "start" else x, y, s, "c" if mono else "t", anchor, fill=fill, bold=bold, size=size)
+        self.label_rects.append((rect[0], rect[1], rect[2], rect[3], s, owner))
+
+    def defer_label(self, x, y, s, size=11.5, mono=False, anchor="middle", fill=INK, bold=False,
+                    bg="#ffffff", pad=3, owner=None):
+        """Remember an edge label; flush_labels() draws it once all boxes exist."""
+        self.pending_labels.append((x, y, s, size, mono, anchor, fill, bold, bg, pad, owner))
+
+    def flush_labels(self):
+        for args in self.pending_labels:
+            self.label(*args)
+        self.pending_labels = []
 
     def note(self, x, y, lines, width=None, fill="#fefce8", stroke="#ca8a04", size=11.5,
              title=None):
@@ -209,7 +239,69 @@ class Canvas:
             'width="%d" height="%d" role="img" aria-label="%s">%s%s%s</svg>'
             % (self.uid, w, h, w, h, escape(self.title or self.uid), defs, style, "".join(self.parts)))
 
+    @staticmethod
+    def _hits_rect(p, q, rect):
+        """Does the segment p-q touch the rectangle (a closed form, edges included)?"""
+        (x1, y1), (x2, y2) = p, q
+        rx0, ry0, rx1, ry1 = rect
+        if max(x1, x2) < rx0 or min(x1, x2) > rx1 or max(y1, y2) < ry0 or min(y1, y2) > ry1:
+            return False
+        # Liang-Barsky with an open rectangle: the segment is a hit unless it only touches the border
+        dx, dy = x2 - x1, y2 - y1
+        t0, t1 = 0.0, 1.0
+        for pp, qq in ((-dx, x1 - rx0), (dx, rx1 - x1), (-dy, y1 - ry0), (dy, ry1 - y1)):
+            if pp == 0:
+                if qq < 0:
+                    return False
+                continue
+            t = qq / pp
+            if pp < 0:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+            if t0 > t1:
+                return False
+        return t1 - t0 > 1e-6
+
+    def _check_diagram(self):
+        """Labels must stay readable: no box, other label or foreign line on top of them, and
+        lines of different edges must not run on top of each other."""
+        def inter(a, b):
+            return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+        boxes = [(rx, ry, rx + rw, ry + rh) for rx, ry, rw, rh in self.rects]
+        for i, (lx0, ly0, lx1, ly1, text, owner) in enumerate(self.label_rects):
+            rect = (lx0, ly0, lx1, ly1)
+            if any(inter(rect, b) for b in boxes):
+                self.warnings.append("label %r is covered by a box" % text)
+            for j, o in enumerate(self.label_rects):
+                if j > i and inter(rect, o[:4]):
+                    self.warnings.append("label %r overlaps label %r" % (text, o[4]))
+            for p, q, seg_owner in self.segments:
+                if seg_owner == owner:
+                    continue
+                if self._hits_rect(p, q, rect):
+                    self.warnings.append("label %r is crossed by the line of %s" % (
+                        text, self.edge_names.get(seg_owner, "a tree")))
+                    break
+        for i, (p, q, o1) in enumerate(self.segments):
+            for p2, q2, o2 in self.segments[i + 1:]:
+                if o1 == o2:
+                    continue
+                vertical = abs(p[0] - q[0]) < 0.5 and abs(p2[0] - q2[0]) < 0.5 and abs(p[0] - p2[0]) < 1.5
+                horizontal = abs(p[1] - q[1]) < 0.5 and abs(p2[1] - q2[1]) < 0.5 and abs(p[1] - p2[1]) < 1.5
+                if not (vertical or horizontal):
+                    continue
+                lo1, hi1 = sorted((p[1], q[1]) if vertical else (p[0], q[0]))
+                lo2, hi2 = sorted((p2[1], q2[1]) if vertical else (p2[0], q2[0]))
+                if min(hi1, hi2) - max(lo1, lo2) > 3:
+                    where = ("y=%d..%d" % (max(lo1, lo2), min(hi1, hi2))) if vertical else (
+                        "x=%d..%d" % (max(lo1, lo2), min(hi1, hi2)))
+                    self.warnings.append("lines overlap (%s): %s | %s" % (
+                        where, self.edge_names.get(o1, "a tree"), self.edge_names.get(o2, "a tree")))
+
     def _check_overflow(self):
+        self._check_diagram()
         for x, y, w, size, s in self.texts:
             box = (x - 1, y - size + 1, w + 2, size + 3)  # rough bounding box
             for rx, ry, rw, rh in self.rects:
@@ -362,13 +454,15 @@ def uml_edge(c, src, dst, kind="ext", a="bottom", b="top", ta=0.5, tb=0.5, label
     pts = route(src.anchor(a, ta), a, dst.anchor(b, tb), b, src, dst, r=r)
     dashed = kind in ("impl", "dep", "create")
     marker = {"ext": "tri", "impl": "tri", "dep": "open", "create": "open", "assoc": "open"}.get(kind)
-    c.polyline(pts, dash="6 4" if dashed else None, marker_end=marker)
+    owner = c.new_owner()
+    c.edge_names[owner] = "%s -> %s %s" % (src.name, dst.name, label or "")
+    c.polyline(pts, dash="6 4" if dashed else None, marker_end=marker, owner=owner)
     if label:
         px, py = point_along(pts, tlabel)
-        c.label(px + dx, py + dy, label, mono=False, anchor=label_anchor)
+        c.defer_label(px + dx, py + dy, label, mono=False, anchor=label_anchor, owner=owner)
     if extra:
         px, py = point_along(pts, tlabel)
-        c.label(px + dx, py + dy + 14, extra, mono=True, anchor=label_anchor)
+        c.defer_label(px + dx, py + dy + 14, extra, mono=True, anchor=label_anchor, owner=owner)
     return pts
 
 
@@ -605,6 +699,7 @@ class Flow:
         self.title = title
         self.nodes = {}
         self.edges = []
+        self.fans = []
 
     def node(self, key, lines, x, y, shape="proc", fill="#ffffff", stroke=LINE, w=None, size=12.5,
              title=None, h=None):
@@ -644,6 +739,14 @@ class Flow:
              tlabel=0.5, dx=0, dy=-5, ta=0.5, tb=0.5, mono=False):
         self.edges.append((a, b, label, a_side, b_side, dashed, arrow, tlabel, dx, dy, ta, tb, mono))
 
+    def fan(self, src, targets, a_side="right", b_side="left", trunk=None):
+        """Connect one node to several nodes with a single trunk and one branch per target.
+
+        Several edges between the same pair of nodes would draw their vertical detours on top of
+        each other; a fan draws that detour once. `trunk` is the x of the vertical part (default:
+        between the source and the nearest target)."""
+        self.fans.append((src, list(targets), a_side, b_side, trunk))
+
     def render(self, left=16, right=16, bottom=16):
         c = self.c
         for e in self.edges:
@@ -664,10 +767,22 @@ class Flow:
             if a == b:
                 continue
             pts = route(p1, a_side, p2, b_side, sa, sb)
-            c.polyline(pts, dash="6 4" if dashed else None, marker_end="arrow" if arrow else None)
+            owner = c.new_owner()
+            c.polyline(pts, dash="6 4" if dashed else None, marker_end="arrow" if arrow else None, owner=owner)
             if label:
                 px, py = point_along(pts, tlabel)
-                c.label(px + dx, py + dy, label, mono=mono)
+                c.defer_label(px + dx, py + dy, label, mono=mono, owner=owner)
+        for src, targets, a_side, b_side, trunk in self.fans:
+            owner = c.new_owner()
+            c.edge_names[owner] = "%s -> %s" % (src, ", ".join(targets))
+            sx, sy = self.anchor(src, a_side)
+            ends = [self.anchor(t, b_side) for t in targets]
+            mx = trunk if trunk is not None else (sx + min(x for x, _ in ends)) / 2
+            ys = [y for _, y in ends] + [sy]
+            c.polyline([(sx, sy), (mx, sy)], owner=owner)
+            c.line(mx, min(ys), mx, max(ys), owner=owner)
+            for (tx, ty) in ends:
+                c.polyline([(mx, ty), (tx, ty)], marker_end="arrow", owner=owner)
         for n in self.nodes.values():
             x, y, w, h = n["x"] - n["w"] / 2, n["y"] - n["h"] / 2, n["w"], n["h"]
             size = n["size"]
@@ -692,8 +807,174 @@ class Flow:
             for l in n_lines:
                 c.rich(n["x"], cy, l, size, anchor="middle")
                 cy += 16
+        c.flush_labels()
         xs = [n["x"] + n["w"] / 2 for n in self.nodes.values()] + [r[0] + r[2] for r in c.rects]
         ys = [n["y"] + n["h"] / 2 for n in self.nodes.values()] + [r[1] + r[3] for r in c.rects]
         self.width = math.ceil(max(xs) + right)
         self.height = math.ceil(max(ys) + bottom)
         return c.render(self.width, self.height)
+
+
+# ----------------------------------------------------------------------------------------
+# class diagrams: edges first, boxes on top, then geometry checks
+# ----------------------------------------------------------------------------------------
+
+def seg_hits_rect(p, q, rect):
+    """Does the segment p-q intersect the rectangle (Liang-Barsky)?"""
+    (x1, y1), (x2, y2) = p, q
+    rx, ry, rw, rh = rect
+
+    def inside(x, y):
+        return rx < x < rx + rw and ry < y < ry + rh
+
+    if inside(x1, y1) or inside(x2, y2):
+        return True
+    dx, dy = x2 - x1, y2 - y1
+    t0, t1 = 0.0, 1.0
+    for pp, qq in ((-dx, x1 - rx), (dx, rx + rw - x1), (-dy, y1 - ry), (dy, ry + rh - y1)):
+        if pp == 0:
+            if qq < 0:
+                return False
+            continue
+        t = qq / pp
+        if pp < 0:
+            t0 = max(t0, t)
+        else:
+            t1 = min(t1, t)
+        if t0 > t1:
+            return False
+    return True
+
+
+class ClassDiagram:
+    """Collects UML classes and edges, checks the geometry and renders when render() is called.
+
+    Edges are routed in render(), after the gaps between adjacent columns have been widened far
+    enough for the labels of the horizontal edges between them. Labels are drawn last, so no box
+    and no other line can cover them; render() reports whatever still overlaps."""
+
+    def __init__(self, uid, title=None):
+        self.c = Canvas(uid, title)
+        self.classes = []
+        self.edge_specs = []
+        self.tree_specs = []
+        self.polylines = []
+
+    def add(self, cls, x, y):
+        cls.place(x, y)
+        self.classes.append(cls)
+        return cls
+
+    def edge(self, src, dst, **kw):
+        self.edge_specs.append((src, dst, kw))
+
+    def tree(self, parent, children, bus_y, ta=0.5, tc=None):
+        self.tree_specs.append((parent, children, bus_y, ta, tc))
+
+    def _widen_gaps(self, width):
+        """Move columns apart until every label of a horizontal edge fits between its boxes."""
+        need = {}
+        for src, dst, kw in self.edge_specs:
+            label = kw.get("label")
+            if not label or src.col is None or dst.col is None or abs(src.col - dst.col) != 1:
+                continue
+            left, right = (src, dst) if dst.col > src.col else (dst, src)
+            span = right.x - left.right
+            w = text_width(label, 11.5, mono=False) + 28
+            if w > span:
+                need[right.col] = max(need.get(right.col, 0), w - span)
+        shift = 0
+        for col in sorted(need):
+            shift += need[col]
+            for cls in self.classes:
+                if cls.col is not None and cls.col >= col:
+                    cls.x += need[col]
+        return width + shift
+
+    def _route(self):
+        for src, dst, kw in self.edge_specs:
+            pts = uml_edge(self.c, src, dst, **kw)
+            self.polylines.append((pts, src, dst))
+        for parent, children, bus_y, ta, tc in self.tree_specs:
+            tree_lines(self.c, parent, children, bus_y, ta, tc)
+            px, py = parent.anchor("bottom", ta)
+            self.polylines.append(([(px, bus_y), (px, py)], parent, children[0]))
+
+    def render(self, width, height):
+        width = self._widen_gaps(width)
+        self._route()
+        for a, b in overlap(self.classes, [k.name for k in self.classes]):
+            self.c.warnings.append("classes overlap: %s / %s" % (a, b))
+        for pts, src, dst in self.polylines:
+            for k in self.classes:
+                if k is src or k is dst:
+                    continue
+                rect = (k.x, k.y, k.w, k.h)
+                if any(seg_hits_rect(p, q, rect) for p, q in zip(pts, pts[1:])):
+                    self.c.warnings.append("edge %s -> %s crosses %s" % (src.name, dst.name, k.name))
+            for p in pts:
+                if p[0] < 0 or p[1] < 0 or p[0] > width or p[1] > height:
+                    self.c.warnings.append("edge %s -> %s leaves the canvas" % (src.name, dst.name))
+        for k in self.classes:
+            if k.x < 0 or k.y < 0 or k.right > width or k.bottom > height:
+                self.c.warnings.append("class leaves the canvas: %s" % k.name)
+        for cls in self.classes:
+            cls.draw(self.c)
+        self.c.flush_labels()
+        return self.c.render(width, height)
+
+
+# the column index of a class is set by grid(); it is None for hand-placed classes
+UmlClass.col = None
+
+
+def tree(d, parent, children, bus_y, ta=0.5, tc=None):
+    d.tree(parent, children, bus_y, ta=ta, tc=tc)
+
+
+def tree_lines(c, parent, children, bus_y, ta=0.5, tc=None):
+    """Generalization bus: every child's top meets one horizontal line, a single hollow triangle
+    points from that line to the parent."""
+    owner = c.new_owner()
+    c.edge_names[owner] = "tree of %s" % parent.name
+    px, py = parent.anchor("bottom", ta)
+    xs = []
+    for i, ch in enumerate(children):
+        x, y = ch.anchor("top", (tc[i] if tc else 0.5))
+        xs.append(x)
+        c.line(x, bus_y, x, y, stroke=LINE, sw=1.3, owner=owner)
+    c.line(min(xs + [px]), bus_y, max(xs + [px]), bus_y, stroke=LINE, sw=1.3, owner=owner)
+    c.polyline([(px, bus_y), (px, py)], marker_end="tri", owner=owner)
+
+
+def grid(d, cols, left=20, gap=44):
+    """Place classes column by column; a column is a list of (UmlClass, y). Returns the canvas width."""
+    x = left
+    for index, col in enumerate(cols):
+        width = 0
+        for cls, y in col:
+            cls.col = index
+            d.add(cls, x, y)
+            width = max(width, cls.w)
+        x += width + gap
+    return x - gap + left
+
+
+def row(d, specs, x0, y, gap):
+    """Place classes left to right on one row; returns the placed classes."""
+    out = []
+    x = x0
+    for cls in specs:
+        out.append(d.add(cls, x, y))
+        x = cls.right + gap
+    return out
+
+
+def frame(d, boxes, title, pad=14, extra_bottom=0):
+    """A light frame with a name tab around a group of classes."""
+    x0 = min(b.x for b in boxes) - pad
+    y0 = min(b.y for b in boxes) - pad - 16
+    x1 = max(b.right for b in boxes) + pad
+    y1 = max(b.bottom for b in boxes) + pad + extra_bottom
+    package(d.c, x0, y0, x1 - x0, y1 - y0, title)
+    return (x0, y0, x1, y1)
