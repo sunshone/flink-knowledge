@@ -1,0 +1,103 @@
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 1,
+    "type" : "Source: Custom Source",
+    "pact" : "Data Source",
+    "contents" : "Source: Custom Source",
+    "parallelism" : 1
+  }, {
+    "id" : 123,
+    "type" : "*anonymous_datastream_source$1*[102]",
+    "pact" : "Operator",
+    "contents" : "[102]:TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 1,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 124,
+    "type" : "WatermarkAssigner[103]",
+    "pact" : "Operator",
+    "contents" : "[103]:WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 123,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 125,
+    "type" : "WindowTableFunction[104]",
+    "pact" : "Operator",
+    "contents" : "[104]:WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 124,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 126,
+    "type" : "Calc[105]",
+    "pact" : "Operator",
+    "contents" : "[105]:Calc(select=[auction, bidder, price, window_start, window_end])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 125,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 128,
+    "type" : "WindowRank[107]",
+    "pact" : "Operator",
+    "contents" : "[107]:WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 126,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 129,
+    "type" : "Calc[108]",
+    "pact" : "Operator",
+    "contents" : "[108]:Calc(select=[window_start, window_end, auction, bidder, price])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 128,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}

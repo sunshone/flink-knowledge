@@ -1,0 +1,70 @@
+== 1. Python port vs the unit tests (WindowRankOperatorTest)
+ok   testTop2Windows: 4 watermark rounds match the expected output, the late element was dropped
+ok   testTop2WindowsWithOffset: 3 watermark rounds match the expected output
+ok   testTop2WindowsWithoutRankNumber: 3 watermark rounds match the expected output
+== 2. Python port vs the real job output (demo-out/demo-output.txt)
+ok   walk_top3 == caseA_tumble_top3: 9 rows, the same rows for every window and auction
+ok   walk_late == caseB_tumble_late: 9 rows, the same rows for every window and auction
+ok   walk_offset == caseC_tumble_offset: 5 rows, the same rows for every window and auction
+ok   walk_no_rownum == caseD_tumble_no_rownum: 9 rows, the same rows for every window and auction
+== 3. Python port vs the original WindowRankProcessor (demo-out/state-probe.json)
+ok   walk_top3 step  1: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  2: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  3: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  4: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  5: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  6: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  7: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  8: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step  9: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 10: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 11: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 12: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 13: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 14: input, output, buffer, state, timers, progress and late count match
+ok   walk_top3 step 15: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  1: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  2: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  3: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  4: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  5: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  6: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  7: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  8: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step  9: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 10: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 11: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 12: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 13: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 14: input, output, buffer, state, timers, progress and late count match
+ok   walk_late step 15: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  1: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  2: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  3: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  4: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  5: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  6: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  7: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  8: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step  9: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step 10: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step 11: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step 12: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step 13: input, output, buffer, state, timers, progress and late count match
+ok   walk_offset step 14: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  1: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  2: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  3: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  4: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  5: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  6: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  7: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  8: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step  9: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step 10: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step 11: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step 12: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step 13: input, output, buffer, state, timers, progress and late count match
+ok   walk_no_rownum step 14: input, output, buffer, state, timers, progress and late count match
+FAILURES: 0
+walkthrough data: demo-out/walkthrough.json (4 cases)

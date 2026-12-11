@@ -1,0 +1,71 @@
+# Step inputs of the interactive walkthrough. One block per case:
+#   case <name> <rankStart> <rankEnd> <outputRankNumber>
+#   row <auction> <bidder> <price> <window_end>     one input record (window_end = end of its window)
+#   wm <timestamp>|MAX                              the operator receives this watermark
+#   ckpt                                            a checkpoint starts (prepareSnapshotPreBarrier)
+# The rows are the input of sql/caseA..D; the wm steps mark when the watermark passes a window end.
+case walk_top3 1 3 true
+row 1007 101 80 10:00:10
+row 1007 102 120 10:00:10
+row 1007 103 95 10:00:10
+row 1007 104 60 10:00:10
+row 1007 105 120 10:00:10
+row 1007 106 75 10:00:10
+ckpt
+row 2001 201 300 10:00:10
+row 2001 202 10 10:00:10
+row 1007 107 50 10:00:20
+wm 10:00:10
+row 1007 108 45 10:00:20
+row 1007 109 30 10:00:20
+row 2001 203 20 10:00:20
+wm MAX
+
+case walk_late 1 3 true
+row 1007 101 80 10:00:10
+row 1007 102 120 10:00:10
+row 1007 103 95 10:00:10
+row 1007 104 60 10:00:10
+row 1007 105 120 10:00:10
+row 1007 106 75 10:00:10
+row 2001 201 300 10:00:10
+row 2001 202 10 10:00:10
+row 1007 107 50 10:00:20
+wm 10:00:10
+row 1007 110 200 10:00:10
+row 1007 108 45 10:00:20
+row 1007 109 30 10:00:20
+row 2001 203 20 10:00:20
+wm MAX
+
+case walk_offset 2 3 true
+row 1007 101 80 10:00:10
+row 1007 102 120 10:00:10
+row 1007 103 95 10:00:10
+row 1007 104 60 10:00:10
+row 1007 105 120 10:00:10
+row 1007 106 75 10:00:10
+row 2001 201 300 10:00:10
+row 2001 202 10 10:00:10
+row 1007 107 50 10:00:20
+wm 10:00:10
+row 1007 108 45 10:00:20
+row 1007 109 30 10:00:20
+row 2001 203 20 10:00:20
+wm MAX
+
+case walk_no_rownum 1 3 false
+row 1007 101 80 10:00:10
+row 1007 102 120 10:00:10
+row 1007 103 95 10:00:10
+row 1007 104 60 10:00:10
+row 1007 105 120 10:00:10
+row 1007 106 75 10:00:10
+row 2001 201 300 10:00:10
+row 2001 202 10 10:00:10
+row 1007 107 50 10:00:20
+wm 10:00:10
+row 1007 108 45 10:00:20
+row 1007 109 30 10:00:20
+row 2001 203 20 10:00:20
+wm MAX

@@ -1,0 +1,956 @@
+#### BEGIN caseA_tumble_top3
+---- SQL
+-- 窗口 Top-N 的基本形态：10 秒滚动窗口内，每个 auction 取 price 最高的前 3 条，输出排名列
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
+#### END caseA_tumble_top3
+#### BEGIN caseB_tumble_late
+---- SQL
+-- 与 caseA 相同的查询，输入多一条迟到记录：window_end = 10:00:10 的窗口已被水位线触发后，
+-- 一条 dateTime = 10:00:05 的记录才到达（视图 bid_late）
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_late, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$2*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$2*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
+#### END caseB_tumble_late
+#### BEGIN caseC_tumble_offset
+---- SQL
+-- 带偏移的排名范围：只要第 2、3 名（rankStart = 2，rankEnd = 3）
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum BETWEEN 2 AND 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[AND(>=($7, 2), <=($7, 3))])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=2, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=2, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[AND(>=($7, 2), <=($7, 3))])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=2, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=2, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3]
+#### END caseC_tumble_offset
+#### BEGIN caseD_tumble_no_rownum
+---- SQL
+-- 与 caseA 相同的排名，但外层不投影 rownum（outputRankNumber = false）
+SELECT window_start, window_end, auction, bidder, price
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20]
+#### END caseD_tumble_no_rownum
+#### BEGIN caseE_hop_top2
+---- SQL
+-- 滑动窗口：窗口长 10 秒、步长 5 秒，一条记录属于两个窗口，每个窗口单独取前 2
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(HOP(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum <= 2
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[HOP(DESCRIPTOR($3), 5000:INTERVAL SECOND, 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[HOP(win_start=[window_start], win_end=[window_end], size=[10 s], slide=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[HOP(time_col=[dateTime], size=[10 s], slide=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[HOP(win_start=[window_start], win_end=[window_end], size=[10 s], slide=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[HOP(time_col=[dateTime], size=[10 s], slide=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[HOP(DESCRIPTOR($3), 5000:INTERVAL SECOND, 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[HOP(win_start=[window_start], win_end=[window_end], size=[10 s], slide=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[HOP(time_col=[dateTime], size=[10 s], slide=[5 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[HOP(win_start=[window_start], win_end=[window_end], size=[10 s], slide=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[HOP(time_col=[dateTime], size=[10 s], slide=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 102, 120, 1]
++I[2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 103, 95, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 203, 20, 1]
++I[2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 202, 10, 2]
++I[2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 105, 120, 1]
++I[2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 106, 75, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:15, 2026-12-10T10:00:25, 1007, 109, 30, 1]
+#### END caseE_hop_top2
+#### BEGIN caseF_cumulate_top2
+---- SQL
+-- 累积窗口：最长 10 秒、步长 5 秒，窗口 [00:00, 00:05) 之后扩展为 [00:00, 00:10)
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(CUMULATE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum <= 2
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[CUMULATE(DESCRIPTOR($3), 5000:INTERVAL SECOND, 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[CUMULATE(win_start=[window_start], win_end=[window_end], max_size=[10 s], step=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[CUMULATE(time_col=[dateTime], max_size=[10 s], step=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[CUMULATE(win_start=[window_start], win_end=[window_end], max_size=[10 s], step=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[CUMULATE(time_col=[dateTime], max_size=[10 s], step=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[CUMULATE(DESCRIPTOR($3), 5000:INTERVAL SECOND, 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[CUMULATE(win_start=[window_start], win_end=[window_end], max_size=[10 s], step=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[CUMULATE(time_col=[dateTime], max_size=[10 s], step=[5 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[CUMULATE(win_start=[window_start], win_end=[window_end], max_size=[10 s], step=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[CUMULATE(time_col=[dateTime], max_size=[10 s], step=[5 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 103, 95, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:15, 2001, 203, 20, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
+#### END caseF_cumulate_top2
+#### BEGIN caseM_session_top2
+---- SQL
+-- 会话窗口：窗口边界由数据决定（非对齐窗口）
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(SESSION(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND))
+)
+WHERE rownum <= 2
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[SESSION(DESCRIPTOR($3), 5000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])])
+            +- Exchange(distribution=[single])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])])
+            +- Exchange(distribution=[single])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 2)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[SESSION(DESCRIPTOR($3), 5000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])], changelogMode=[I])
+            +- Exchange(distribution=[single], changelogMode=[I])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])])
+            +- Exchange(distribution=[single])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 102, 120, 1]
++I[2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 105, 120, 2]
++I[2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 201, 300, 1]
++I[2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 203, 20, 2]
+#### END caseM_session_top2
+#### BEGIN caseJ_partition_without_window
+---- SQL
+-- PARTITION BY 不含窗口列：不是窗口 Top-N，规划为普通 Rank 算子
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++U[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 3]
+#### END caseJ_partition_without_window
+#### BEGIN caseK_top1_dedup
+---- SQL
+-- Top-1、按时间属性排序、不输出排名列：优化为 WindowDeduplicate
+SELECT window_start, window_end, auction, bidder, price, `dateTime`
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY `dateTime` DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum = 1
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
++- LogicalFilter(condition=[=($7, 1)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $3 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, dateTime])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, dateTime])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
++- LogicalFilter(condition=[=($7, 1)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $3 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, dateTime], changelogMode=[I])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, dateTime])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 106, 75, 2026-12-10T10:00:09]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2026-12-10T10:00:05]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 2026-12-10T10:00:16]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2026-12-10T10:00:13]
+#### END caseK_top1_dedup
+#### BEGIN caseP_window_start_only
+---- SQL
+-- PARTITION BY 只含 window_start、不含 window_end：同样不是窗口 Top-N
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction, window_start], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction, window_start]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction, window_start], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction, window_start]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- PLAN WITH CHANGELOG MODE
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) *ROWTIME* dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) *ROWTIME* window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalWatermarkAssigner(rowtime=[dateTime], watermark=[-($3, 4000:INTERVAL SECOND)])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction, window_start], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[auction, window_start]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction, window_start], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction, window_start]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[(dateTime - 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
+-U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3]
++U[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
+#### END caseP_window_start_only
+#### BEGIN caseG_rank_function
+---- SQL
+-- 排名函数换成 RANK()：翻译为 Transformation 时被拒绝
+SELECT window_start, window_end, auction, bidder, price, rk
+FROM (
+    SELECT *,
+        RANK() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rk
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rk <= 3
+---- PLAN
+---- ERROR
+org.apache.flink.table.api.TableException: RANK() function is not supported on Window TopN currently, only ROW_NUMBER() is supported.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecWindowRank.translateToPlanInternal(StreamExecWindowRank.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)
+#### END caseG_rank_function
+#### BEGIN caseH_proctime
+---- SQL
+-- 处理时间窗口：翻译为 Transformation 时被拒绝（视图 bid_pt 的 pt 是 PROCTIME()）
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_pt, DESCRIPTOR(pt), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+---- ERROR
+org.apache.flink.table.api.TableException: Processing time Window TopN is not supported yet.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecWindowRank.translateToPlanInternal(StreamExecWindowRank.java:182)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)
+#### END caseH_proctime
+#### BEGIN caseI_no_rank_end
+---- SQL
+-- 去掉对排名列的范围谓词（仍按 price 降序）：不转换为 Rank，按 Over Aggregate 校验时报错
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+---- PLAN
+---- ERROR
+org.apache.flink.table.api.TableException: The window can only be ordered in ASCENDING mode.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecOverAggregate.translateToPlanInternal(StreamExecOverAggregate.java:150)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)
+#### END caseI_no_rank_end
+#### BEGIN caseO_no_rank_end_asc
+---- SQL
+-- 去掉范围谓词并改为升序：仍按 Over Aggregate 规划，流模式要求按时间属性排序
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price ASC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+---- PLAN
+---- ERROR
+org.apache.flink.table.api.TableException: OVER windows' ordering in stream mode must be defined on a time attribute.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecOverAggregate.translateToPlanInternal(StreamExecOverAggregate.java:175)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)
+#### END caseO_no_rank_end_asc
+#### BEGIN caseL_update_input
+---- SQL
+-- 输入含更新消息（视图 bid_updates 是 changelog 流）：窗口 Top-N 要求输入为 insert-only
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_updates, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+---- ERROR
+org.apache.flink.table.api.TableException: StreamPhysicalWindowRank doesn't support consuming update and delete changes which is produced by node TableSourceScan(table=[[*anonymous_datastream_source$4*]], fields=[auction, bidder, price, dateTime])
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.createNewNode(FlinkChangelogModeInferenceProgram.scala:411)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.visit(FlinkChangelogModeInferenceProgram.scala:334)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.visitChild(FlinkChangelogModeInferenceProgram.scala:372)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.$anonfun$visitChildren$1(FlinkChangelogModeInferenceProgram.scala:361)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.$anonfun$visitChildren$1$adapted(FlinkChangelogModeInferenceProgram.scala:360)
+    at scala.collection.TraversableLike.$anonfun$map$1(TraversableLike.scala:233)
+#### END caseL_update_input
+#### BEGIN caseN_batch_top3
+---- SQL
+-- 批模式下执行与 caseA 相同的查询（输入为同一份固定数据的 CSV 文件 bid_batch）
+SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_batch, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum <= 3
+---- PLAN
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalTableScan(table=[[default_catalog, default_database, bid_batch]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[<=(w0$o0, 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+      +- Exchange(distribution=[hash[auction, window_start, window_end]])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[(w0$o0 <= 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Exchange(distribution=[forward])
+      +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+         +- Exchange(distribution=[hash[auction, window_start, window_end]])
+            +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+               +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])
+---- OUTPUT
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1]
++I[2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2]
++I[2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1]
+#### END caseN_batch_top3

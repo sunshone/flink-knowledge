@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 原理与 SQL 案例 · Flink WindowRank 算子分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink WindowRank 算子分析</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-walkthrough.html">4 逐步推演与状态核对</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>1 原理与 SQL 案例</h1>
+<p class="lead">本章先说明 WindowRank 是什么、一条 SQL 要满足哪些条件才会规划成它，再用 16 个在原生 Flink 上实跑的案例说明它的行为：正常形态、带偏移、不带排名列、迟到记录、滑动 / 累积 / 会话窗口，以及会变成其它算子或报错的写法。</p>
+
+<h2 id="s-what">1.1 算子定位</h2>
+<p>窗口 Top-N 回答的问题是：在每个窗口里，按某个键分组，按某个顺序排序，每组的前 N 行是什么。流模式下 Flink 用 WindowRank 处理它，思路不是“每来一条记录就维护一个 Top-N”，而是“把整个窗口的数据攒起来，等窗口结束时排一次序”：</p>
+<ul>
+<li>窗口由上游的窗口表值函数划分。每一行到达 WindowRank 时已经带有 <code>window_start</code>、<code>window_end</code>、<code>window_time</code> 三列，窗口 Top-N 的作用范围因此是“一个分组键在一个窗口里的全部记录”。</li>
+<li>分组键是 <code>PARTITION BY</code> 去掉两个窗口列之后剩下的列。同一个分组键的记录被 Exchange 分到同一个子任务。</li>
+<li>窗口被水位线触发时才输出，输出只有插入消息。窗口之间互不影响，一个窗口输出完，它的状态就被清除。</li>
+</ul>
+<p>同样是“排名”，流模式下还有三个相邻的算子，它们的差别如下：</p>
+<table class="grid">
+<thead><tr><th>算子</th><th>计划中的节点</th><th>作用范围</th><th>状态生命周期</th><th>输出消息</th></tr></thead>
+<tbody>
+<tr><td>窗口 Top-N（本站）</td><td><code>WindowRank</code></td><td>一个分组键在一个窗口内</td><td>窗口输出后清除</td><td>只有 <code>+I</code></td></tr>
+<tr><td>流式 Top-N</td><td><code>Rank</code></td><td>一个分组键，跨窗口</td><td>常驻，随输入更新</td><td>含 <code>-U</code>、<code>+U</code></td></tr>
+<tr><td>窗口去重</td><td><code>WindowDeduplicate</code></td><td>一个分组键在一个窗口内</td><td>窗口输出后清除</td><td>只有 <code>+I</code></td></tr>
+<tr><td>批模式下的同一查询</td><td><code>OverAggregate</code> 加 <code>Sort</code></td><td>整张表</td><td>无</td><td>只有 <code>+I</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="s-identify">1.2 一条 SQL 会被规划成哪个算子</h2>
+<p>下面的流程按源码中的判定顺序画出。右侧灰色节点是常见的不命中分支，括号里是对应的案例编号。</p>
+<figure class="diagram" id="fig-identify">
+<div class="frame">
+<!--DIAGRAM:identify-->
+<svg class="diagram-svg" id="svg-identify" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1326 771" width="1326" height="771" role="img" aria-label="一条窗口 Top-N SQL 会被规划成哪个算子"><defs><marker id="svg-identify-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-identify-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-identify-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-identify-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-identify .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-identify .s{font-size:11px;fill:#64748b}#svg-identify .b{font-size:14px;font-weight:600}#svg-identify .h{font-size:12.5px;font-weight:600}#svg-identify .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1326" height="771" fill="#ffffff"/><path d="M1010.0,60.0 L1300.4,60.0 L1309.4,69.0 L1309.4,100.0 L1010.0,100.0 L1010.0,60.0 L1010.0,60.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1300.4,60.0 L1300.4,69.0 L1309.4,69.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="1020.0" y="75.0"><tspan x="1020.0" class="t">输入含更新消息时，规划期即报错</tspan></text><text x="1020.0" y="90.0"><tspan x="1020.0" class="t">（</tspan><tspan x="1031.8" class="c">FlinkChangelogModeInferenceProgram</tspan><tspan x="1285.6" class="t">）</tspan></text><polyline points="330.0,105.0 330.0,133.5 330.0,162.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><polyline points="330.0,238.0 330.0,270.0 330.0,302.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="333.1" y="261.5" width="17.8" height="17.5" fill="#ffffff"/><text x="342.0" y="275.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="423.0,200.0 561.5,200.0 700.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="552.6" y="181.5" width="17.8" height="17.5" fill="#ffffff"/><text x="561.5" y="195.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="330.0,378.0 330.0,410.0 330.0,442.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="333.1" y="401.5" width="17.8" height="17.5" fill="#ffffff"/><text x="342.0" y="415.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="475.0,340.0 601.8,340.0 728.5,340.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="592.8" y="321.5" width="17.8" height="17.5" fill="#ffffff"/><text x="601.8" y="335.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="330.0,518.0 330.0,551.0 330.0,584.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="333.1" y="542.5" width="17.8" height="17.5" fill="#ffffff"/><text x="342.0" y="556.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="442.5,480.0 578.8,480.0 715.0,480.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="569.8" y="461.5" width="17.8" height="17.5" fill="#ffffff"/><text x="578.8" y="475.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="330.0,636.0 330.0,670.5 330.0,705.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="337.2" y="662.0" width="29.7" height="17.5" fill="#ffffff"/><text x="352.0" y="675.5" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">通过</text><polyline points="432.0,610.0 571.0,610.0 710.0,610.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-identify-arrow)" stroke-linejoin="round"/><rect x="550.2" y="591.5" width="41.5" height="17.5" fill="#ffffff"/><text x="571.0" y="605.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">不通过</text><rect x="120.5" y="55.0" width="419.0" height="50.0" rx="25.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="142.7" y="76.5"><tspan x="142.7" class="c">ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)</tspan></text><text x="260.5" y="92.5"><tspan x="260.5" class="t">外层 </tspan><tspan x="294.0" class="c">WHERE rn &lt;= N</tspan></text><path d="M330.0,162.0 L423.0,200.0 L330.0,238.0 L237.0,200.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="283.6" y="196.5"><tspan x="283.6" class="t">外层 WHERE 有</tspan></text><text x="272.1" y="212.5"><tspan x="272.1" class="t">排名列的范围谓词？</tspan></text><path d="M330.0,302.0 L475.0,340.0 L330.0,378.0 L185.0,340.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="260.5" y="336.5"><tspan x="260.5" class="t">PARTITION BY 同时含</tspan></text><text x="220.2" y="352.5"><tspan x="220.2" class="c">window_start</tspan><tspan x="317.5" class="t"> 与 </tspan><tspan x="345.8" class="c">window_end</tspan><tspan x="426.9" class="t">？</tspan></text><path d="M330.0,442.0 L442.5,480.0 L330.0,518.0 L217.5,480.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="252.8" y="476.5"><tspan x="252.8" class="t">Top-1、按时间属性排序、</tspan></text><text x="278.5" y="492.5"><tspan x="278.5" class="t">且不输出排名列？</tspan></text><rect x="228.0" y="584.0" width="204.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="244.4" y="606.5"><tspan x="244.4" class="t">翻译期校验：</tspan><tspan x="321.6" class="c">ROW_NUMBER</tspan><tspan x="402.7" class="t">、</tspan></text><text x="272.1" y="622.5"><tspan x="272.1" class="t">事件时间、常量范围</tspan></text><rect x="150.0" y="705.0" width="360.0" height="50.0" rx="25.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="172.4" y="726.5"><tspan x="172.4" class="c">WindowAggOperator</tspan><tspan x="310.3" class="t"> + </tspan><tspan x="333.5" class="c">WindowRankProcessor</tspan></text><text x="261.8" y="742.5"><tspan x="261.8" class="t">本文分析的窗口 Top-N</tspan></text><rect x="700.0" y="174.0" width="200.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="718.9" y="196.5"><tspan x="718.9" class="t">按 Over Aggregate 校验</tspan></text><text x="716.3" y="212.5"><tspan x="716.3" class="t">降序或按非时间列排序即报错</tspan></text><rect x="728.5" y="314.0" width="143.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="750.3" y="336.5"><tspan x="750.3" class="t">普通 </tspan><tspan x="783.8" class="c">Rank</tspan><tspan x="816.2" class="t"> 算子</tspan></text><text x="744.6" y="352.5"><tspan x="744.6" class="t">跨窗口维护 Top-N</tspan></text><rect x="715.0" y="462.0" width="170.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="731.1" y="484.5"><tspan x="731.1" class="c">WindowDeduplicate</tspan></text><rect x="710.0" y="584.0" width="180.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="726.5" y="606.5"><tspan x="726.5" class="t">抛出 </tspan><tspan x="760.0" class="c">TableException</tspan></text><text x="743.5" y="622.5"><tspan x="743.5" class="c">RANK()</tspan><tspan x="792.1" class="t">、处理时间</tspan></text><text x="16" y="22" class="b">一条窗口 Top-N SQL 会被规划成哪个算子</text></svg>
+<a class="zoom" href="diagrams/identify.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:identify-->
+</div>
+<figcaption><b>图 2</b> 窗口 Top-N 的识别流程。前两个判断在优化规则里完成，翻译期校验在执行节点生成算子时完成。</figcaption></figure>
+
+<table class="grid">
+<thead><tr><th>条件</th><th>不满足时</th><th>源码依据</th></tr></thead>
+<tbody>
+<tr><td>单个窗口分组、单个排名函数，窗口帧是从开头到当前行</td><td>不转换为 Rank 节点，按 Over Aggregate 规划</td><td><!--SNIPPET:a:rank-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala">FlinkLogicalRankRule.scala:39-208</a>
+<!--/SNIPPET:a:rank-rule--></td></tr>
+<tr><td>外层 <code>WHERE</code> 中有对排名列的比较谓词，且能化简成常量边界</td><td>同上；案例 I、O 因此报错</td><td><!--SNIPPET:a:rank-util-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/RankUtil.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/RankUtil.scala">RankUtil.scala:73-139, 342-358</a>
+<!--/SNIPPET:a:rank-util--></td></tr>
+<tr><td><code>PARTITION BY</code> 同时包含窗口起始列与结束列</td><td>规划为普通 <code>Rank</code>（案例 J、P）</td><td><!--SNIPPET:a:window-util-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/WindowUtil.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/WindowUtil.scala">WindowUtil.scala:57-81</a>
+<!--/SNIPPET:a:window-util-->，<!--SNIPPET:a:wr-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalWindowRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalWindowRankRule.scala">StreamPhysicalWindowRankRule.scala:36-83</a>
+<!--/SNIPPET:a:wr-rule--></td></tr>
+<tr><td>不是“取第 1 名、按时间属性排序、且不输出排名列”</td><td>规划为 <code>WindowDeduplicate</code>（案例 K）</td><td><!--SNIPPET:a:rank-util-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/RankUtil.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/RankUtil.scala">RankUtil.scala:73-139, 342-358</a>
+<!--/SNIPPET:a:rank-util--></td></tr>
+<tr><td>排名函数是 <code>ROW_NUMBER</code></td><td>抛出 <code>TableException</code>（案例 G）</td><td><!--SNIPPET:a:sewr-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java">StreamExecWindowRank.java:160-272</a>
+<!--/SNIPPET:a:sewr--></td></tr>
+<tr><td>窗口基于事件时间</td><td>抛出 <code>TableException</code>（案例 H）</td><td><!--SNIPPET:a:sewr-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java">StreamExecWindowRank.java:160-272</a>
+<!--/SNIPPET:a:sewr--></td></tr>
+<tr><td>排名范围的起点与终点都是常量</td><td>抛出 <code>TableException</code></td><td><!--SNIPPET:a:sewr-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java">StreamExecWindowRank.java:160-272</a>
+<!--/SNIPPET:a:sewr--></td></tr>
+<tr><td>输入只含插入消息</td><td>规划期报错（案例 L）</td><td><!--SNIPPET:a:changelog-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala">FlinkChangelogModeInferenceProgram.scala:229-233</a>
+<!--/SNIPPET:a:changelog--></td></tr>
+</tbody>
+</table>
+
+<h2 id="s-caseA">1.3 案例 A：滚动窗口内每个 auction 取 price 前 3</h2>
+<p>输入是 12 行固定的出价记录，时间跨度约 16 秒，包含两个 auction、两个 10 秒窗口和一次并列：</p>
+<table class="grid">
+<thead><tr><th>auction</th><th>bidder</th><th>price</th><th>dateTime</th><th>所属窗口</th></tr></thead>
+<tbody>
+<tr><td>1007</td><td>101</td><td>80</td><td>10:00:01</td><td rowspan="6">[10:00:00, 10:00:10)</td></tr>
+<tr><td>1007</td><td>102</td><td>120</td><td>10:00:03</td></tr>
+<tr><td>1007</td><td>103</td><td>95</td><td>10:00:04</td></tr>
+<tr><td>1007</td><td>104</td><td>60</td><td>10:00:06</td></tr>
+<tr><td>1007</td><td>105</td><td>120</td><td>10:00:08</td></tr>
+<tr><td>1007</td><td>106</td><td>75</td><td>10:00:09</td></tr>
+<tr><td>2001</td><td>201</td><td>300</td><td>10:00:02</td><td rowspan="2">[10:00:00, 10:00:10)</td></tr>
+<tr><td>2001</td><td>202</td><td>10</td><td>10:00:05</td></tr>
+<tr><td>1007</td><td>107</td><td>50</td><td>10:00:14</td><td rowspan="3">[10:00:10, 10:00:20)</td></tr>
+<tr><td>1007</td><td>108</td><td>45</td><td>10:00:12</td></tr>
+<tr><td>1007</td><td>109</td><td>30</td><td>10:00:16</td></tr>
+<tr><td>2001</td><td>203</td><td>20</td><td>10:00:13</td><td>[10:00:10, 10:00:20)</td></tr>
+</tbody>
+</table>
+<p class="meta">同一份数据也保存在 <code>data/bid.csv</code> 与 <code>verify/WindowRankDemo.java</code> 中；推演使用的是 <code>data/walkthrough-inputs.txt</code> 里相同的行。</p>
+<figure class="diagram" id="fig-case-timeline">
+<div class="frame">
+<!--DIAGRAM:case-timeline-->
+<svg class="diagram-svg" id="svg-case-timeline" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1230 445" width="1230" height="445" role="img" aria-label="案例 A 的输入与两个窗口：每个 auction 取 price 前 3"><defs><marker id="svg-case-timeline-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-case-timeline-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-case-timeline-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-case-timeline-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-case-timeline .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-case-timeline .s{font-size:11px;fill:#64748b}#svg-case-timeline .b{font-size:14px;font-weight:600}#svg-case-timeline .h{font-size:12.5px;font-weight:600}#svg-case-timeline .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1230" height="445" fill="#ffffff"/><rect x="130.0" y="70.0" width="520.0" height="300.0" rx="0" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2" /><rect x="650.0" y="70.0" width="520.0" height="300.0" rx="0" fill="#f0fdf4" stroke="#86efac" stroke-width="1.2" /><text x="390.0" y="92.0" class="h" text-anchor="middle">窗口 [10:00:00, 10:00:10)</text><text x="910.0" y="92.0" class="h" text-anchor="middle">窗口 [10:00:10, 10:00:20)</text><text x="118.0" y="189.0" class="c" text-anchor="end" font-weight="600">auction 1007</text><line x1="130.0" y1="185.0" x2="1170.0" y2="185.0" stroke="#cbd5e1" stroke-width="1"/><text x="118.0" y="299.0" class="c" text-anchor="end" font-weight="600">auction 2001</text><line x1="130.0" y1="295.0" x2="1170.0" y2="295.0" stroke="#cbd5e1" stroke-width="1"/><line x1="858.0" y1="62.0" x2="858.0" y2="372.0" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6 4"/><rect x="173.0" y="176.0" width="18.0" height="18.0" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" /><text x="182.0" y="167.0" class="c" text-anchor="middle" fill="#64748b">price=80</text><rect x="273.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="286.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">1</text><text x="286.0" y="215.0" class="c" text-anchor="middle" fill="#15803d">price=120</text><rect x="325.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="338.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">3</text><text x="338.0" y="235.0" class="c" text-anchor="middle" fill="#15803d">price=95</text><rect x="433.0" y="176.0" width="18.0" height="18.0" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" /><text x="442.0" y="167.0" class="c" text-anchor="middle" fill="#64748b">price=60</text><rect x="533.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="546.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">2</text><text x="546.0" y="215.0" class="c" text-anchor="middle" fill="#15803d">price=120</text><rect x="589.0" y="176.0" width="18.0" height="18.0" rx="9" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" /><text x="598.0" y="167.0" class="c" text-anchor="middle" fill="#64748b">price=75</text><rect x="221.0" y="282.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="234.0" y="299.0" class="h" text-anchor="middle" fill="#ffffff">1</text><text x="234.0" y="325.0" class="c" text-anchor="middle" fill="#15803d">price=300</text><rect x="377.0" y="282.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="390.0" y="299.0" class="h" text-anchor="middle" fill="#ffffff">2</text><text x="390.0" y="325.0" class="c" text-anchor="middle" fill="#15803d">price=10</text><rect x="741.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="754.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">2</text><text x="754.0" y="215.0" class="c" text-anchor="middle" fill="#15803d">price=45</text><rect x="845.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="858.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">1</text><text x="858.0" y="215.0" class="c" text-anchor="middle" fill="#15803d">price=50</text><rect x="949.0" y="172.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="962.0" y="189.0" class="h" text-anchor="middle" fill="#ffffff">3</text><text x="962.0" y="215.0" class="c" text-anchor="middle" fill="#15803d">price=30</text><rect x="793.0" y="282.0" width="26.0" height="26.0" rx="13" fill="#16a34a" stroke="#15803d" stroke-width="1.5" /><text x="806.0" y="299.0" class="h" text-anchor="middle" fill="#ffffff">1</text><text x="806.0" y="325.0" class="c" text-anchor="middle" fill="#15803d">price=20</text><text x="858.0" y="56.0" class="h" text-anchor="middle" fill="#dc2626">10:00:14 的记录使水位线到达 10:00:10，窗口 1 触发</text><line x1="130.0" y1="380.0" x2="1170.0" y2="380.0" stroke="#475569" stroke-width="1.3"/><line x1="130.0" y1="376.0" x2="130.0" y2="384.0" stroke="#475569" stroke-width="1.3"/><text x="130.0" y="400.0" class="c" text-anchor="middle" fill="#64748b">10:00:00</text><line x1="390.0" y1="376.0" x2="390.0" y2="384.0" stroke="#475569" stroke-width="1.3"/><text x="390.0" y="400.0" class="c" text-anchor="middle" fill="#64748b">10:00:05</text><line x1="650.0" y1="376.0" x2="650.0" y2="384.0" stroke="#475569" stroke-width="1.3"/><text x="650.0" y="400.0" class="c" text-anchor="middle" fill="#64748b">10:00:10</text><line x1="910.0" y1="376.0" x2="910.0" y2="384.0" stroke="#475569" stroke-width="1.3"/><text x="910.0" y="400.0" class="c" text-anchor="middle" fill="#64748b">10:00:15</text><line x1="1170.0" y1="376.0" x2="1170.0" y2="384.0" stroke="#475569" stroke-width="1.3"/><text x="1170.0" y="400.0" class="c" text-anchor="middle" fill="#64748b">10:00:20</text><text x="130.0" y="428.0" class="s">绿色圆：进入前 3 的记录，圆内数字是 rownum；灰色圆：被淘汰的记录</text><text x="910.0" y="428.0" class="s" text-anchor="middle" fill="#15803d">输入结束时的 MAX_WATERMARK 触发窗口 2</text><text x="16" y="22" class="b">案例 A 的输入与两个窗口：每个 auction 取 price 前 3</text></svg>
+<a class="zoom" href="diagrams/case-timeline.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:case-timeline-->
+</div>
+<figcaption><b>图 3</b> 案例 A 的输入与结果。水位线是 <code>dateTime − 4 秒</code>；10:00:14 的记录使水位线到达 10:00:10，第一个窗口随之触发。</figcaption></figure>
+
+<h3>查询与计划</h3>
+<!--SNIPPET:sql:caseA_tumble_top3-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<!--/SNIPPET:sql:caseA_tumble_top3-->
+<!--SNIPPET:plan:caseA_tumble_top3-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])</code></pre>
+<!--/SNIPPET:plan:caseA_tumble_top3-->
+<p>计划里的 <code>WindowRank</code> 一行集中体现了识别结果：</p>
+<ul>
+<li><code>window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])]</code>：窗口的类型，以及起始列、结束列的名字。WindowRank 之后只使用结束列。</li>
+<li><code>partitionBy=[auction]</code>：原始的 <code>PARTITION BY window_start, window_end, auction</code> 里的两个窗口列已经被去掉，它也是 <code>Exchange</code> 的分区键。</li>
+<li><code>rankRange=[rankStart=1, rankEnd=3]</code>：由 <code>WHERE rownum &lt;= 3</code> 提取出的常量范围。</li>
+<li><code>orderBy=[price DESC]</code> 是排序键；<code>select</code> 的最后一列 <code>rownum</code> 是追加的排名列。</li>
+<li>WindowRank 前面的 <code>Calc</code> 裁掉了后面用不到的 <code>window_time</code> 等列；后面的 <code>Calc</code> 只负责按 <code>SELECT</code> 的顺序重排列。</li>
+</ul>
+<p>整个计划只处理插入消息，WindowRank 的输出也全是 <code>I</code>：</p>
+<!--SNIPPET:changelogplan:caseA_tumble_top3-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseA_tumble_top3-->
+<h4>作业图</h4>
+<!--SNIPPET:execjson:caseA_tumble_top3-->
+<table class="grid"><thead><tr><th>id</th><th>算子</th><th>上游（数据交换方式）</th><th>类型</th></tr></thead><tbody><tr><td>1</td><td>Source: Custom Source</td><td>无</td><td>Data Source</td></tr><tr><td>21</td><td>*anonymous_datastream_source$1*[15]</td><td>1（FORWARD）</td><td>Operator</td></tr><tr><td>22</td><td>WatermarkAssigner[16]</td><td>21（FORWARD）</td><td>Operator</td></tr><tr><td>23</td><td>WindowTableFunction[17]</td><td>22（FORWARD）</td><td>Operator</td></tr><tr><td>24</td><td>Calc[18]</td><td>23（FORWARD）</td><td>Operator</td></tr><tr><td>26</td><td>WindowRank[20]</td><td>24（HASH）</td><td>Operator</td></tr><tr><td>27</td><td>Calc[21]</td><td>26（FORWARD）</td><td>Operator</td></tr></tbody></table>
+<!--/SNIPPET:execjson:caseA_tumble_top3-->
+
+<h3>输出</h3>
+<!--SNIPPET:output:caseA_tumble_top3-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseA_tumble_top3-->
+<ul>
+<li>共 9 行。auction 1007 在第一个窗口有 6 条记录，只输出前 3 条；auction 2001 只有 2 条，两条都输出。</li>
+<li>两条 <code>price = 120</code> 的记录并列，先到达的 102 是第 1 名，105 是第 2 名，第 3 名是 95。</li>
+<li>先输出第一个窗口的两组，再输出第二个窗口的两组。窗口按触发先后输出，这是有保证的；同一窗口内不同 auction 的先后次序没有保证（见案例 E）。</li>
+</ul>
+
+<h2 id="s-variants">1.4 同一算子的其它写法</h2>
+
+<h3 id="s-caseB">案例 B：一条迟到记录</h3>
+<p>查询与案例 A 相同，输入多了一行：在 10:00:14 的记录之后，到达一条 <code>dateTime = 10:00:05</code>、<code>price = 200</code> 的记录，它属于第一个窗口。实跑时输入每 150 毫秒到达一条，这条记录到达之前，水位线已经推进到 10:00:10，第一个窗口已经输出过了。</p>
+<!--SNIPPET:output:caseB_tumble_late-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseB_tumble_late-->
+<p>输出里没有 <code>price = 200</code> 的那一行，其余 9 行与案例 A 完全相同：这条记录被当作迟到数据丢弃了。判定依据是记录到达时算子已经收到的水位线，而不是记录自己的时间。<!--SNIPPET:a:wrp-process-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java">WindowRankProcessor.java:149-176</a>
+<!--/SNIPPET:a:wrp-process--> 用 <code>isWindowFired(sliceEnd, currentProgress, …)</code> 判断所属窗口是否已经触发，已触发的直接返回。逐步的状态变化见 <a href="4-walkthrough.html#s-walk-late">4.3 节</a>。</p>
+
+<h3 id="s-caseC">案例 C：只要第 2、3 名</h3>
+<!--SNIPPET:sql:caseC_tumble_offset-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum BETWEEN 2 AND 3</code></pre>
+<!--/SNIPPET:sql:caseC_tumble_offset-->
+<!--SNIPPET:output:caseC_tumble_offset-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr></tbody></table>
+<!--/SNIPPET:output:caseC_tumble_offset-->
+<p><code>BETWEEN 2 AND 3</code> 被提取成 <code>rankRange=[rankStart=2, rankEnd=3]</code>。共输出 5 行：auction 2001 在第一个窗口只有 2 条记录，只输出第 2 名；在第二个窗口只有 1 条记录，没有输出。算子在编号时仍然从 1 开始数，只是不输出第 1 名。</p>
+
+<h3 id="s-caseD">案例 D：不输出排名列</h3>
+<!--SNIPPET:sql:caseD_tumble_no_rownum-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<!--/SNIPPET:sql:caseD_tumble_no_rownum-->
+<!--SNIPPET:output:caseD_tumble_no_rownum-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20</td></tr></tbody></table>
+<!--/SNIPPET:output:caseD_tumble_no_rownum-->
+<p>外层不投影 <code>rownum</code> 时，<code>WindowRank</code> 的 <code>select</code> 里不再有排名列，算子原样输出输入行（9 行，没有排名列）。筛选仍然按前 3 名进行。</p>
+
+<h3 id="s-caseE">案例 E：滑动窗口</h3>
+<!--SNIPPET:sql:caseE_hop_top2-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(HOP(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseE_hop_top2-->
+<!--SNIPPET:output:caseE_hop_top2-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 105, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 106, 75, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:15, 2026-12-10T10:00:25, 1007, 109, 30, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseE_hop_top2-->
+<ul>
+<li>窗口长 10 秒、步长 5 秒，一条记录属于两个窗口，每个窗口单独取前 2，共输出 14 行。例如 10:00:14 的记录同时属于 [10:00:10, 10:00:20) 和 [10:00:15, 10:00:25)。</li>
+<li>auction 2001 的 10:00:02 那条记录（<code>price = 300</code>）在窗口 [09:59:55, 10:00:05) 里没有出现：它到达时，水位线已经被前面的记录推进到 10:00:05，越过了这个窗口的结束时间，这条记录对该窗口来说是迟到的。同一条记录在它所属的另一个窗口 [10:00:00, 10:00:10) 里正常参与排名，是第 1 名。</li>
+<li>注意输出顺序：窗口 [10:00:05, 10:00:15) 先输出 auction 2001 的两行，再输出 auction 1007 的两行；而在案例 A 中同一个窗口里总是 auction 1007 在前。Flink 的定时器只按时间戳排优先级（<!--SNIPPET:a:heap-timer-->
+<a class="src" href="../../repos/flink/flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/TimerHeapInternalTimer.java" title="flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/TimerHeapInternalTimer.java">TimerHeapInternalTimer.java:131-133</a>
+<!--/SNIPPET:a:heap-timer-->），时间戳相同的定时器先后次序没有定义，所以不能依赖不同分组之间的输出顺序。</li>
+</ul>
+
+<h3 id="s-caseF">案例 F：累积窗口</h3>
+<!--SNIPPET:sql:caseF_cumulate_top2-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(CUMULATE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseF_cumulate_top2-->
+<!--SNIPPET:output:caseF_cumulate_top2-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseF_cumulate_top2-->
+<p>累积窗口从 [10:00:00, 10:00:05) 开始，每 5 秒扩展一次，最长到 10 秒。每个窗口单独取前 2，共输出 12 行；同一条记录可以出现在多个窗口里，例如 <code>price = 120</code> 的记录出现在前两个窗口中。</p>
+
+<h3 id="s-caseM">案例 M：会话窗口</h3>
+<!--SNIPPET:sql:caseM_session_top2-->
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(SESSION(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseM_session_top2-->
+<!--SNIPPET:plan:caseM_session_top2-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])])
+            +- Exchange(distribution=[single])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])</code></pre>
+<!--/SNIPPET:plan:caseM_session_top2-->
+<!--SNIPPET:output:caseM_session_top2-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 203, 20, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseM_session_top2-->
+<p>会话窗口的边界由数据决定，案例中的记录彼此间隔都不超过 5 秒，所以每个 auction 只有一个会话 [10:00:01, 10:00:21)。会话窗口同样能规划成 <code>WindowRank</code>，<code>window=[SESSION(win_start=…, win_end=…, gap=[5 s])]</code>；与滚动窗口相比，计划里多了一个 <code>Exchange(distribution=[single])</code>，这是会话窗口表值函数自身的要求，与 WindowRank 无关。</p>
+
+<h2 id="s-not-windowrank">1.5 不会成为 WindowRank 的写法</h2>
+
+<h3 id="s-caseJ">分区键不含窗口列：变成普通 Rank</h3>
+<p>案例 J 把 <code>PARTITION BY</code> 改成只有 <code>auction</code>，案例 P 改成 <code>window_start, auction</code>（缺少 <code>window_end</code>）。两者都不满足“同时包含窗口起始列与结束列”，被规划成跨窗口的普通 <code>Rank</code>：</p>
+<!--SNIPPET:plan:caseJ_partition_without_window-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])</code></pre>
+<!--/SNIPPET:plan:caseJ_partition_without_window-->
+<!--SNIPPET:output:caseJ_partition_without_window-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 3</td></tr></tbody></table>
+<!--/SNIPPET:output:caseJ_partition_without_window-->
+<p>普通 Rank 的语义完全不同：它在所有窗口之上为每个 auction 维护一个常驻的前 3 名，新记录挤掉旧记录时发出 <code>-U</code>、<code>+U</code> 消息，输出共 16 行变更消息。</p>
+
+<h3 id="s-caseK">取第 1 名且按时间排序：变成 WindowDeduplicate</h3>
+<p>案例 K 按 <code>dateTime</code> 降序排名、只要第 1 名、不输出排名列。这等价于“每个窗口内每个 auction 取时间最晚的一条”，优化规则把它转成了专门做这件事的 <code>WindowDeduplicate</code>：</p>
+<!--SNIPPET:plan:caseK_top1_dedup-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, dateTime])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME])
+   +- Exchange(distribution=[hash[auction]])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime])</code></pre>
+<!--/SNIPPET:plan:caseK_top1_dedup-->
+<!--SNIPPET:output:caseK_top1_dedup-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 106, 75, 2026-12-10T10:00:09</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2026-12-10T10:00:05</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 2026-12-10T10:00:16</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2026-12-10T10:00:13</td></tr></tbody></table>
+<!--/SNIPPET:output:caseK_top1_dedup-->
+
+<h3 id="s-caseG">直接报错的写法</h3>
+<table class="grid">
+<thead><tr><th>案例</th><th>写法</th><th>报错</th></tr></thead>
+<tbody>
+<tr><td><code>caseG_rank_function</code></td><td>排名函数换成 <code>RANK()</code></td><td><!--SNIPPET:error:caseG_rank_function-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: RANK() function is not supported on Window TopN currently, only ROW_NUMBER() is supported.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecWindowRank.translateToPlanInternal(StreamExecWindowRank.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)</code></pre>
+<!--/SNIPPET:error:caseG_rank_function--></td></tr>
+<tr><td><code>caseH_proctime</code></td><td>窗口基于处理时间</td><td><!--SNIPPET:error:caseH_proctime-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: Processing time Window TopN is not supported yet.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecWindowRank.translateToPlanInternal(StreamExecWindowRank.java:182)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)</code></pre>
+<!--/SNIPPET:error:caseH_proctime--></td></tr>
+<tr><td><code>caseL_update_input</code></td><td>输入是含更新消息的变更流</td><td><!--SNIPPET:error:caseL_update_input-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: StreamPhysicalWindowRank doesn't support consuming update and delete changes which is produced by node TableSourceScan(table=[[*anonymous_datastream_source$4*]], fields=[auction, bidder, price, dateTime])
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.createNewNode(FlinkChangelogModeInferenceProgram.scala:411)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.visit(FlinkChangelogModeInferenceProgram.scala:334)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.visitChild(FlinkChangelogModeInferenceProgram.scala:372)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.$anonfun$visitChildren$1(FlinkChangelogModeInferenceProgram.scala:361)
+    at org.apache.flink.table.planner.plan.optimize.program.FlinkChangelogModeInferenceProgram$SatisfyModifyKindSetTraitVisitor.$anonfun$visitChildren$1$adapted(FlinkChangelogModeInferenceProgram.scala:360)
+    at scala.collection.TraversableLike.$anonfun$map$1(TraversableLike.scala:233)</code></pre>
+<!--/SNIPPET:error:caseL_update_input--></td></tr>
+<tr><td><code>caseI_no_rank_end</code></td><td>没有对排名列的谓词，按 <code>price</code> 降序</td><td><!--SNIPPET:error:caseI_no_rank_end-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: The window can only be ordered in ASCENDING mode.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecOverAggregate.translateToPlanInternal(StreamExecOverAggregate.java:150)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)</code></pre>
+<!--/SNIPPET:error:caseI_no_rank_end--></td></tr>
+<tr><td><code>caseO_no_rank_end_asc</code></td><td>没有对排名列的谓词，按 <code>price</code> 升序</td><td><!--SNIPPET:error:caseO_no_rank_end_asc-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: OVER windows' ordering in stream mode must be defined on a time attribute.
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecOverAggregate.translateToPlanInternal(StreamExecOverAggregate.java:175)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecEdge.translateToPlan(ExecEdge.java:259)
+    at org.apache.flink.table.planner.plan.nodes.exec.common.CommonExecCalc.translateToPlanInternal(CommonExecCalc.java:94)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)</code></pre>
+<!--/SNIPPET:error:caseO_no_rank_end_asc--></td></tr>
+</tbody>
+</table>
+<ul>
+<li>案例 G、H 的异常来自执行节点的翻译逻辑（<!--SNIPPET:a:sewr-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecWindowRank.java">StreamExecWindowRank.java:160-272</a>
+<!--/SNIPPET:a:sewr-->）：规划器把节点翻译成算子时检查排名函数与时间语义。案例 L 的异常来自变更模式推导，它要求 WindowRank 的输入只含插入消息。</li>
+<li>案例 I、O 说明“没有范围谓词”时查询根本不会变成 Rank 类节点：它按 Over Aggregate 规划，而流模式的 Over Aggregate 要求按时间属性升序排序，所以降序（案例 I）和按 <code>price</code> 升序（案例 O）都报错。</li>
+</ul>
+
+<h2 id="s-batch">1.6 批模式下的同一查询</h2>
+<p>案例 N 用批模式执行与案例 A 相同的查询，输入是同一份数据的 CSV 文件。批模式没有 WindowRank，查询被规划成排序加 OverAggregate：</p>
+<!--SNIPPET:plan:caseN_batch_top3-->
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[&lt;=(w0$o0, 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+      +- Exchange(distribution=[hash[auction, window_start, window_end]])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])</code></pre>
+<!--/SNIPPET:plan:caseN_batch_top3-->
+<!--SNIPPET:output:caseN_batch_top3-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseN_batch_top3-->
+<p>批模式的 9 行结果与流模式相同，只是行的排列不同：批模式先按分组键排序，所以两个窗口的 auction 1007 排在一起。流模式的 WindowRank 是为无界数据设计的：它不需要把整个数据集排序，只在每个窗口结束时对这一个窗口的数据排一次序。</p>
+
+<h2 id="s-all">1.7 全部案例的 SQL、计划与输出</h2>
+<p>以下内容由实跑记录生成，点击展开。</p>
+<!--SNIPPET:demo-cases-->
+<details class="case"><summary>滚动窗口内每个 auction 的 price 前 3 <code>caseA_tumble_top3</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseA_tumble_top3.explain.txt</code>。</p></details>
+<details class="case"><summary>输入含一条迟到记录 <code>caseB_tumble_late</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_late, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseB_tumble_late.explain.txt</code>。</p></details>
+<details class="case"><summary>只要第 2、3 名 <code>caseC_tumble_offset</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum BETWEEN 2 AND 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=2, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseC_tumble_offset.explain.txt</code>。</p></details>
+<details class="case"><summary>不输出排名列 <code>caseD_tumble_no_rownum</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price], changelogMode=[I])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseD_tumble_no_rownum.explain.txt</code>。</p></details>
+<details class="case"><summary>滑动窗口，每个窗口单独取前 2 <code>caseE_hop_top2</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(HOP(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[HOP(win_start=[window_start], win_end=[window_end], size=[10 s], slide=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[HOP(time_col=[dateTime], size=[10 s], slide=[5 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T09:59:55, 2026-12-10T10:00:05, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 105, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:05, 2026-12-10T10:00:15, 1007, 106, 75, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:15, 2026-12-10T10:00:25, 1007, 109, 30, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseE_hop_top2.explain.txt</code>。</p></details>
+<details class="case"><summary>累积窗口，每个窗口单独取前 2 <code>caseF_cumulate_top2</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(CUMULATE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND, INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[CUMULATE(win_start=[window_start], win_end=[window_end], max_size=[10 s], step=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[CUMULATE(time_col=[dateTime], max_size=[10 s], step=[5 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:05, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:15, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseF_cumulate_top2.explain.txt</code>。</p></details>
+<details class="case"><summary>会话窗口内取前 2 <code>caseM_session_top2</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(SESSION(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '5' SECOND))
+)
+WHERE rownum &lt;= 2</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I])
++- WindowRank(window=[SESSION(win_start=[window_start], win_end=[window_end], gap=[5 s])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[SESSION(time_col=[dateTime], gap=[5 s])], changelogMode=[I])
+            +- Exchange(distribution=[single], changelogMode=[I])
+               +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+                  +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:01, 2026-12-10T10:00:21, 2001, 203, 20, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseM_session_top2.explain.txt</code>。</p></details>
+<details class="case"><summary>PARTITION BY 不含窗口列 <code>caseJ_partition_without_window</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 3</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseJ_partition_without_window.explain.txt</code>。</p></details>
+<details class="case"><summary>Top-1 且按时间排序 <code>caseK_top1_dedup</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, `dateTime`
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY `dateTime` DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum = 1</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, dateTime], changelogMode=[I])
++- WindowDeduplicate(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[10 s])], keep=[LastRow], partitionKeys=[auction], orderKey=[dateTime], order=[ROWTIME], changelogMode=[I])
+   +- Exchange(distribution=[hash[auction]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, dateTime, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 106, 75, 2026-12-10T10:00:09</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2026-12-10T10:00:05</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 2026-12-10T10:00:16</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 2026-12-10T10:00:13</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseK_top1_dedup.explain.txt</code>。</p></details>
+<details class="case"><summary>PARTITION BY 只含 window_start <code>caseP_window_start_only</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, rownum], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[auction, window_start], orderBy=[price DESC], select=[auction, bidder, price, window_start, window_end, rownum], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[auction, window_start]], changelogMode=[I])
+      +- Calc(select=[auction, bidder, price, window_start, window_end], changelogMode=[I])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])], changelogMode=[I])
+            +- WatermarkAssigner(rowtime=[dateTime], watermark=[-(dateTime, 4000:INTERVAL SECOND)], changelogMode=[I])
+               +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[auction, bidder, price, dateTime], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 101, 80, 3</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseP_window_start_only.explain.txt</code>。</p></details>
+<details class="case"><summary>排名函数换成 RANK() <code>caseG_rank_function</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rk
+FROM (
+    SELECT *,
+        RANK() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rk
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rk &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseG_rank_function.explain.txt</code>。</p></details>
+<details class="case"><summary>处理时间窗口 <code>caseH_proctime</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_pt, DESCRIPTOR(pt), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseH_proctime.explain.txt</code>。</p></details>
+<details class="case"><summary>没有排名范围的谓词（降序） <code>caseI_no_rank_end</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseI_no_rank_end.explain.txt</code>。</p></details>
+<details class="case"><summary>没有排名范围的谓词（升序） <code>caseO_no_rank_end_asc</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price ASC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseO_no_rank_end_asc.explain.txt</code>。</p></details>
+<details class="case"><summary>输入含更新消息 <code>caseL_update_input</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_updates, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseL_update_input.explain.txt</code>。</p></details>
+<details class="case"><summary>批模式下的同一查询 <code>caseN_batch_top3</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT window_start, window_end, auction, bidder, price, rownum
+FROM (
+    SELECT *,
+        ROW_NUMBER() OVER (
+            PARTITION BY window_start, window_end, auction
+            ORDER BY price DESC
+        ) AS rownum
+    FROM TABLE(TUMBLE(TABLE bid_batch, DESCRIPTOR(`dateTime`), INTERVAL '10' SECOND))
+)
+WHERE rownum &lt;= 3</code></pre>
+<h4>物理计划</h4>
+<pre class="plan"><code>Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[&lt;=(w0$o0, 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+      +- Exchange(distribution=[hash[auction, window_start, window_end]])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 102, 120, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 105, 120, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 1007, 103, 95, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 107, 50, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 108, 45, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 1007, 109, 30, 3</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 201, 300, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00, 2026-12-10T10:00:10, 2001, 202, 10, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>2026-12-10T10:00:10, 2026-12-10T10:00:20, 2001, 203, 20, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseN_batch_top3.explain.txt</code>。</p></details>
+<!--/SNIPPET:demo-cases-->
+
+<!--DATA:walkthrough-->
+<script id="data-walkthrough" type="application/json">{"walk_top3":{"operator":"WindowRankProcessor","function":"WindowRankProcessor","rankStart":1,"rankEnd":3,"rownum":true,"steps":[{"in":["ROW",[1007,101,80,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,102,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,103,95,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,104,60,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,105,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,106,75,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["CKPT"],"out":[],"buffer":[],"state":[[1007,"10:00:10",[[80,[[101,80]]],[95,[[103,95]]],[120,[[102,120],[105,120]]]]]],"timers":[["10:00:09.999",1007,"10:00:10"]],"progress":"MIN","late":0},{"in":["ROW",[2001,201,300,"10:00:10"]],"out":[],"buffer":[[2001,"10:00:10",[[201,300]]]],"state":[[1007,"10:00:10",[[80,[[101,80]]],[95,[[103,95]]],[120,[[102,120],[105,120]]]]]],"timers":[["10:00:09.999",1007,"10:00:10"]],"progress":"MIN","late":0},{"in":["ROW",[2001,202,10,"10:00:10"]],"out":[],"buffer":[[2001,"10:00:10",[[201,300],[202,10]]]],"state":[[1007,"10:00:10",[[80,[[101,80]]],[95,[[103,95]]],[120,[[102,120],[105,120]]]]]],"timers":[["10:00:09.999",1007,"10:00:10"]],"progress":"MIN","late":0},{"in":["ROW",[1007,107,50,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[107,50]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[[1007,"10:00:10",[[80,[[101,80]]],[95,[[103,95]]],[120,[[102,120],[105,120]]]]]],"timers":[["10:00:09.999",1007,"10:00:10"]],"progress":"MIN","late":0},{"in":["WM","10:00:10"],"out":[["+I",[1007,102,120,"10:00:10",1]],["+I",[1007,105,120,"10:00:10",2]],["+I",[1007,103,95,"10:00:10",3]],["+I",[2001,201,300,"10:00:10",1]],["+I",[2001,202,10,"10:00:10",2]]],"buffer":[],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,108,45,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,109,30,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[2001,203,20,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]],[2001,"10:00:20",[[203,20]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["WM","MAX"],"out":[["+I",[1007,107,50,"10:00:20",1]],["+I",[1007,108,45,"10:00:20",2]],["+I",[1007,109,30,"10:00:20",3]],["+I",[2001,203,20,"10:00:20",1]]],"buffer":[],"state":[],"timers":[],"progress":"MAX","late":0}],"sqlCase":"caseA_tumble_top3"},"walk_late":{"operator":"WindowRankProcessor","function":"WindowRankProcessor","rankStart":1,"rankEnd":3,"rownum":true,"steps":[{"in":["ROW",[1007,101,80,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,102,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,103,95,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,104,60,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,105,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,106,75,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,201,300,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,202,10,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,107,50,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[1007,"10:00:20",[[107,50]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["WM","10:00:10"],"out":[["+I",[1007,102,120,"10:00:10",1]],["+I",[1007,105,120,"10:00:10",2]],["+I",[1007,103,95,"10:00:10",3]],["+I",[2001,201,300,"10:00:10",1]],["+I",[2001,202,10,"10:00:10",2]]],"buffer":[],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,110,200,"10:00:10"]],"out":[],"buffer":[],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":1},{"in":["ROW",[1007,108,45,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":1},{"in":["ROW",[1007,109,30,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":1},{"in":["ROW",[2001,203,20,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]],[2001,"10:00:20",[[203,20]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":1},{"in":["WM","MAX"],"out":[["+I",[1007,107,50,"10:00:20",1]],["+I",[1007,108,45,"10:00:20",2]],["+I",[1007,109,30,"10:00:20",3]],["+I",[2001,203,20,"10:00:20",1]]],"buffer":[],"state":[],"timers":[],"progress":"MAX","late":1}],"sqlCase":"caseB_tumble_late"},"walk_offset":{"operator":"WindowRankProcessor","function":"WindowRankProcessor","rankStart":2,"rankEnd":3,"rownum":true,"steps":[{"in":["ROW",[1007,101,80,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,102,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,103,95,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,104,60,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,105,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,106,75,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,201,300,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,202,10,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,107,50,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[1007,"10:00:20",[[107,50]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["WM","10:00:10"],"out":[["+I",[1007,105,120,"10:00:10",2]],["+I",[1007,103,95,"10:00:10",3]],["+I",[2001,202,10,"10:00:10",2]]],"buffer":[],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,108,45,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,109,30,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[2001,203,20,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]],[2001,"10:00:20",[[203,20]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["WM","MAX"],"out":[["+I",[1007,108,45,"10:00:20",2]],["+I",[1007,109,30,"10:00:20",3]]],"buffer":[],"state":[],"timers":[],"progress":"MAX","late":0}],"sqlCase":"caseC_tumble_offset"},"walk_no_rownum":{"operator":"WindowRankProcessor","function":"WindowRankProcessor","rankStart":1,"rankEnd":3,"rownum":false,"steps":[{"in":["ROW",[1007,101,80,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,102,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,103,95,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,104,60,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,105,120,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,106,75,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,201,300,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[2001,202,10,"10:00:10"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["ROW",[1007,107,50,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:10",[[101,80],[102,120],[103,95],[104,60],[105,120],[106,75]]],[1007,"10:00:20",[[107,50]]],[2001,"10:00:10",[[201,300],[202,10]]]],"state":[],"timers":[],"progress":"MIN","late":0},{"in":["WM","10:00:10"],"out":[["+I",[1007,102,120,"10:00:10"]],["+I",[1007,105,120,"10:00:10"]],["+I",[1007,103,95,"10:00:10"]],["+I",[2001,201,300,"10:00:10"]],["+I",[2001,202,10,"10:00:10"]]],"buffer":[],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,108,45,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[1007,109,30,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["ROW",[2001,203,20,"10:00:20"]],"out":[],"buffer":[[1007,"10:00:20",[[108,45],[109,30]]],[2001,"10:00:20",[[203,20]]]],"state":[[1007,"10:00:20",[[50,[[107,50]]]]]],"timers":[["10:00:19.999",1007,"10:00:20"]],"progress":"10:00:10","late":0},{"in":["WM","MAX"],"out":[["+I",[1007,107,50,"10:00:20"]],["+I",[1007,108,45,"10:00:20"]],["+I",[1007,109,30,"10:00:20"]],["+I",[2001,203,20,"10:00:20"]]],"buffer":[],"state":[],"timers":[],"progress":"MAX","late":0}],"sqlCase":"caseD_tumble_no_rownum"}}</script>
+<!--/DATA:walkthrough-->
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

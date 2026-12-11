@@ -1,0 +1,79 @@
+== Abstract Syntax Tree ==
+LogicalProject(window_start=[$4], window_end=[$5], auction=[$0], bidder=[$1], price=[$2], rownum=[$7])
++- LogicalFilter(condition=[<=($7, 3)])
+   +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3], window_start=[$4], window_end=[$5], window_time=[$6], rownum=[ROW_NUMBER() OVER (PARTITION BY $4, $5, $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableFunctionScan(invocation=[TUMBLE(DESCRIPTOR($3), 10000:INTERVAL SECOND)], rowType=[RecordType(BIGINT auction, BIGINT bidder, BIGINT price, TIMESTAMP(3) dateTime, TIMESTAMP(3) window_start, TIMESTAMP(3) window_end, TIMESTAMP(3) window_time)])
+         +- LogicalProject(auction=[$0], bidder=[$1], price=[$2], dateTime=[$3])
+            +- LogicalTableScan(table=[[default_catalog, default_database, bid_batch]])
+
+== Optimized Physical Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[<=(w0$o0, 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+      +- Exchange(distribution=[hash[auction, window_start, window_end]])
+         +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+            +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])
+
+== Optimized Execution Plan ==
+Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[(w0$o0 <= 3)])
++- OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])
+   +- Exchange(distribution=[forward])
+      +- Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])
+         +- Exchange(distribution=[hash[auction, window_start, window_end]])
+            +- WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])
+               +- TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 366,
+    "type" : "Source: bid_batch[328]",
+    "pact" : "Data Source",
+    "contents" : "[328]:TableSourceScan(table=[[default_catalog, default_database, bid_batch]], fields=[auction, bidder, price, dateTime])",
+    "parallelism" : 32
+  }, {
+    "id" : 367,
+    "type" : "WindowTableFunction[329]",
+    "pact" : "Operator",
+    "contents" : "[329]:WindowTableFunction(window=[TUMBLE(time_col=[dateTime], size=[10 s])])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 366,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 369,
+    "type" : "Sort[331]",
+    "pact" : "Operator",
+    "contents" : "[331]:Sort(orderBy=[auction ASC, window_start ASC, window_end ASC, price DESC])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 367,
+      "ship_strategy" : "HASH[auction, window_start, window_end]",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 371,
+    "type" : "OverAggregate[332]",
+    "pact" : "Operator",
+    "contents" : "[332]:OverAggregate(partitionBy=[auction, window_start, window_end], orderBy=[price DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[auction, bidder, price, dateTime, window_start, window_end, window_time, w0$o0])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 369,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 372,
+    "type" : "Calc[333]",
+    "pact" : "Operator",
+    "contents" : "[333]:Calc(select=[window_start, window_end, auction, bidder, price, w0$o0 AS rownum], where=[(w0$o0 <= 3)])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 371,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}
