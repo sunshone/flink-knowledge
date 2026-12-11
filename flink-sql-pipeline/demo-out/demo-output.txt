@@ -1,0 +1,222 @@
+#### BEGIN caseA
+---- sql
+-- 聚合作业：源表 -> 过滤 -> 按品类聚合 -> blackhole sink
+INSERT INTO bh_sink
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src WHERE sales > 15 GROUP BY category
+---- stage1
+INSERT  (RichSqlInsert)
+  +- IDENTIFIER SqlIdentifier(bh_sink)
+  +- SELECT SqlSelect(SELECT)
+     +- IDENTIFIER SqlIdentifier(category)
+     +- AS SqlBasicCall(AS)
+        +- OTHER_FUNCTION SqlBasicCall(SUM)
+           +- IDENTIFIER SqlIdentifier(sales)
+        +- IDENTIFIER SqlIdentifier(total)
+     +- AS SqlBasicCall(AS)
+        +- OTHER_FUNCTION SqlBasicCall(COUNT)
+           +- IDENTIFIER SqlIdentifier()
+        +- IDENTIFIER SqlIdentifier(cnt)
+     +- IDENTIFIER SqlIdentifier(sales_src)
+     +- GREATER_THAN SqlBasicCall(>)
+        +- IDENTIFIER SqlIdentifier(sales)
+        +- LITERAL SqlNumericLiteral(15)
+     +- IDENTIFIER SqlIdentifier(category)
+unparsed: INSERT INTO "bh_sink"
+(SELECT "category", SUM("sales") AS "total", COUNT(*) AS "cnt"
+    FROM "sales_src"
+    WHERE "sales" > 15
+    GROUP BY "category")
+---- stage2
+SinkModifyOperation
+  target table: `default_catalog`.`default_database`.`bh_sink`
+  child: PlannerQueryOperation
+  calciteTree (RelNode built by SqlToRelConverter during conversion):
+    LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+      LogicalProject(category=[$0], sales=[$2])
+        LogicalFilter(condition=[>($2, 15)])
+          LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+  resolved schema: [category, total, cnt]
+---- stage3
+LogicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
+  LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+    LogicalProject(category=[$0], sales=[$2])
+      LogicalFilter(condition=[>($2, 15)])
+        LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+---- stage4
+StreamPhysicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
+  StreamPhysicalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+    StreamPhysicalExchange(distribution=[hash[category]])
+      StreamPhysicalCalc(select=[category, sales], where=[>(sales, 15)])
+        StreamPhysicalTableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+
+---- stage5
+StreamExecSink  Sink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
+    StreamExecGroupAggregate  GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+        StreamExecExchange  Exchange(distribution=[hash[category]])
+            StreamExecCalc  Calc(select=[category, sales], where=[(sales > 15)])
+                StreamExecTableSourceScan  TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+---- stage6
+T0 SinkTransformation name=bh_sink[5] parallelism=-1 maxParallelism=-1 inputs=[1]
+    T1 OneInputTransformation name=GroupAggregate[4] parallelism=-1 maxParallelism=-1 inputs=[2]
+        T2 PartitionTransformation name=Exchange[3] parallelism=-1 maxParallelism=-1 inputs=[3]
+            T3 OneInputTransformation name=Calc[2] parallelism=1 maxParallelism=-1 inputs=[4]
+                T4 OneInputTransformation name=*anonymous_datastream_source$1*[1] parallelism=1 maxParallelism=-1 inputs=[5]
+                    T5 LegacySourceTransformation name=Collection Source parallelism=1 maxParallelism=-1 inputs=[]
+---- stage7
+node 1  parallelism=1  Source: Collection Source  factory=SimpleUdfStreamOperatorFactory  chainingStrategy=HEAD
+node 2  parallelism=1  *anonymous_datastream_source$1*[1]  factory=SimpleOperatorFactory  chainingStrategy=ALWAYS
+node 3  parallelism=1  Calc[2]  factory=CodeGenOperatorFactory  chainingStrategy=ALWAYS
+node 5  parallelism=2  GroupAggregate[4]  factory=SimpleUdfStreamOperatorFactory  chainingStrategy=ALWAYS
+node 8  parallelism=2  bh_sink[5]: Writer  factory=SinkWriterOperatorFactory  chainingStrategy=ALWAYS
+-- edges
+1 -> 2  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+2 -> 3  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+3 -> 5  partitioner=KeyGroupStreamPartitioner  exchangeMode=UNDEFINED
+5 -> 8  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+---- stage8
+vertices=2  checkpointInterval=30000 ms  checkpointMode=EXACTLY_ONCE
+JobVertex [c27dcf7b] "GroupAggregate[4] -> bh_sink[5]: Writer"  parallelism=2  slotSharingGroup=be0e18d62236ff180162a02c01646c02
+    input <- Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2] [cbc357cc]  distribution=ALL_TO_ALL
+    chain: head=GroupAggregate[4] (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
+           chained: bh_sink[5]: Writer (chainIndex=2) factory=SinkWriterOperatorFactory
+JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2]"  parallelism=1  slotSharingGroup=be0e18d62236ff180162a02c01646c02
+    chain: head=Source: Collection Source (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
+           chained: *anonymous_datastream_source$1*[1] (chainIndex=2) factory=SimpleOperatorFactory
+           chained: Calc[2] (chainIndex=3) factory=CodeGenOperatorFactory
+---- run
+await() returned: the bounded job has finished.
++I[book, 19, 1]
++I[fruit, 33, 1]
+-U[fruit, 33, 1]
++U[fruit, 77, 2]
+-U[fruit, 77, 2]
++U[fruit, 99, 3]
+#### END caseA
+#### BEGIN caseB
+---- sql
+-- 简单作业：源表 -> 过滤 -> blackhole sink（整条链可以合并）
+INSERT INTO bh_sink2
+SELECT category, product, sales FROM sales_src WHERE sales > 15
+---- stage1
+INSERT  (RichSqlInsert)
+  +- IDENTIFIER SqlIdentifier(bh_sink2)
+  +- SELECT SqlSelect(SELECT)
+     +- IDENTIFIER SqlIdentifier(category)
+     +- IDENTIFIER SqlIdentifier(product)
+     +- IDENTIFIER SqlIdentifier(sales)
+     +- IDENTIFIER SqlIdentifier(sales_src)
+     +- GREATER_THAN SqlBasicCall(>)
+        +- IDENTIFIER SqlIdentifier(sales)
+        +- LITERAL SqlNumericLiteral(15)
+unparsed: INSERT INTO "bh_sink2"
+(SELECT "category", "product", "sales"
+    FROM "sales_src"
+    WHERE "sales" > 15)
+---- stage2
+SinkModifyOperation
+  target table: `default_catalog`.`default_database`.`bh_sink2`
+  child: PlannerQueryOperation
+  calciteTree (RelNode built by SqlToRelConverter during conversion):
+    LogicalProject(category=[$0], product=[$1], sales=[$2])
+      LogicalFilter(condition=[>($2, 15)])
+        LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+  resolved schema: [category, product, sales]
+---- stage3
+LogicalSink(table=[default_catalog.default_database.bh_sink2], fields=[category, product, sales])
+  LogicalProject(category=[$0], product=[$1], sales=[$2])
+    LogicalFilter(condition=[>($2, 15)])
+      LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+---- stage4
+StreamPhysicalSink(table=[default_catalog.default_database.bh_sink2], fields=[category, product, sales])
+  StreamPhysicalCalc(select=[category, product, sales], where=[>(sales, 15)])
+    StreamPhysicalTableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+
+---- stage5
+StreamExecSink  Sink(table=[default_catalog.default_database.bh_sink2], fields=[category, product, sales])
+    StreamExecCalc  Calc(select=[category, product, sales], where=[(sales > 15)])
+        StreamExecTableSourceScan  TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+---- stage6
+T0 SinkTransformation name=bh_sink2[18] parallelism=1 maxParallelism=-1 inputs=[1]
+    T1 OneInputTransformation name=Calc[17] parallelism=1 maxParallelism=-1 inputs=[2]
+        T2 OneInputTransformation name=*anonymous_datastream_source$1*[16] parallelism=1 maxParallelism=-1 inputs=[3]
+            T3 LegacySourceTransformation name=Collection Source parallelism=1 maxParallelism=-1 inputs=[]
+---- stage7
+node 1  parallelism=1  Source: Collection Source  factory=SimpleUdfStreamOperatorFactory  chainingStrategy=HEAD
+node 23  parallelism=1  *anonymous_datastream_source$1*[16]  factory=SimpleOperatorFactory  chainingStrategy=ALWAYS
+node 24  parallelism=1  Calc[17]  factory=CodeGenOperatorFactory  chainingStrategy=ALWAYS
+node 26  parallelism=1  bh_sink2[18]: Writer  factory=SinkWriterOperatorFactory  chainingStrategy=ALWAYS
+-- edges
+1 -> 23  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+23 -> 24  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+24 -> 26  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED
+---- stage8
+vertices=2  checkpointInterval=30000 ms  checkpointMode=EXACTLY_ONCE
+JobVertex [306d8342] "bh_sink2[18]: Writer"  parallelism=1  slotSharingGroup=e1784897f564d243c26d82127acdfa66
+    input <- Source: Collection Source -> *anonymous_datastream_source$1*[16] -> Calc[17] [cbc357cc]  distribution=POINTWISE
+    chain: head=bh_sink2[18]: Writer (chainIndex=1, chainStart=true, chainEnd=true) factory=SinkWriterOperatorFactory
+JobVertex [cbc357cc] "Source: Collection Source -> *anonymous_datastream_source$1*[16] -> Calc[17]"  parallelism=1  slotSharingGroup=e1784897f564d243c26d82127acdfa66
+    chain: head=Source: Collection Source (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory
+           chained: *anonymous_datastream_source$1*[16] (chainIndex=2) factory=SimpleOperatorFactory
+           chained: Calc[17] (chainIndex=3) factory=CodeGenOperatorFactory
+#### END caseB
+#### BEGIN caseC
+---- sql
+-- EXPLAIN 语句本身
+EXPLAIN PLAN FOR INSERT INTO bh_sink
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src WHERE sales > 15 GROUP BY category
+---- explain_executeSql
+---- explainSql
+== Abstract Syntax Tree ==
+LogicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
++- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+   +- LogicalProject(category=[$0], sales=[$2])
+      +- LogicalFilter(condition=[>($2, 15)])
+         +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])
+
+== Optimized Physical Plan ==
+Sink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
++- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+   +- Exchange(distribution=[hash[category]])
+      +- Calc(select=[category, sales], where=[>(sales, 15)])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+
+== Optimized Execution Plan ==
+Sink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])
++- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+   +- Exchange(distribution=[hash[category]])
+      +- Calc(select=[category, sales], where=[(sales > 15)])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])
+#### END caseC
+#### BEGIN caseD
+---- sql
+-- 语法错误：FROM 子句缺失，在第 1 阶段（SQL → AST）失败
+SELECT category WHERE sales > 15
+---- error
+SqlParserException: SQL parse failed. Incorrect syntax near the keyword 'WHERE' at line 1, column 17.
+root cause: ParseException: Incorrect syntax near the keyword 'WHERE' at line 1, column 17.
+#### END caseD
+#### BEGIN caseE
+---- sql
+-- 列不存在：语法正确，在第 2 阶段（校验）失败
+SELECT nope FROM sales_src
+---- error
+ValidationException: SQL validation failed. From line 1, column 8 to line 1, column 11: Column 'nope' not found in any table
+root cause: SqlValidatorException: Column 'nope' not found in any table
+#### END caseE
+#### BEGIN caseF
+---- sql
+-- 表不存在：INSERT 的目标表没有定义，在第 2 阶段（校验）失败
+INSERT INTO no_such_table SELECT category FROM sales_src
+---- error
+TableException: Cannot find table '`default_catalog`.`default_database`.`no_such_table`' in any of the catalogs [default_catalog], nor as a temporary table.
+root cause: TableException: Cannot find table '`default_catalog`.`default_database`.`no_such_table`' in any of the catalogs [default_catalog], nor as a temporary table.
+#### END caseF
+#### BEGIN caseG
+---- sql
+-- 一次传入两条语句
+SELECT 1; SELECT 2
+---- error
+IllegalArgumentException: only single statement supported
+#### END caseG

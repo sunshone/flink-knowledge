@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总览 · Flink SQL 编译与执行流程分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink SQL 编译与执行流程分析</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-sql-to-ast.html">1 SQL → AST</a>
+    <a href="2-ast-to-operation.html">2 AST → Operation</a>
+    <a href="3-operation-to-relnode.html">3 Operation → RelNodes</a>
+    <a href="4-optimize.html">4 RelNodes → OptimizedRelNodes</a>
+    <a href="5-execnodegraph.html">5 OptimizedRelNodes → ExecNodeGraph</a>
+    <a href="6-transformations.html">6 ExecNodeGraph → Transformations</a>
+    <a href="7-streamgraph.html">7 Transformations → StreamGraph</a>
+    <a href="8-jobgraph.html">8 StreamGraph → JobGraph</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>Flink SQL 编译与执行流程分析</h1>
+<p class="lead">一条 SQL 语句从字符串变成可以提交的作业，要经过八个阶段：SQL、AST、Operation、RelNodes、OptimizedRelNodes、ExecNodeGraph、Transformations、StreamGraph、JobGraph。本站对每个阶段做三件事：说明它做什么、用类图与时序图描述实现、给出同一条 SQL 在该阶段的真实产物。</p>
+<p class="meta">源码依据：原生 Flink <code>release-1.19</code>（commit <code>46cbe8bc9d9</code>）。产物取自在原生 Flink 1.19.2 上的实跑（进程内 MiniCluster，并行度 2），由 <code>verify/PipelineProbe.java</code> 逐步打印，原始输出在 <code>demo-out/demo-output.txt</code>。</p>
+
+<h2 id="overview">八个阶段</h2>
+<figure class="diagram" id="fig-pipeline-overview">
+<div class="frame">
+<!--DIAGRAM:pipeline-overview-->
+<svg class="diagram-svg" id="svg-pipeline-overview" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 848 760" width="848" height="760" role="img" aria-label="一条 SQL 语句变成作业的八个阶段（原生 Flink 1.19，流模式）"><defs><marker id="svg-pipeline-overview-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-pipeline-overview-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-pipeline-overview-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-pipeline-overview-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-pipeline-overview .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-pipeline-overview .s{font-size:11px;fill:#64748b}#svg-pipeline-overview .b{font-size:14px;font-weight:600}#svg-pipeline-overview .h{font-size:12.5px;font-weight:600}#svg-pipeline-overview .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="848" height="760" fill="#ffffff"/><path d="M20.0,26.0 L351.0,26.0 L360.0,35.0 L360.0,81.0 L20.0,81.0 L20.0,26.0 L20.0,26.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M351.0,26.0 L351.0,35.0 L360.0,35.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="30.0" y="41.0"><tspan x="30.0" class="t">前六个阶段属于 Table 层。</tspan></text><text x="30.0" y="56.0"><tspan x="30.0" class="t">EXPLAIN 输出的三个计划分别来自</tspan></text><text x="30.0" y="71.0"><tspan x="30.0" class="t">第 3、4、5 阶段的产物。</tspan></text><path d="M20.0,578.0 L351.0,578.0 L360.0,587.0 L360.0,648.0 L20.0,648.0 L20.0,578.0 L20.0,578.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M351.0,578.0 L351.0,587.0 L360.0,587.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="30.0" y="593.0"><tspan x="30.0" class="t">第 7、8 阶段属于 DataStream 层，</tspan></text><text x="30.0" y="608.0"><tspan x="30.0" class="t">在构造 Pipeline 时才执行。</tspan></text><text x="30.0" y="623.0"><tspan x="30.0" class="t">JobGraph 随后被提交给集群，</tspan></text><text x="30.0" y="638.0"><tspan x="30.0" class="t">由 JobMaster 展开成 ExecutionGraph。</tspan></text><polyline points="613.6,100.0 613.6,112.0 613.6,124.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,192.0 613.6,204.0 613.6,216.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,284.0 613.6,296.0 613.6,308.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,376.0 613.6,388.0 613.6,400.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,468.0 613.6,480.0 613.6,492.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,560.0 613.6,572.0 613.6,584.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><polyline points="613.6,652.0 613.6,664.0 613.6,676.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-pipeline-overview-arrow)" stroke-linejoin="round"/><rect x="400.0" y="32.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="549.3" y="54.5" font-weight="600"><tspan x="549.3" class="t">阶段 1：SQL → AST</tspan></text><text x="422.7" y="70.5"><tspan x="422.7" class="c">ParserImpl.parse</tspan><tspan x="552.5" class="t"> 调用 </tspan><tspan x="593.7" class="c">CalciteParser.parseSqlList</tspan></text><text x="486.2" y="86.5"><tspan x="486.2" class="t">产物：SqlNode 树，只含语法结构，未校验</tspan></text><rect x="400.0" y="124.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="526.1" y="146.5" font-weight="600"><tspan x="526.1" class="t">阶段 2：AST → Operation</tspan></text><text x="420.0" y="162.5"><tspan x="420.0" class="c">SqlNodeToOperationConversion.convert</tspan><tspan x="712.0" class="t"> 校验 SqlNode</tspan></text><text x="464.3" y="178.5"><tspan x="464.3" class="t">产物：Operation，查询语句此时已带有 RelNode</tspan></text><rect x="400.0" y="216.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="506.8" y="238.5" font-weight="600"><tspan x="506.8" class="t">阶段 3：Operation → RelNodes</tspan></text><text x="508.2" y="254.5"><tspan x="508.2" class="c">PlannerBase.translateToRel</tspan></text><text x="492.6" y="270.5"><tspan x="492.6" class="t">产物：以 LogicalSink 为根的逻辑计划</tspan></text><rect x="400.0" y="308.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="475.9" y="330.5" font-weight="600"><tspan x="475.9" class="t">阶段 4：RelNodes → OptimizedRelNodes</tspan></text><text x="446.1" y="346.5"><tspan x="446.1" class="c">StreamCommonSubGraphBasedOptimizer</tspan><tspan x="721.9" class="t"> 与程序链</tspan></text><text x="511.9" y="362.5"><tspan x="511.9" class="t">产物：StreamPhysicalRel 计划</tspan></text><rect x="400.0" y="400.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="456.6" y="422.5" font-weight="600"><tspan x="456.6" class="t">阶段 5：OptimizedRelNodes → ExecNodeGraph</tspan></text><text x="524.4" y="438.5"><tspan x="524.4" class="c">ExecNodeGraphGenerator</tspan></text><text x="517.1" y="454.5"><tspan x="517.1" class="t">产物：可序列化的 ExecNode 图</tspan></text><rect x="400.0" y="492.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="464.3" y="514.5" font-weight="600"><tspan x="464.3" class="t">阶段 6：ExecNodeGraph → Transformations</tspan></text><text x="496.0" y="530.5"><tspan x="496.0" class="c">StreamPlanner.translateToPlan</tspan></text><text x="478.5" y="546.5"><tspan x="478.5" class="t">产物：Transformation 树，算子工厂已生成</tspan></text><rect x="400.0" y="584.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="472.0" y="606.5" font-weight="600"><tspan x="472.0" class="t">阶段 7：Transformations → StreamGraph</tspan></text><text x="532.5" y="622.5"><tspan x="532.5" class="c">StreamGraphGenerator</tspan></text><text x="473.3" y="638.5"><tspan x="473.3" class="t">产物：StreamNode 与 StreamEdge 组成的图</tspan></text><rect x="400.0" y="676.0" width="427.3" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="499.1" y="698.5" font-weight="600"><tspan x="499.1" class="t">阶段 8：StreamGraph → JobGraph</tspan></text><text x="508.2" y="714.5"><tspan x="508.2" class="c">StreamingJobGraphGenerator</tspan></text><text x="487.5" y="730.5"><tspan x="487.5" class="t">产物：链化后的 JobVertex 与中间数据集</tspan></text><text x="16" y="22" class="b">一条 SQL 语句变成作业的八个阶段（原生 Flink 1.19，流模式）</text></svg>
+<a class="zoom" href="diagrams/pipeline-overview.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:pipeline-overview-->
+</div>
+<figcaption><b>图 0</b> 八个阶段及各自的产物。前六个阶段在 Table 层完成，后两个阶段在 DataStream 层完成。</figcaption>
+</figure>
+
+<h2 id="facts">结论速览</h2>
+<ol>
+  <li>八个阶段分属三层。第 1 到第 6 阶段在 Table 层的规划器里完成，产物是“计划”；第 7、8 阶段在 DataStream 层完成，产物是可以提交的图；JobGraph 提交到集群之后，才由 JobMaster 展开成 ExecutionGraph。</li>
+  <li>真正的 AST（SqlNode）只存在于第 1、2 阶段。它只有语法结构，没有类型，也不检查表和列是否存在。</li>
+  <li><code>EXPLAIN</code> 输出中名为“Abstract Syntax Tree”的一节，打印的并不是 SqlNode，而是第 3 阶段的逻辑计划（以 LogicalSink 为根的 RelNode 树）。</li>
+  <li>查询的 RelNode 在第 2 阶段就已经由 Calcite 的 SqlToRelConverter 生成，保存在 PlannerQueryOperation 里。第 3 阶段只是把它取出来，再接上 sink 节点。</li>
+  <li>优化由一条程序链完成，其中两次 Volcano 代价搜索分别把计划转换成 FlinkLogical 节点和 StreamPhysical 节点；每个节点的 changelog 特征在物理改写阶段推断出来。</li>
+  <li>ExecNodeGraph 是可以序列化的计划，与运行时的 Transformation 解耦。每个 ExecNode 只翻译一次，生成的 Transformation 会被缓存。</li>
+  <li>StreamGraph 的节点与算子一一对应。数据交换（PartitionTransformation）不产生节点，只修改边上的分区器。</li>
+  <li>JobGraph 的链化从 sink 出发递归向上决定。示例中的聚合作业得到两个 JobVertex；把聚合去掉后，sink 反而不能与上游链化，原因是它所在的链会以 legacy source 为链头。</li>
+</ol>
+
+<h2 id="sample">示例作业在八个阶段的产物</h2>
+<p>下面的示例作业先过滤销量大于 15 的记录，再按品类求和与计数，写入 blackhole sink。点击各个阶段可以查看它在 Flink 1.19.2 上的真实产物。</p>
+<!--SNIPPET:sql:sample-->
+<pre class="sql"><code>INSERT INTO bh_sink
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt
+FROM sales_src
+WHERE sales &gt; 15
+GROUP BY category</code></pre>
+<!--/SNIPPET:sql:sample-->
+<div class="stage-tabs"></div>
+<!--SNIPPET:probedata:caseA-->
+<script id="data-probe" type="application/json">{"stage1": "INSERT  (RichSqlInsert)\n  +- IDENTIFIER SqlIdentifier(bh_sink)\n  +- SELECT SqlSelect(SELECT)\n     +- IDENTIFIER SqlIdentifier(category)\n     +- AS SqlBasicCall(AS)\n        +- OTHER_FUNCTION SqlBasicCall(SUM)\n           +- IDENTIFIER SqlIdentifier(sales)\n        +- IDENTIFIER SqlIdentifier(total)\n     +- AS SqlBasicCall(AS)\n        +- OTHER_FUNCTION SqlBasicCall(COUNT)\n           +- IDENTIFIER SqlIdentifier()\n        +- IDENTIFIER SqlIdentifier(cnt)\n     +- IDENTIFIER SqlIdentifier(sales_src)\n     +- GREATER_THAN SqlBasicCall(>)\n        +- IDENTIFIER SqlIdentifier(sales)\n        +- LITERAL SqlNumericLiteral(15)\n     +- IDENTIFIER SqlIdentifier(category)\nunparsed: INSERT INTO \"bh_sink\"\n(SELECT \"category\", SUM(\"sales\") AS \"total\", COUNT(*) AS \"cnt\"\n    FROM \"sales_src\"\n    WHERE \"sales\" > 15\n    GROUP BY \"category\")", "stage2": "SinkModifyOperation\n  target table: `default_catalog`.`default_database`.`bh_sink`\n  child: PlannerQueryOperation\n  calciteTree (RelNode built by SqlToRelConverter during conversion):\n    LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])\n      LogicalProject(category=[$0], sales=[$2])\n        LogicalFilter(condition=[>($2, 15)])\n          LogicalTableScan(table=[[*anonymous_datastream_source$1*]])\n  resolved schema: [category, total, cnt]", "stage3": "LogicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])\n  LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])\n    LogicalProject(category=[$0], sales=[$2])\n      LogicalFilter(condition=[>($2, 15)])\n        LogicalTableScan(table=[[*anonymous_datastream_source$1*]])", "stage4": "StreamPhysicalSink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])\n  StreamPhysicalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])\n    StreamPhysicalExchange(distribution=[hash[category]])\n      StreamPhysicalCalc(select=[category, sales], where=[>(sales, 15)])\n        StreamPhysicalTableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])", "stage5": "StreamExecSink  Sink(table=[default_catalog.default_database.bh_sink], fields=[category, total, cnt])\n    StreamExecGroupAggregate  GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])\n        StreamExecExchange  Exchange(distribution=[hash[category]])\n            StreamExecCalc  Calc(select=[category, sales], where=[(sales > 15)])\n                StreamExecTableSourceScan  TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])", "stage6": "T0 SinkTransformation name=bh_sink[5] parallelism=-1 maxParallelism=-1 inputs=[1]\n    T1 OneInputTransformation name=GroupAggregate[4] parallelism=-1 maxParallelism=-1 inputs=[2]\n        T2 PartitionTransformation name=Exchange[3] parallelism=-1 maxParallelism=-1 inputs=[3]\n            T3 OneInputTransformation name=Calc[2] parallelism=1 maxParallelism=-1 inputs=[4]\n                T4 OneInputTransformation name=*anonymous_datastream_source$1*[1] parallelism=1 maxParallelism=-1 inputs=[5]\n                    T5 LegacySourceTransformation name=Collection Source parallelism=1 maxParallelism=-1 inputs=[]", "stage7": "node 1  parallelism=1  Source: Collection Source  factory=SimpleUdfStreamOperatorFactory  chainingStrategy=HEAD\nnode 2  parallelism=1  *anonymous_datastream_source$1*[1]  factory=SimpleOperatorFactory  chainingStrategy=ALWAYS\nnode 3  parallelism=1  Calc[2]  factory=CodeGenOperatorFactory  chainingStrategy=ALWAYS\nnode 5  parallelism=2  GroupAggregate[4]  factory=SimpleUdfStreamOperatorFactory  chainingStrategy=ALWAYS\nnode 8  parallelism=2  bh_sink[5]: Writer  factory=SinkWriterOperatorFactory  chainingStrategy=ALWAYS\n-- edges\n1 -> 2  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED\n2 -> 3  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED\n3 -> 5  partitioner=KeyGroupStreamPartitioner  exchangeMode=UNDEFINED\n5 -> 8  partitioner=ForwardPartitioner  exchangeMode=UNDEFINED", "stage8": "vertices=2  checkpointInterval=30000 ms  checkpointMode=EXACTLY_ONCE\nJobVertex [c27dcf7b] \"GroupAggregate[4] -> bh_sink[5]: Writer\"  parallelism=2  slotSharingGroup=be0e18d62236ff180162a02c01646c02\n    input <- Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2] [cbc357cc]  distribution=ALL_TO_ALL\n    chain: head=GroupAggregate[4] (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory\n           chained: bh_sink[5]: Writer (chainIndex=2) factory=SinkWriterOperatorFactory\nJobVertex [cbc357cc] \"Source: Collection Source -> *anonymous_datastream_source$1*[1] -> Calc[2]\"  parallelism=1  slotSharingGroup=be0e18d62236ff180162a02c01646c02\n    chain: head=Source: Collection Source (chainIndex=1, chainStart=true, chainEnd=false) factory=SimpleUdfStreamOperatorFactory\n           chained: *anonymous_datastream_source$1*[1] (chainIndex=2) factory=SimpleOperatorFactory\n           chained: Calc[2] (chainIndex=3) factory=CodeGenOperatorFactory", "run": "await() returned: the bounded job has finished.\n+I[book, 19, 1]\n+I[fruit, 33, 1]\n-U[fruit, 33, 1]\n+U[fruit, 77, 2]\n-U[fruit, 77, 2]\n+U[fruit, 99, 3]"}</script>
+<!--/SNIPPET:probedata:caseA-->
+<p>作业实际运行后输出的变更流（查询部分的 <code>+I</code>、<code>-U</code>、<code>+U</code> 消息）：</p>
+<!--SNIPPET:probe:caseA:run-->
+<pre class="probe"><code>await() returned: the bounded job has finished.
++I[book, 19, 1]
++I[fruit, 33, 1]
+-U[fruit, 33, 1]
++U[fruit, 77, 2]
+-U[fruit, 77, 2]
++U[fruit, 99, 3]</code></pre>
+<!--/SNIPPET:probe:caseA:run-->
+
+<h2 id="errors">不同错误在哪一个阶段被发现</h2>
+<table class="grid">
+  <thead><tr><th>语句</th><th>报错的阶段</th><th>异常</th></tr></thead>
+  <tbody>
+    <tr><td><code>SELECT category WHERE sales &gt; 15</code>（缺少 FROM）</td><td>第 1 阶段，语法分析</td><td>SqlParserException</td></tr>
+    <tr><td><code>SELECT nope FROM sales_src</code>（列不存在）</td><td>第 2 阶段，校验</td><td>ValidationException</td></tr>
+    <tr><td><code>INSERT INTO no_such_table ...</code>（表不存在）</td><td>第 2 阶段，校验</td><td>TableException</td></tr>
+    <tr><td><code>SELECT 1; SELECT 2</code>（多条语句）</td><td>第 1 阶段之后，ParserImpl 检查语句数量</td><td>IllegalArgumentException</td></tr>
+    <tr><td><code>executeSql("EXPLAIN PLAN FOR ...")</code></td><td>第 2 阶段，executeSql 不接受 ExplainOperation</td><td>TableException</td></tr>
+  </tbody>
+</table>
+<p>报错信息取自实跑，原文见 <a href="1-sql-to-ast.html#evidence">第 1 阶段</a>与 <a href="2-ast-to-operation.html#evidence">第 2 阶段</a> 的证据部分。</p>
+
+<h2 id="reading">阅读顺序</h2>
+<div class="cards">
+  <a class="card" href="1-sql-to-ast.html"><b>1 SQL → AST</b><span>ParserImpl 与 CalciteParser，SqlNode 的结构</span></a>
+  <a class="card" href="2-ast-to-operation.html"><b>2 AST → Operation</b><span>校验、SqlNodeToOperationConversion、PlannerQueryOperation</span></a>
+  <a class="card" href="3-operation-to-relnode.html"><b>3 Operation → RelNodes</b><span>PlannerBase.translateToRel，LogicalSink</span></a>
+  <a class="card" href="4-optimize.html"><b>4 RelNodes → OptimizedRelNodes</b><span>StreamCommonSubGraphBasedOptimizer 与优化程序链</span></a>
+  <a class="card" href="5-execnodegraph.html"><b>5 OptimizedRelNodes → ExecNodeGraph</b><span>ExecNodeGraphGenerator 与 ExecNode</span></a>
+  <a class="card" href="6-transformations.html"><b>6 ExecNodeGraph → Transformations</b><span>translateToPlan、代码生成、Transformation</span></a>
+  <a class="card" href="7-streamgraph.html"><b>7 Transformations → StreamGraph</b><span>StreamGraphGenerator 与 TransformationTranslator</span></a>
+  <a class="card" href="8-jobgraph.html"><b>8 StreamGraph → JobGraph</b><span>StreamingJobGraphGenerator、链化与 StreamConfig</span></a>
+</div>
+
+<h2 id="reproduce">如何取得这些产物</h2>
+<p><code>verify/PipelineProbe.java</code> 调用 TableEnvironmentImpl 内部使用的同一组规划器方法，逐个阶段打印中间结果，然后用同一条 SQL 真正运行作业。它不会向正在运行的集群提交任何作业。</p>
+<pre><code>FLINK_HOME=/path/to/flink-1.19.2 bash verify/run.sh   # 逐阶段打印并运行示例作业
+python3 tools/build.py                               # 重新生成图，并写回页面</code></pre>
+
+</main>
+<script src="assets/app.js"></script>
+<script src="assets/stages.js"></script>
+</body>
+</html>
