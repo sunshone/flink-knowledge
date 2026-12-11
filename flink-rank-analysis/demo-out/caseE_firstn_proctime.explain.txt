@@ -1,0 +1,75 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], row_num=[$2])
++- LogicalFilter(condition=[<=($2, 2)])
+   +- LogicalProject(category=[$0], product=[$1], row_num=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 NULLS FIRST)])
+      +- LogicalProject(category=[$0], product=[$1], proctime=[PROCTIME()])
+         +- LogicalTableScan(table=[[*anonymous_datastream_source$5*]])
+
+== Optimized Physical Plan ==
+Calc(select=[category, product, w0$o0])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[$2 ASC], select=[category, product, $2, w0$o0])
+   +- Exchange(distribution=[hash[category]])
+      +- Calc(select=[category, product, PROCTIME() AS $2])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$5*]], fields=[category, product])
+
+== Optimized Execution Plan ==
+Calc(select=[category, product, w0$o0])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[$2 ASC], select=[category, product, $2, w0$o0])
+   +- Exchange(distribution=[hash[category]])
+      +- Calc(select=[category, product, PROCTIME() AS $2])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$5*]], fields=[category, product])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 5,
+    "type" : "Source: Collection Source",
+    "pact" : "Data Source",
+    "contents" : "Source: Collection Source",
+    "parallelism" : 1
+  }, {
+    "id" : 149,
+    "type" : "*anonymous_datastream_source$5*[105]",
+    "pact" : "Operator",
+    "contents" : "[105]:TableSourceScan(table=[[*anonymous_datastream_source$5*]], fields=[category, product])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 5,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 150,
+    "type" : "Calc[106]",
+    "pact" : "Operator",
+    "contents" : "[106]:Calc(select=[category, product, PROCTIME() AS $2])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 149,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 152,
+    "type" : "Rank[108]",
+    "pact" : "Operator",
+    "contents" : "[108]:Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[$2 ASC], select=[category, product, $2, w0$o0])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 150,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 153,
+    "type" : "Calc[109]",
+    "pact" : "Operator",
+    "contents" : "[109]:Calc(select=[category, product, w0$o0])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 152,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}

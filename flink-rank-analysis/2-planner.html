@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2 规划期流程 · Flink Rank 算子分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink Rank 算子分析</a>
+  <nav>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-class-diagram.html">4 类图</a>
+    <a href="5-sequence-diagram.html">5 时序图</a>
+    <a href="6-batch-window.html">6 批模式与窗口 Top-N</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>2 规划期流程：从 SQL 到 Rank 算子</h1>
+<p class="lead">规划器分八步把一条 Top-N 查询变成作业里的 <code>Rank</code> 算子：解析、窗口改写、识别 Top-N、逻辑优化、物理计划、策略推断、生成 ExecNode、翻译成 Transformation。本页按这个顺序说明每一步的输入、输出与实现类。</p>
+<div class="toc">
+  <a href="#pipeline">2.1 总体流程</a><br>
+  <a href="#parse">2.2 解析与逻辑计划</a><br>
+  <a href="#rank-rule">2.3 识别 Top-N：FlinkLogicalRankRule</a><br>
+  <a href="#logical">2.4 逻辑优化规则</a><br>
+  <a href="#strategy">2.5 策略推断</a><br>
+  <a href="#physical">2.6 物理计划</a><br>
+  <a href="#execnode">2.7 ExecNode</a><br>
+  <a href="#transform">2.8 翻译成 Transformation</a><br>
+  <a href="#plans">2.9 实跑计划汇总</a>
+</div>
+
+<h2 id="pipeline">2.1 总体流程</h2>
+<figure class="diagram" id="fig-planner-pipeline">
+<div class="frame">
+<!--DIAGRAM:planner-pipeline-->
+<svg class="diagram-svg" id="svg-planner-pipeline" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 1078" width="1340" height="1078" role="img" aria-label="Flink SQL Top-N：从 SQL 文本到 Rank 算子的规划流程（流模式）"><defs><marker id="svg-planner-pipeline-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-planner-pipeline-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-planner-pipeline-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-planner-pipeline-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-planner-pipeline .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-planner-pipeline .s{font-size:11px;fill:#64748b}#svg-planner-pipeline .b{font-size:14px;font-weight:600}#svg-planner-pipeline .h{font-size:12.5px;font-weight:600}#svg-planner-pipeline .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1340" height="1078" fill="#ffffff"/><path d="M905.0,332.0 L1144.1,332.0 L1153.1,341.0 L1153.1,417.0 L905.0,417.0 L905.0,332.0 L905.0,332.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1144.1,332.0 L1144.1,341.0 L1153.1,341.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="915.0" y="347.0"><tspan x="915.0" class="t">匹配条件</tspan></text><text x="915.0" y="362.0"><tspan x="915.0" class="t">单个窗口分组，单个排名函数</tspan></text><text x="915.0" y="377.0"><tspan x="915.0" class="t">窗口帧为 </tspan><tspan x="969.5" class="c">RANGE BETWEEN UNBOUNDED</tspan></text><text x="915.0" y="392.0"><tspan x="915.0" class="c">PRECEDING AND CURRENT ROW</tspan></text><text x="915.0" y="407.0"><tspan x="915.0" class="t">过滤条件能提取出 RankRange</tspan></text><path d="M905.0,716.0 L1170.1,716.0 L1179.1,725.0 L1179.1,786.0 L905.0,786.0 L905.0,716.0 L905.0,716.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1170.1,716.0 L1170.1,725.0 L1179.1,725.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="915.0" y="731.0"><tspan x="915.0" class="t">实跑对照</tspan></text><text x="915.0" y="746.0"><tspan x="915.0" class="c">COUNT(*) DESC</tspan><tspan x="1012.0" class="t"> → UpdateFastStrategy</tspan></text><text x="915.0" y="761.0"><tspan x="915.0" class="c">SUM(amount) DESC</tspan><tspan x="1034.4" class="t"> → RetractStrategy</tspan></text><text x="915.0" y="776.0"><tspan x="915.0" class="t">insert-only 源 → AppendFastStrategy</tspan></text><path d="M905.0,814.0 L1152.9,814.0 L1161.9,823.0 L1161.9,869.0 L905.0,869.0 L905.0,814.0 L905.0,814.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1152.9,814.0 L1152.9,823.0 L1161.9,823.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="915.0" y="829.0"><tspan x="915.0" class="t">批模式走另一条路</tspan></text><text x="915.0" y="844.0"><tspan x="915.0" class="c">BatchPhysicalRankRule</tspan><tspan x="1071.7" class="t"> 只匹配 RANK</tspan></text><text x="915.0" y="859.0"><tspan x="915.0" class="c">BatchExecRank</tspan><tspan x="1012.0" class="t"> → </tspan><tspan x="1038.1" class="c">RankOperator</tspan></text><path d="M905.0,912.0 L1093.3,912.0 L1102.3,921.0 L1102.3,967.0 L905.0,967.0 L905.0,912.0 L905.0,912.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1093.3,912.0 L1093.3,921.0 L1102.3,921.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="915.0" y="927.0"><tspan x="915.0" class="t">流模式只接受 ROW_NUMBER</tspan></text><text x="915.0" y="942.0"><tspan x="915.0" class="t">RANK / DENSE_RANK 在这一步</tspan></text><text x="915.0" y="957.0"><tspan x="915.0" class="t">抛出 TableException</tspan></text><polyline points="455.0,122.0 455.0,137.0 455.0,152.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,220.0 455.0,235.0 455.0,250.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,302.0 455.0,317.0 455.0,332.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,400.0 455.0,415.0 455.0,430.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,498.0 455.0,513.0 455.0,528.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,588.0 455.0,603.0 455.0,618.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><rect x="446.1" y="585.5" width="17.8" height="17.5" fill="#ffffff"/><text x="455.0" y="599.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="455.0,686.0 455.0,701.0 455.0,716.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,784.0 455.0,799.0 455.0,814.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,882.0 455.0,897.0 455.0,912.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="455.0,980.0 455.0,995.0 455.0,1010.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><polyline points="890.0,558.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-planner-pipeline-arrow)" stroke-linejoin="round"/><rect x="881.1" y="539.5" width="17.8" height="17.5" fill="#ffffff"/><text x="890.0" y="553.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><rect x="20.0" y="54.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="377.8" y="76.5" font-weight="600"><tspan x="377.8" class="t">SQL 文本（Top-N 模式）</tspan></text><text x="150.8" y="92.5"><tspan x="150.8" class="c">SELECT ..., ROW_NUMBER() OVER (PARTITION BY k ORDER BY v DESC) AS rn FROM t</tspan></text><text x="304.9" y="108.5"><tspan x="304.9" class="c">SELECT ... FROM (...) t WHERE rn &lt;= N</tspan></text><rect x="20.0" y="152.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="372.6" y="174.5" font-weight="600"><tspan x="372.6" class="t">① 解析与校验（Calcite）</tspan></text><text x="150.2" y="190.5"><tspan x="150.2" class="c">SqlParser.parse(sql)</tspan><tspan x="312.4" class="t"> 得到 SqlNode，</tspan><tspan x="420.6" class="c">validate</tspan><tspan x="485.4" class="t"> 后由 </tspan><tspan x="526.6" class="c">SqlToRelConverter</tspan><tspan x="664.5" class="t"> 转为 RelNode</tspan></text><text x="106.8" y="206.5"><tspan x="106.8" class="c">LogicalProject(row_num=[ROW_NUMBER() OVER ...])</tspan><tspan x="488.0" class="t"> + </tspan><tspan x="511.2" class="c">LogicalFilter(condition=[&lt;=($3, N)])</tspan></text><rect x="20.0" y="250.0" width="870.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="332.7" y="272.5" font-weight="600"><tspan x="332.7" class="t">② 窗口改写（ProjectToWindowRule）</tspan></text><text x="117.5" y="288.5"><tspan x="117.5" class="t">Project 里的 OVER 调用下推为 </tspan><tspan x="323.5" class="c">FlinkLogicalOverAggregate</tspan><tspan x="526.3" class="t">，过滤条件留在上方的 </tspan><tspan x="662.7" class="c">FlinkLogicalCalc</tspan></text><rect x="20.0" y="332.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="296.6" y="354.5" font-weight="600"><tspan x="296.6" class="t">③ FlinkLogicalRankRule（LOGICAL_REWRITE）</tspan></text><text x="199.4" y="370.5"><tspan x="199.4" class="c">RankUtil.extractRankRange()</tspan><tspan x="418.4" class="t"> 从过滤条件提取 </tspan><tspan x="524.0" class="c">ConstantRankRange(1, N)</tspan></text><text x="126.0" y="386.5"><tspan x="126.0" class="t">输出 </tspan><tspan x="159.5" class="c">FlinkLogicalRank(partitionBy, orderBy, rankType, rankRange, outputRankNumber)</tspan></text><rect x="20.0" y="430.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="418.9" y="452.5" font-weight="600"><tspan x="418.9" class="t">④ 逻辑优化</tspan></text><text x="314.5" y="468.5"><tspan x="314.5" class="c">CalcRankTransposeRule</tspan><tspan x="484.8" class="t"> 下推投影做列裁剪</tspan></text><text x="101.8" y="484.5"><tspan x="101.8" class="c">ConstantRankNumberColumnRemoveRule</tspan><tspan x="377.6" class="t"> / </tspan><tspan x="400.7" class="c">RedundantRankNumberColumnRemoveRule</tspan><tspan x="684.6" class="t"> 决定是否输出序号列</tspan></text><path d="M455.0,528.0 L890.0,558.0 L455.0,588.0 L20.0,558.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="322.4" y="562.5"><tspan x="322.4" class="t">按时间属性排序，且 Top-1，且不输出序号？</tspan></text><rect x="20.0" y="618.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="336.6" y="640.5" font-weight="600"><tspan x="336.6" class="t">⑤ 物理计划（PHYSICAL_OPT_RULES）</tspan></text><text x="158.6" y="656.5"><tspan x="158.6" class="c">StreamPhysicalRankRule</tspan><tspan x="337.1" class="t"> 生成 </tspan><tspan x="378.3" class="c">StreamPhysicalRank(strategy=UndefinedStrategy)</tspan></text><text x="246.5" y="672.5"><tspan x="246.5" class="t">输入按 partition key </tspan><tspan x="401.0" class="c">HASH</tspan><tspan x="433.4" class="t"> 重分区（无分区键时为 </tspan><tspan x="577.6" class="c">SINGLETON</tspan><tspan x="650.6" class="t">）</tspan></text><rect x="20.0" y="716.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="261.9" y="738.5" font-weight="600"><tspan x="261.9" class="t">⑥ 推断处理策略（FlinkChangelogModeInferenceProgram）</tspan></text><text x="138.7" y="754.5"><tspan x="138.7" class="c">RankProcessStrategy.analyzeRankProcessStrategies(rank, partitionKey, orderKey)</tspan></text><text x="149.9" y="770.5"><tspan x="149.9" class="t">依据输入 changelog、upsert key、排序字段单调性得到 AppendFast / UpdateFast / Retract</tspan></text><rect x="20.0" y="814.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="397.1" y="836.5" font-weight="600"><tspan x="397.1" class="t">⑦ 生成 ExecNode</tspan></text><text x="101.6" y="852.5"><tspan x="101.6" class="c">StreamPhysicalRank.translateToExecNode()</tspan><tspan x="426.0" class="t"> 生成 </tspan><tspan x="467.2" class="c">StreamExecRank</tspan><tspan x="580.8" class="t">（JSON 节点 </tspan><tspan x="665.8" class="c">stream-exec-rank</tspan><tspan x="795.5" class="t">）</tspan></text><text x="80.3" y="868.5"><tspan x="80.3" class="t">字段：rankType, partition, orderBy, rankRange, rankStrategy, outputRowNumber, generateUpdateBefore</tspan></text><rect x="20.0" y="912.0" width="870.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="367.5" y="934.5" font-weight="600"><tspan x="367.5" class="t">⑧ 翻译为 Transformation</tspan></text><text x="146.0" y="950.5"><tspan x="146.0" class="c">StreamExecRank.translateToPlanInternal()</tspan><tspan x="470.4" class="t">：生成排序键比较器，按策略选择 TopNFunction</tspan></text><text x="115.2" y="966.5"><tspan x="115.2" class="c">KeyedProcessOperator</tspan><tspan x="277.5" class="t"> + </tspan><tspan x="300.6" class="c">OneInputTransformation</tspan><tspan x="479.1" class="t">（算子名 </tspan><tspan x="538.3" class="c">Rank</tspan><tspan x="570.7" class="t">，state key 为 partition key）</tspan></text><rect x="20.0" y="1010.0" width="870.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="442.1" y="1032.5" font-weight="600"><tspan x="442.1" class="t">运行</tspan></text><text x="255.4" y="1048.5"><tspan x="255.4" class="t">每个分区只保存 Top-N，向下游输出 +I / -U / +U / -D 变更流</tspan></text><rect x="890.0" y="532.0" width="430.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="906.3" y="554.5"><tspan x="906.3" class="c">StreamPhysicalDeduplicateRule</tspan><tspan x="1141.5" class="t"> 先匹配：改写成去重算子，</tspan></text><text x="1043.2" y="570.5"><tspan x="1043.2" class="t">不再生成 Rank 节点</tspan></text><text x="16" y="22" class="b">Flink SQL Top-N：从 SQL 文本到 Rank 算子的规划流程（流模式）</text></svg>
+<a class="zoom" href="diagrams/planner-pipeline.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:planner-pipeline-->
+</div>
+<figcaption><b>图 2-1</b> 流模式下 Top-N 查询的规划流程。黄色节点直接决定 Rank 算子的行为。</figcaption>
+</figure>
+<p>各步骤对应的实现类如下（链接指向本地源码）：</p>
+<table class="grid">
+  <thead><tr><th>步骤</th><th>实现类</th><th>输出</th></tr></thead>
+  <tbody>
+    <tr><td>解析与校验</td><td>Calcite 的 <code>SqlParser</code>、<code>SqlValidator</code>、<code>SqlToRelConverter</code></td><td><code>LogicalProject</code> 与 <code>LogicalFilter</code></td></tr>
+    <tr><td>窗口改写</td><td>Calcite 的 <code>ProjectToWindowRule</code> 等规则</td><td><code>FlinkLogicalOverAggregate</code> 与 <code>FlinkLogicalCalc</code></td></tr>
+    <tr><td>识别 Top-N</td><td><!--SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala:39-133-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala">FlinkLogicalRankRule.scala:39-133</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala:39-133--></td><td><code>FlinkLogicalRank</code></td></tr>
+    <tr><td>逻辑优化</td><td><code>CalcRankTransposeRule</code>、<code>ConstantRankNumberColumnRemoveRule</code>、<code>RedundantRankNumberColumnRemoveRule</code></td><td>裁剪后的 <code>FlinkLogicalRank</code></td></tr>
+    <tr><td>物理计划</td><td><!--SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala:35-68-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala">StreamPhysicalRankRule.scala:35-68</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala:35-68--></td><td><code>StreamPhysicalRank</code></td></tr>
+    <tr><td>策略推断</td><td><!--SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/utils/RankProcessStrategy.java:134-209-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/utils/RankProcessStrategy.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/utils/RankProcessStrategy.java">RankProcessStrategy.java:134-209</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/utils/RankProcessStrategy.java:134-209-->，由 <code>FlinkChangelogModeInferenceProgram</code> 调用</td><td><code>RankProcessStrategy</code></td></tr>
+    <tr><td>生成 ExecNode</td><td><code>StreamPhysicalRank.translateToExecNode()</code></td><td><code>StreamExecRank</code></td></tr>
+    <tr><td>翻译 Transformation</td><td><!--SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:187-367-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java">StreamExecRank.java:187-367</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:187-367--></td><td><code>KeyedProcessOperator</code> 与 <code>OneInputTransformation</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="parse">2.2 解析与逻辑计划</h2>
+<p>解析器并不知道什么是 Top-N，它只是把 SQL 翻译成通用的关系代数。案例 A 的抽象语法树如下，其中 <code>ROW_NUMBER() OVER (...)</code> 出现在 <code>LogicalProject</code> 里，<code>row_num &lt;= 2</code> 出现在 <code>LogicalFilter</code> 里：</p>
+<!--SNIPPET:ast:caseA_top2_rownum-->
+<pre class="plan"><code>LogicalProject(category=[$0], product=[$1], sales=[$2], row_num=[$3])
++- LogicalFilter(condition=[&lt;=($3, 2)])
+   +- LogicalProject(category=[$0], product=[$1], sales=[$2], row_num=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableScan(table=[[*anonymous_datastream_source$1*]])</code></pre>
+<!--/SNIPPET:ast:caseA_top2_rownum-->
+<p>随后 Calcite 的窗口改写规则把 <code>OVER</code> 调用从 <code>Project</code> 中提出来，形成 <code>FlinkLogicalOverAggregate</code>，过滤条件留在它上方的 <code>FlinkLogicalCalc</code> 中。通用的 <code>OVER</code> 聚合要把分区的数据保存在状态里，代价很高。接下来的一步就是把这种特殊形态替换成专用的 Rank 节点。</p>
+
+<h2 id="rank-rule">2.3 识别 Top-N：FlinkLogicalRankRule</h2>
+<p>规则匹配 <code>FlinkLogicalCalc</code> 直接位于 <code>FlinkLogicalOverAggregate</code> 之上的计划，需要同时满足以下条件（<!--SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala:154-208-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala">FlinkLogicalRankRule.scala:154-208</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/logical/FlinkLogicalRankRule.scala:154-208-->）：</p>
+<ol>
+  <li>窗口分组只有一个，聚合调用只有一个，且这个聚合是排名函数（<code>ROW_NUMBER</code>、<code>RANK</code> 或 <code>DENSE_RANK</code>）。</li>
+  <li>窗口帧是 <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>。</li>
+  <li>上方的 <code>Calc</code> 带过滤条件，并且从中能提取出名次范围。</li>
+  <li>提取后剩余的过滤条件不再引用序号列。</li>
+</ol>
+<p>匹配成功后，规则调用 <code>RankUtil.extractRankRange</code> 得到范围，再创建 <code>FlinkLogicalRank</code>。序号列是否出现在最终输出中由上层 <code>Calc</code> 的投影决定，记录在节点的 <code>outputRankNumber</code> 属性里。如果上层的投影与过滤都是平凡的，这个 <code>Calc</code> 会被一并去掉。</p>
+<p>规则有两个实现，分别注册在不同的规则集里：</p>
+<table class="grid">
+  <thead><tr><th>规则</th><th>注册位置</th><th>接受的排名函数</th><th>接受的范围</th></tr></thead>
+  <tbody>
+    <tr><td><code>FlinkLogicalRankRuleForRangeEnd</code></td><td>流模式 <code>LOGICAL_REWRITE</code></td><td>三种排名函数</td><td>必须带名次上界，可以是变量</td></tr>
+    <tr><td><code>FlinkLogicalRankRuleForConstantRange</code></td><td>批模式 <code>LOGICAL_REWRITE</code></td><td>只有 <code>RANK</code></td><td>只有 <code>ConstantRankRange</code></td></tr>
+  </tbody>
+</table>
+<p>这解释了<a href="1-principle.html#semantics">1.1</a> 中的现象。流模式下 <code>RANK()</code> 能通过这一步，是因为第一个规则接受三种排名函数；它的报错被推迟到了翻译阶段。批模式下 <code>ROW_NUMBER()</code> 与 <code>DENSE_RANK()</code> 不会被改写，是因为第二个规则只接受 <code>RANK</code>。</p>
+
+<h2 id="logical">2.4 逻辑优化规则</h2>
+<table class="grid">
+  <thead><tr><th>规则</th><th>触发条件</th><th>作用</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalcRankTransposeRule</code></td><td>上方的 <code>Calc</code> 能裁掉一部分输入列</td><td>把投影下推到 Rank 下方。下推时保留分区键、排序键、上游的唯一键与动态范围的列，并重新映射字段下标。</td></tr>
+    <tr><td><code>ConstantRankNumberColumnRemoveRule</code></td><td><code>ROW_NUMBER</code>，范围的首尾相同，并且输出序号</td><td>让 Rank 不再输出序号列，由新增的 <code>Calc</code> 投影一个常量。</td></tr>
+    <tr><td><code>RedundantRankNumberColumnRemoveRule</code></td><td>上方的 <code>Calc</code> 没有使用序号列</td><td>让 Rank 不再输出序号列。</td></tr>
+    <tr><td><code>CorrelateSortToRankRule</code></td><td><code>CROSS APPLY (SELECT ... LIMIT n)</code> 形态的相关子查询</td><td>在流模式的 <code>PRE_DECORRELATION_RULES</code> 中把排序加限制改写成 <code>ROW_NUMBER</code> 类型的 Rank。</td></tr>
+  </tbody>
+</table>
+<p>案例 F 的计划体现了 <code>ConstantRankNumberColumnRemoveRule</code>：<code>rankRange=[rankStart=1, rankEnd=1]</code> 时序号恒为 1，于是 Rank 的输出里没有序号列，上方的 <code>Calc</code> 填入了常量。</p>
+<!--SNIPPET:plan:caseF_fast_top1-->
+<pre class="plan"><code>Calc(select=[category, product, sales, 1:BIGINT AS w0$o0])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=1], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales])
+   +- Exchange(distribution=[hash[category]])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:plan:caseF_fast_top1-->
+<p>案例 B 体现了 <code>RedundantRankNumberColumnRemoveRule</code>：外层查询没有选择 <code>row_num</code>，Rank 节点的 <code>select</code> 中就没有序号列。</p>
+<!--SNIPPET:plan:caseB_top2_no_rownum-->
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales])
++- Exchange(distribution=[hash[category]])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:plan:caseB_top2_no_rownum-->
+
+<h2 id="strategy">2.5 策略推断</h2>
+<p>物理计划生成之后，流优化器运行 <code>FlinkChangelogModeInferenceProgram</code>，自下而上推断每个节点的 changelog 特征。访问到 <code>StreamPhysicalRank</code> 时，它调用 <code>RankProcessStrategy.analyzeRankProcessStrategies</code>，根据输入流的特征给出一个按优先级排列的策略列表：</p>
+<figure class="diagram" id="fig-strategy-inference">
+<div class="frame">
+<!--DIAGRAM:strategy-inference-->
+<svg class="diagram-svg" id="svg-strategy-inference" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1530 464" width="1530" height="464" role="img" aria-label="RankProcessStrategy.analyzeRankProcessStrategies：处理策略的推断"><defs><marker id="svg-strategy-inference-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-strategy-inference-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-strategy-inference-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-strategy-inference-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-strategy-inference .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-strategy-inference .s{font-size:11px;fill:#64748b}#svg-strategy-inference .b{font-size:14px;font-weight:600}#svg-strategy-inference .h{font-size:12.5px;font-weight:600}#svg-strategy-inference .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1530" height="464" fill="#ffffff"/><path d="M330.0,330.0 L1181.0,330.0 L1190.0,339.0 L1190.0,385.0 L330.0,385.0 L330.0,330.0 L330.0,330.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M1181.0,330.0 L1181.0,339.0 L1190.0,339.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="340.0" y="345.0"><tspan x="340.0" class="c">FlinkChangelogModeInferenceProgram.visitRankStrategies</tspan><tspan x="743.0" class="t"> 按列表顺序逐个尝试：</tspan></text><text x="340.0" y="360.0"><tspan x="340.0" class="t">UpdateFastStrategy 要求子节点能提供 ONLY_UPDATE_AFTER，RetractStrategy 要求 BEFORE_AND_AFTER，</tspan></text><text x="340.0" y="375.0"><tspan x="340.0" class="t">返回第一个能满足 </tspan><tspan x="441.9" class="c">UpdateKindTrait</tspan><tspan x="553.8" class="t"> 要求的方案。</tspan></text><polyline points="337.5,78.0 366.2,78.0 395.0,78.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><polyline points="725.0,78.0 745.0,78.0 765.0,78.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="736.1" y="59.5" width="17.8" height="17.5" fill="#ffffff"/><text x="745.0" y="73.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="1135.0,78.0 1157.5,78.0 1180.0,78.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="1148.6" y="59.5" width="17.8" height="17.5" fill="#ffffff"/><text x="1157.5" y="73.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="560.0,116.0 560.0,184.0 560.0,252.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="563.1" y="175.5" width="17.8" height="17.5" fill="#ffffff"/><text x="572.0" y="189.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="950.0,116.0 950.0,184.0 950.0,252.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="953.1" y="175.5" width="17.8" height="17.5" fill="#ffffff"/><text x="962.0" y="189.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="1345.0,124.0 1345.0,184.0 1345.0,244.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="1348.1" y="175.5" width="17.8" height="17.5" fill="#ffffff"/><text x="1357.0" y="189.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="1345.0,124.0 1345.0,268.0 1345.0,412.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-strategy-inference-arrow)" stroke-linejoin="round"/><rect x="1348.1" y="259.5" width="17.8" height="17.5" fill="#ffffff"/><text x="1357.0" y="273.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><rect x="32.5" y="61.0" width="305.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="55.0" y="82.5"><tspan x="55.0" class="t">输入节点及其 </tspan><tspan x="139.9" class="c">partitionKey</tspan><tspan x="237.3" class="t">、</tspan><tspan x="250.1" class="c">orderKey</tspan></text><path d="M560.0,40.0 L725.0,78.0 L560.0,116.0 L395.0,78.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="500.8" y="74.5"><tspan x="500.8" class="t">输入仅含 INSERT？</tspan></text><text x="474.8" y="90.5"><tspan x="474.8" class="c">inputInsertOnly(rank)</tspan></text><path d="M950.0,40.0 L1135.0,78.0 L950.0,116.0 L765.0,78.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="834.1" y="74.5"><tspan x="834.1" class="t">upsert key 包含 partition key？</tspan></text><text x="836.4" y="90.5"><tspan x="836.4" class="c">getUpsertKeysInKeyGroupRange</tspan></text><path d="M1345.0,32.0 L1510.0,78.0 L1345.0,124.0 L1180.0,78.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="1299.9" y="66.5"><tspan x="1299.9" class="t">排序字段单调？</tspan></text><text x="1257.5" y="82.5"><tspan x="1257.5" class="t">ASC + 递减 / DESC + 递增</tspan></text><text x="1303.8" y="98.5"><tspan x="1303.8" class="t">或 CONSTANT</tspan></text><rect x="470.5" y="252.0" width="179.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="487.0" y="274.5"><tspan x="487.0" class="c">AppendFastStrategy</tspan></text><rect x="873.0" y="252.0" width="154.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="889.2" y="274.5"><tspan x="889.2" class="c">RetractStrategy</tspan></text><rect x="1203.0" y="244.0" width="284.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1219.3" y="266.5"><tspan x="1219.3" class="c">UpdateFastStrategy[primaryKeys]</tspan></text><text x="1241.7" y="282.5"><tspan x="1241.7" class="t">其后依次尝试 </tspan><tspan x="1326.7" class="c">RetractStrategy</tspan></text><rect x="1268.0" y="412.0" width="154.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1284.2" y="434.5"><tspan x="1284.2" class="c">RetractStrategy</tspan></text><text x="16" y="22" class="b">RankProcessStrategy.analyzeRankProcessStrategies：处理策略的推断</text></svg>
+<a class="zoom" href="diagrams/strategy-inference.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:strategy-inference-->
+</div>
+<figcaption><b>图 2-2</b> 处理策略的推断逻辑。</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>输入流</th><th>包含分区键的唯一键</th><th>排序字段</th><th>得到的策略列表</th></tr></thead>
+  <tbody>
+    <tr><td>只含 INSERT</td><td>不关心</td><td>不关心</td><td><code>[AppendFastStrategy]</code></td></tr>
+    <tr><td>含更新或删除</td><td>没有</td><td>不关心</td><td><code>[RetractStrategy]</code></td></tr>
+    <tr><td>含更新或删除</td><td>有</td><td>单调</td><td><code>[UpdateFastStrategy[唯一键], RetractStrategy]</code></td></tr>
+    <tr><td>含更新或删除</td><td>有</td><td>不单调</td><td><code>[RetractStrategy]</code></td></tr>
+  </tbody>
+</table>
+<p>“排序字段单调”的判断分两种情况：按升序排序时，排序字段必须单调递减；按降序排序时，排序字段必须单调递增。排序字段是上游分组键时视为恒定，也满足条件。排序字段的单调性由元数据 <code>RelModifiedMonotonicity</code> 给出，对聚合节点它的取值规则如下（<!--SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/metadata/FlinkRelMdModifiedMonotonicity.scala:472-512-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/metadata/FlinkRelMdModifiedMonotonicity.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/metadata/FlinkRelMdModifiedMonotonicity.scala">FlinkRelMdModifiedMonotonicity.scala:472-512</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/metadata/FlinkRelMdModifiedMonotonicity.scala:472-512-->）：</p>
+<table class="grid">
+  <thead><tr><th>聚合函数</th><th>单调性</th></tr></thead>
+  <tbody>
+    <tr><td><code>COUNT</code></td><td>递增</td></tr>
+    <tr><td><code>MAX</code></td><td>递增</td></tr>
+    <tr><td><code>MIN</code></td><td>递减</td></tr>
+    <tr><td><code>SUM</code></td><td>参数列的取值范围下界不小于 0 时递增，上界不大于 0 时递减，否则不单调</td></tr>
+    <tr><td>其它聚合函数</td><td>不单调</td></tr>
+  </tbody>
+</table>
+<p>案例 C 与案例 D 的差别就来自这里。<code>COUNT(*)</code> 递增，按它降序排序满足条件，得到 <code>UpdateFastStrategy</code>。<code>SUM(amount)</code> 的参数列没有已知的取值范围，被判为不单调，得到 <code>RetractStrategy</code>：</p>
+<div class="two">
+  <div>
+<!--SNIPPET:plan:caseC_updatefast-->
+<pre class="plan"><code>Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0])
++- Exchange(distribution=[hash[category]])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt])
+      +- Exchange(distribution=[hash[category, product]])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product])</code></pre>
+<!--/SNIPPET:plan:caseC_updatefast-->
+  </div>
+  <div>
+<!--SNIPPET:plan:caseD_retract-->
+<pre class="plan"><code>Rank(strategy=[RetractStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[total DESC], select=[category, product, total, w0$o0])
++- Exchange(distribution=[hash[category]])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, SUM(amount) AS total])
+      +- Exchange(distribution=[hash[category, product]])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$4*]], fields=[category, product, amount])</code></pre>
+<!--/SNIPPET:plan:caseD_retract-->
+  </div>
+</div>
+<p>得到策略列表之后，<code>FlinkChangelogModeInferenceProgram.visitRankStrategies</code> 按顺序逐个尝试（<!--SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala:776-796-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala">FlinkChangelogModeInferenceProgram.scala:776-796</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala:776-796-->）。每种策略对上游的 changelog 有不同的要求：<code>UpdateFastStrategy</code> 要求上游只提供 <code>UPDATE_AFTER</code>，<code>RetractStrategy</code> 要求上游同时提供更新前与更新后的值，<code>AppendFastStrategy</code> 要求上游只有 <code>INSERT</code>。第一个其要求能被满足的策略被写入 <code>StreamPhysicalRank</code>。案例 C 的计划里，聚合节点的 <code>changelogMode=[I,UA]</code> 正是 <code>UpdateFastStrategy</code> 对上游提出的要求。</p>
+
+<h2 id="physical">2.6 物理计划</h2>
+<p><code>StreamPhysicalRankRule</code> 把 <code>FlinkLogicalRank</code> 转换成 <code>StreamPhysicalRank</code>，同时要求输入按分区键 <code>HASH</code> 分布；没有分区键时要求 <code>SINGLETON</code> 分布。此时节点上的策略还是占位的 <code>UndefinedStrategy</code>，要等<a href="#strategy">2.5</a> 的推断来填充。</p>
+<p>另有一条规则 <code>StreamPhysicalDeduplicateRule</code> 也匹配 <code>FlinkLogicalRank</code>。查询同时满足以下四个条件时，节点被转换成更高效的去重算子，不再生成 Rank：</p>
+<ul>
+  <li>排名函数是 <code>ROW_NUMBER</code>；</li>
+  <li>名次范围是 <code>[1, 1]</code>；</li>
+  <li>只按一个时间属性列排序；</li>
+  <li>不输出序号列。</li>
+</ul>
+<p>案例 E 输出了序号列，所以没有被改写成去重算子，仍然经过 Rank 节点。</p>
+
+<h2 id="execnode">2.7 ExecNode</h2>
+<p>物理计划确定后，<code>StreamPhysicalRank.translateToExecNode()</code> 生成可序列化的执行计划节点 <code>StreamExecRank</code>。EXPLAIN 输出的“Optimized Execution Plan”就是由这些节点打印出来的，例如案例 A：</p>
+<!--SNIPPET:execplan:caseA_top2_rownum-->
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
++- Exchange(distribution=[hash[category]])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:execplan:caseA_top2_rownum-->
+<p><code>StreamExecRank</code> 保存的属性如下：</p>
+<table class="grid">
+  <thead><tr><th>属性</th><th>含义</th><th>案例 A 的取值</th></tr></thead>
+  <tbody>
+    <tr><td><code>rankType</code></td><td>排名函数类型</td><td><code>ROW_NUMBER</code></td></tr>
+    <tr><td><code>partition</code></td><td>分区键的字段下标</td><td><code>[0]</code>，即 <code>category</code></td></tr>
+    <tr><td><code>orderBy</code></td><td>排序字段、升降序、空值位置</td><td><code>sales DESC</code></td></tr>
+    <tr><td><code>rankRange</code></td><td>名次范围</td><td><code>rankStart=1, rankEnd=2</code></td></tr>
+    <tr><td><code>rankStrategy</code></td><td>处理策略</td><td><code>AppendFastStrategy</code></td></tr>
+    <tr><td><code>outputRowNumber</code></td><td>是否输出序号列</td><td><code>true</code></td></tr>
+    <tr><td><code>generateUpdateBefore</code></td><td>下游是否需要 <code>-U</code></td><td>取决于下游</td></tr>
+    <tr><td><code>state</code></td><td>状态名与 TTL</td><td><code>rankState</code></td></tr>
+  </tbody>
+</table>
+<p>下面是 Flink 源码自带的一个 JSON 计划片段（取自 <code>flink-table-planner/src/test/resources/restore-tests/stream-exec-rank_1/</code>），可以看到这些属性序列化后的样子：</p>
+<pre><code>{
+  "id" : 3,
+  "type" : "stream-exec-rank_1",
+  "configuration" : { "table.exec.rank.topn-cache-size" : "10000" },
+  "rankType" : "ROW_NUMBER",
+  "partition" : { "fields" : [ 1 ] },
+  "orderBy" : { "fields" : [ { "index" : 2, "isAscending" : true, "nullIsLast" : false } ] },
+  "rankRange" : { "type" : "Constant", "start" : 1, "end" : 1 },
+  "rankStrategy" : { "type" : "AppendFast" },
+  "outputRowNumber" : false,
+  "generateUpdateBefore" : true,
+  "state" : [ { "index" : 0, "ttl" : "0 ms", "name" : "rankState" } ]
+}</code></pre>
+
+<h2 id="transform">2.8 翻译成 Transformation</h2>
+<p>提交作业时，<code>StreamExecRank.translateToPlanInternal()</code> 把节点翻译成算子，顺序如下：</p>
+<ol>
+  <li>检查排名函数。流模式遇到 <code>RANK</code> 或 <code>DENSE_RANK</code> 时抛出 <code>TableException</code>。</li>
+  <li>用 <code>KeySelectorUtil.getRowDataSelector</code> 为排序字段生成 <code>RowDataKeySelector</code>，用 <code>ComparatorCodeGenerator.gen</code> 生成排序键的比较器。</li>
+  <li>按策略与名次范围，选择一个 <code>AbstractTopNFunction</code> 的子类。</li>
+  <li>创建 <code>KeyedProcessOperator</code> 包住这个 Function，并调用 <code>setKeyContext</code>，让 Function 能取到当前的分区键。</li>
+  <li>创建 <code>OneInputTransformation</code>，并行度与上游相同，状态键选择器取分区键。</li>
+</ol>
+<figure class="diagram" id="fig-function-selection">
+<div class="frame">
+<!--DIAGRAM:function-selection-->
+<svg class="diagram-svg" id="svg-function-selection" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1290 801" width="1290" height="801" role="img" aria-label="StreamExecRank.translateToPlanInternal：策略到运行时 Function 的选择"><defs><marker id="svg-function-selection-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-function-selection-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-function-selection-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-function-selection-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-function-selection .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-function-selection .s{font-size:11px;fill:#64748b}#svg-function-selection .b{font-size:14px;font-weight:600}#svg-function-selection .h{font-size:12.5px;font-weight:600}#svg-function-selection .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1290" height="801" fill="#ffffff"/><path d="M330.0,630.0 L901.0,630.0 L910.0,639.0 L910.0,670.0 L330.0,670.0 L330.0,630.0 L330.0,630.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M901.0,630.0 L901.0,639.0 L910.0,639.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="340.0" y="645.0"><tspan x="340.0" class="t">AppendFast 与 UpdateFast 在 Top-1 时都复用 </tspan><tspan x="631.4" class="c">FastTop1Function</tspan><tspan x="750.8" class="t">：此时分区键就是唯一键，</tspan></text><text x="340.0" y="660.0"><tspan x="340.0" class="t">每个分区只需保存一行。</tspan></text><path d="M40.0,745.0 L471.0,745.0 L480.0,754.0 L480.0,785.0 L40.0,785.0 L40.0,745.0 L40.0,745.0 Z" fill="#fefce8" stroke="#ca8a04" stroke-width="1"/><path d="M471.0,745.0 L471.0,754.0 L480.0,754.0" fill="none" stroke="#ca8a04" stroke-width="1"/><text x="50.0" y="760.0"><tspan x="50.0" class="t">选定 Function 之后再按 </tspan><tspan x="199.2" class="c">outputRankNumber || hasOffset()</tspan></text><text x="50.0" y="775.0"><tspan x="50.0" class="t">选择带序号算法或不带序号算法。</tspan></text><polyline points="166.0,400.0 198.0,400.0 198.0,120.0 230.0,120.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="166.0,400.0 198.0,400.0 198.0,420.0 230.0,420.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="166.0,400.0 198.0,400.0 198.0,600.0 230.0,600.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="166.0,400.0 198.0,400.0 198.0,700.0 230.0,700.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="430.0,120.0 492.5,120.0 555.0,120.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="805.0,120.0 867.5,120.0 930.0,120.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="833.6" y="101.5" width="17.8" height="17.5" fill="#ffffff"/><text x="842.5" y="115.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="680.0,158.0 680.0,185.0 680.0,212.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="683.1" y="176.5" width="17.8" height="17.5" fill="#ffffff"/><text x="692.0" y="190.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="805.0,250.0 867.5,250.0 930.0,250.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="833.6" y="231.5" width="17.8" height="17.5" fill="#ffffff"/><text x="842.5" y="245.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="680.0,288.0 680.0,350.0 930.0,350.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="833.7" y="331.5" width="17.8" height="17.5" fill="#ffffff"/><text x="842.6" y="345.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="430.0,420.0 492.5,420.0 555.0,420.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="805.0,420.0 867.5,420.0 867.5,264.6 930.0,264.6" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="858.6" y="262.1" width="17.8" height="17.5" fill="#ffffff"/><text x="867.5" y="275.6" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">是</text><polyline points="680.0,458.0 680.0,510.0 930.0,510.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="836.5" y="491.5" width="17.8" height="17.5" fill="#ffffff"/><text x="845.4" y="505.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">否</text><polyline points="430.0,600.0 680.0,600.0 930.0,600.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><polyline points="430.0,700.0 680.0,700.0 930.0,700.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-function-selection-arrow)" stroke-linejoin="round"/><rect x="24.0" y="383.0" width="142.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="46.3" y="404.5"><tspan x="46.3" class="c">rankStrategy</tspan></text><rect x="230.0" y="102.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="257.0" y="124.5"><tspan x="257.0" class="c">AppendFastStrategy</tspan></text><rect x="230.0" y="402.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="257.0" y="424.5"><tspan x="257.0" class="c">UpdateFastStrategy</tspan></text><rect x="230.0" y="582.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="269.2" y="604.5"><tspan x="269.2" class="c">RetractStrategy</tspan></text><rect x="230.0" y="682.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="259.2" y="704.5"><tspan x="259.2" class="t">Undefined 等其它取值</tspan></text><path d="M680.0,82.0 L805.0,120.0 L680.0,158.0 L555.0,120.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="634.9" y="116.5"><tspan x="634.9" class="t">排序字段是单个</tspan></text><text x="616.9" y="132.5"><tspan x="616.9" class="t">proctime 且 ASC？</tspan></text><path d="M680.0,212.0 L805.0,250.0 L680.0,288.0 L555.0,250.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="634.9" y="246.5"><tspan x="634.9" class="t">rankRange 为</tspan></text><text x="618.2" y="262.5"><tspan x="618.2" class="t">[1, 1]（Top-1）？</tspan></text><path d="M680.0,382.0 L805.0,420.0 L680.0,458.0 L555.0,420.0 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/><text x="634.9" y="416.5"><tspan x="634.9" class="t">rankRange 为</tspan></text><text x="618.2" y="432.5"><tspan x="618.2" class="t">[1, 1]（Top-1）？</tspan></text><rect x="930.0" y="94.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1002.7" y="116.5"><tspan x="1002.7" class="c">AppendOnlyFirstNFunction</tspan></text><text x="1003.4" y="132.5"><tspan x="1003.4" class="t">ValueState&lt;Integer&gt; 计数器</tspan></text><rect x="930.0" y="224.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1035.1" y="246.5"><tspan x="1035.1" class="c">FastTop1Function</tspan></text><text x="986.7" y="262.5"><tspan x="986.7" class="t">ValueState&lt;RowData&gt; + LRU 缓存</tspan></text><rect x="930.0" y="324.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1010.8" y="346.5"><tspan x="1010.8" class="c">AppendOnlyTopNFunction</tspan></text><text x="986.7" y="362.5"><tspan x="986.7" class="t">MapState + LRU 缓存 TopNBuffer</tspan></text><rect x="930.0" y="484.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1014.8" y="506.5"><tspan x="1014.8" class="c">UpdatableTopNFunction</tspan></text><text x="968.7" y="522.5"><tspan x="968.7" class="t">MapState&lt;rowKey, (row, innerRank)&gt;</tspan></text><rect x="930.0" y="574.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1006.7" y="596.5"><tspan x="1006.7" class="c">RetractableTopNFunction</tspan></text><text x="976.4" y="612.5"><tspan x="976.4" class="t">MapState + ValueState&lt;SortedMap&gt;</tspan></text><rect x="930.0" y="674.0" width="340.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1026.5" y="696.5"><tspan x="1026.5" class="t">抛出 </tspan><tspan x="1060.0" class="c">TableException</tspan></text><text x="984.1" y="712.5"><tspan x="984.1" class="t">rank strategy is not supported</tspan></text><text x="16" y="22" class="b">StreamExecRank.translateToPlanInternal：策略到运行时 Function 的选择</text></svg>
+<a class="zoom" href="diagrams/function-selection.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:function-selection-->
+</div>
+<figcaption><b>图 2-3</b> 从策略到运行时 Function 的选择。</figcaption>
+</figure>
+<p>Function 的选择逻辑在 <!--SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:237-343-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java">StreamExecRank.java:237-343</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:237-343-->。选择结果决定了算子的状态大小、状态访问次数与输出的消息形态，是整个 Rank 算子最关键的一次分叉。</p>
+<p>在作业的物理执行计划里，这个 Transformation 的名字是 <code>Rank</code>，它通过 <code>HASH</code> 数据交换与上游相连。案例 A 与案例 C 的物理执行计划如下：</p>
+<h4>案例 A</h4>
+<!--SNIPPET:execjson:caseA_top2_rownum-->
+<table class="grid"><thead><tr><th>id</th><th>算子</th><th>上游（数据交换方式）</th><th>类型</th></tr></thead><tbody><tr><td>1</td><td>Source: Collection Source</td><td>无</td><td>Data Source</td></tr><tr><td>15</td><td>*anonymous_datastream_source$1*[7]</td><td>1（FORWARD）</td><td>Operator</td></tr><tr><td>17</td><td>Rank[9]</td><td>15（HASH）</td><td>Operator</td></tr></tbody></table>
+<!--/SNIPPET:execjson:caseA_top2_rownum-->
+<h4>案例 C</h4>
+<!--SNIPPET:execjson:caseC_updatefast-->
+<table class="grid"><thead><tr><th>id</th><th>算子</th><th>上游（数据交换方式）</th><th>类型</th></tr></thead><tbody><tr><td>3</td><td>Source: Collection Source</td><td>无</td><td>Data Source</td></tr><tr><td>91</td><td>*anonymous_datastream_source$3*[63]</td><td>3（FORWARD）</td><td>Operator</td></tr><tr><td>93</td><td>GroupAggregate[65]</td><td>91（HASH）</td><td>Operator</td></tr><tr><td>95</td><td>Rank[67]</td><td>93（HASH）</td><td>Operator</td></tr></tbody></table>
+<!--/SNIPPET:execjson:caseC_updatefast-->
+
+<h2 id="plans">2.9 实跑计划汇总</h2>
+<p>下面是十四个案例在 Flink 1.19.2 上实跑得到的 SQL、物理计划与输出，点击展开。</p>
+<!--SNIPPET:demo-cases-->
+<details class="case"><summary>Case A：Top-2，输出 row_num <code>caseA_top2_rownum</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseA_top2_rownum.explain.txt</code>。</p></details>
+<details class="case"><summary>Case B：Top-2，不输出 row_num <code>caseB_top2_no_rownum</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseB_top2_no_rownum.explain.txt</code>。</p></details>
+<details class="case"><summary>Case A2：更优记录后到，原记录被挤出（输出 row_num） <code>caseA2_top2_rownum_evict</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_evict_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f3, 22, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f3, 22, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseA2_top2_rownum_evict.explain.txt</code>。</p></details>
+<details class="case"><summary>Case B2：更优记录后到，原记录被挤出（不输出 row_num） <code>caseB2_top2_no_rownum_evict</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_evict_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b3, 11</td></tr><tr><td><span class="flag k-d">-D</span></td><td>book, b3, 11</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f3, 22</td></tr><tr><td><span class="flag k-d">-D</span></td><td>fruit, f3, 22</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseB2_top2_no_rownum_evict.explain.txt</code>。</p></details>
+<details class="case"><summary>Case C：按 COUNT(*) 排序（UpdateFast） <code>caseC_updatefast</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, cnt, row_num
+FROM (
+  SELECT category, product, cnt,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY cnt DESC) AS row_num
+  FROM (
+    SELECT category, product, COUNT(*) AS cnt
+    FROM clicks_src
+    GROUP BY category, product
+  ) agg
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I,UA])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt], changelogMode=[I,UA])
+      +- Exchange(distribution=[hash[category, product]], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 1, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 2, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 1, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 1, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 2, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 2, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 3, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 1, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f1, 2, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseC_updatefast.explain.txt</code>。</p></details>
+<details class="case"><summary>Case D：按 SUM(amount) 排序（Retract） <code>caseD_retract</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, total, row_num
+FROM (
+  SELECT category, product, total,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY total DESC) AS row_num
+  FROM (
+    SELECT category, product, SUM(amount) AS total
+    FROM orders_src
+    GROUP BY category, product
+  ) agg
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(strategy=[RetractStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[total DESC], select=[category, product, total, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I,UB,UA])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, SUM(amount) AS total], changelogMode=[I,UB,UA])
+      +- Exchange(distribution=[hash[category, product]], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$4*]], fields=[category, product, amount], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 22, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 19, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseD_retract.explain.txt</code>。</p></details>
+<details class="case"><summary>Case E：按 proctime 取前 N 行 <code>caseE_firstn_proctime</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, row_num
+FROM (
+  SELECT category, product,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY proctime ASC) AS row_num
+  FROM timed_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Calc(select=[category, product, w0$o0], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[$2 ASC], select=[category, product, $2, w0$o0], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- Calc(select=[category, product, PROCTIME() AS $2], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$5*]], fields=[category, product], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseE_firstn_proctime.explain.txt</code>。</p></details>
+<details class="case"><summary>Case F：Top-1 <code>caseF_fast_top1</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 1</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Calc(select=[category, product, sales, 1:BIGINT AS w0$o0], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=1], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseF_fast_top1.explain.txt</code>。</p></details>
+<details class="case"><summary>Case G：N 来自输入列 <code>caseG_variable_rank_range</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales, max_n,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM limits_src
+) t
+WHERE row_num &lt;= max_n</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Calc(select=[category, product, sales, row_num], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankEnd=max_n], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, max_n, row_num], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$6*]], fields=[category, product, sales, max_n], changelogMode=[I])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseG_variable_rank_range.explain.txt</code>。</p></details>
+<details class="case"><summary>Case J（流模式）：RANK() 被拒绝 <code>caseJ_stream_rank</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, rk
+FROM (
+  SELECT category, product, sales,
+         RANK() OVER (PARTITION BY category ORDER BY sales DESC) AS rk
+  FROM sales_src
+) t
+WHERE rk &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseJ_stream_rank.explain.txt</code>。</p></details>
+<details class="case"><summary>Case K（流模式）：DENSE_RANK() 被拒绝 <code>caseK_stream_dense_rank</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, dk
+FROM (
+  SELECT category, product, sales,
+         DENSE_RANK() OVER (PARTITION BY category ORDER BY sales DESC) AS dk
+  FROM sales_src
+) t
+WHERE dk &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code></code></pre>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseK_stream_dense_rank.explain.txt</code>。</p></details>
+<details class="case"><summary>Case H（批模式）：RANK() <code>caseH_batch_rank</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, rk
+FROM (
+  SELECT category, product, sales,
+         RANK() OVER (PARTITION BY category ORDER BY sales DESC) AS rk
+  FROM sales_src
+) t
+WHERE rk &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[true], select=[category, product, sales, w0$o0])
++- Sort(orderBy=[category ASC, sales DESC])
+   +- Exchange(distribution=[hash[category]])
+      +- Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[false], select=[category, product, sales])
+         +- Sort(orderBy=[category ASC, sales DESC])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseH_batch_rank.explain.txt</code>。</p></details>
+<details class="case"><summary>Case I（批模式）：ROW_NUMBER() <code>caseI_batch_rownumber</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, rn
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS rn
+  FROM sales_src
+) t
+WHERE rn &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Calc(select=[category, product, sales, w0$o0], where=[&lt;=(w0$o0, 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseI_batch_rownumber.explain.txt</code>。</p></details>
+<details class="case"><summary>Case L（批模式）：DENSE_RANK() <code>caseL_batch_dense_rank</code></summary>
+<h4>SQL</h4>
+<pre class="sql"><code>SELECT category, product, sales, dk
+FROM (
+  SELECT category, product, sales,
+         DENSE_RANK() OVER (PARTITION BY category ORDER BY sales DESC) AS dk
+  FROM sales_src
+) t
+WHERE dk &lt;= 2</code></pre>
+<h4>物理计划（含 changelog mode）</h4>
+<pre class="plan"><code>Calc(select=[category, product, sales, w0$o0], where=[&lt;=(w0$o0, 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[DENSE_RANK(*) AS w0$o0 RANG BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<h4>输出</h4>
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<p>完整 EXPLAIN 输出见 <code>demo-out/caseL_batch_dense_rank.explain.txt</code>。</p></details>
+<!--/SNIPPET:demo-cases-->
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

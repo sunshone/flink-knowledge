@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3 运行期流程 · Flink Rank 算子分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink Rank 算子分析</a>
+  <nav>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-class-diagram.html">4 类图</a>
+    <a href="5-sequence-diagram.html">5 时序图</a>
+    <a href="6-batch-window.html">6 批模式与窗口 Top-N</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>3 运行期流程：Rank 算子如何处理数据</h1>
+<p class="lead">运行期的 Rank 算子是一个 <code>KeyedProcessOperator</code>，它把每条输入记录交给一个 <code>AbstractTopNFunction</code> 的子类处理。五个子类的状态结构和处理步骤各不相同。本页先说明它们共用的骨架，再逐一说明每个子类的实现。</p>
+<div class="toc">
+  <a href="#stack">3.1 算子栈</a><br>
+  <a href="#skeleton">3.2 公共骨架 AbstractTopNFunction</a><br>
+  <a href="#state">3.3 状态模型</a><br>
+  <a href="#append">3.4 AppendOnlyTopNFunction</a><br>
+  <a href="#updatable">3.5 UpdatableTopNFunction</a><br>
+  <a href="#retract">3.6 RetractableTopNFunction</a><br>
+  <a href="#top1">3.7 FastTop1Function 与 AppendOnlyFirstNFunction</a><br>
+  <a href="#checkpoint">3.8 缓存、checkpoint 与恢复</a><br>
+  <a href="#config">3.9 配置与指标</a><br>
+  <a href="#cost">3.10 五个 Function 的对比</a>
+</div>
+
+<h2 id="stack">3.1 算子栈</h2>
+<p>作业运行时，调用关系自上而下如下：</p>
+<table class="grid">
+  <thead><tr><th>层次</th><th>类</th><th>职责</th></tr></thead>
+  <tbody>
+    <tr><td>数据交换</td><td><code>Exchange(distribution=[hash[...]])</code></td><td>按分区键计算哈希，把同一个分区的记录发送到同一个并行实例。</td></tr>
+    <tr><td>算子</td><td><!--SNIPPET:src:flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java:80-85-->
+<a class="src" href="../../repos/flink/flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java" title="flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java">KeyedProcessOperator.java:80-85</a>
+<!--/SNIPPET:src:flink-streaming-java/src/main/java/org/apache/flink/streaming/api/operators/KeyedProcessOperator.java:80-85--></td><td>为每条记录设置当前键，然后调用 <code>userFunction.processElement</code>。</td></tr>
+    <tr><td>Function</td><td><code>AbstractTopNFunction</code> 及其子类</td><td>更新状态，产生变更消息。</td></tr>
+    <tr><td>状态与缓存</td><td><code>MapState</code>、<code>ValueState</code>、堆内 <code>TopNBuffer</code></td><td>保存分区的数据，减少对状态的访问。</td></tr>
+  </tbody>
+</table>
+<p>由于数据已经按分区键分区，Function 处理一条记录时，当前键就是这条记录所属的分区键。Function 通过 <code>keyContext.getCurrentKey()</code> 读取它，并以此在堆内缓存中查找该分区的缓冲。状态本身是按键隔离的，不需要在键里再带上分区键。</p>
+<p class="meta">规划期如何得到这个算子，见 <a href="2-planner.html#transform">2.8</a>；完整的调用时序见 <a href="5-sequence-diagram.html">5 时序图</a>。</p>
+
+<h2 id="skeleton">3.2 公共骨架 AbstractTopNFunction</h2>
+<p><!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:48-329-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:48-329</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:48-329--> 是一个 <code>KeyedProcessFunction</code>，它承担了所有子类共用的工作：</p>
+<ul>
+  <li><b>构造时的检查。</b>流模式只接受 <code>ROW_NUMBER</code>。名次范围必须是 <code>ConstantRankRange</code> 或 <code>VariableRankRange</code>，前者记下起止名次，后者记上界所在列的下标。</li>
+  <li><b>初始化。</b><code>open()</code> 编译排序键的比较器，为动态范围准备 <code>rankEndState</code>，并注册指标。</li>
+  <li><b>确定名次上界。</b><code>initRankEnd</code> 对固定范围直接返回常量；对动态范围，它读取输入行中的上界，并把该分区第一次看到的取值保存到状态里。</li>
+  <li><b>输出消息。</b><code>collectInsert</code>、<code>collectUpdateBefore</code>、<code>collectUpdateAfter</code>、<code>collectDelete</code> 只输出名次在范围内的记录。需要输出序号时，用 <code>JoinedRowData</code> 把序号拼在输入行的末尾；否则直接复用输入行并修改它的 <code>RowKind</code>。<code>collectUpdateBefore</code> 只在 <code>generateUpdateBefore</code> 为真时输出 <code>-U</code>。</li>
+</ul>
+<p><code>generateUpdateBefore</code> 来自规划期：下游需要更新前的值时为真。案例 A、C、D、F 的输出里带有 <code>-U</code>，是因为实跑时使用的收集结果算子需要完整的变更流，规划器因此把 <code>generateUpdateBefore</code> 设为真。</p>
+
+<h2 id="state">3.3 状态模型</h2>
+<p>五个 Function 在“哪些数据放在 Flink State 里、哪些数据放在堆内存里”这个问题上给出了不同的答案：</p>
+<figure class="diagram" id="fig-state-model">
+<div class="frame">
+<!--DIAGRAM:state-model-->
+<svg class="diagram-svg" id="svg-state-model" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 608" width="1480" height="608" role="img" aria-label="五个 Function 的状态模型：堆内结构（transient）与 Flink State（可恢复）"><defs><marker id="svg-state-model-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-state-model-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-state-model-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-state-model-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-state-model .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-state-model .s{font-size:11px;fill:#64748b}#svg-state-model .b{font-size:14px;font-weight:600}#svg-state-model .h{font-size:12.5px;font-weight:600}#svg-state-model .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="1480" height="608" fill="#ffffff"/><polyline points="355.0,96.0 392.5,96.0 430.0,96.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="377.7" y="77.5" width="29.7" height="17.5" fill="#ffffff"/><text x="392.5" y="91.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">读写</text><polyline points="870.0,96.0 940.0,96.0 1010.0,96.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="925.2" y="77.5" width="29.7" height="17.5" fill="#ffffff"/><text x="940.0" y="91.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">写入</text><polyline points="355.0,214.0 392.5,214.0 430.0,214.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="377.7" y="195.5" width="29.7" height="17.5" fill="#ffffff"/><text x="392.5" y="209.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">读写</text><polyline points="870.0,214.0 940.0,214.0 1010.0,214.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="925.2" y="195.5" width="29.7" height="17.5" fill="#ffffff"/><text x="940.0" y="209.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">写入</text><polyline points="355.0,332.0 392.5,332.0 430.0,332.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="377.7" y="313.5" width="29.7" height="17.5" fill="#ffffff"/><text x="392.5" y="327.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">读写</text><polyline points="870.0,332.0 940.0,332.0 1010.0,332.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="925.2" y="313.5" width="29.7" height="17.5" fill="#ffffff"/><text x="940.0" y="327.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">写入</text><polyline points="355.0,450.0 392.5,450.0 430.0,450.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="377.7" y="431.5" width="29.7" height="17.5" fill="#ffffff"/><text x="392.5" y="445.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">读写</text><polyline points="870.0,450.0 940.0,450.0 1010.0,450.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="925.2" y="431.5" width="29.7" height="17.5" fill="#ffffff"/><text x="940.0" y="445.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">写入</text><polyline points="355.0,568.0 392.5,568.0 430.0,568.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="377.7" y="549.5" width="29.7" height="17.5" fill="#ffffff"/><text x="392.5" y="563.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">读写</text><polyline points="870.0,568.0 940.0,568.0 1010.0,568.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-state-model-arrow)" stroke-linejoin="round"/><rect x="925.2" y="549.5" width="29.7" height="17.5" fill="#ffffff"/><text x="940.0" y="563.0" class="t" text-anchor="middle" fill="#1f2937" font-size="11.5px">写入</text><rect x="25.0" y="70.0" width="330.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="100.8" y="92.5" font-weight="600"><tspan x="100.8" class="c">AppendOnlyTopNFunction</tspan></text><text x="125.6" y="108.5"><tspan x="125.6" class="t">AppendFast，Top-N</tspan></text><rect x="430.0" y="54.0" width="440.0" height="84.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="576.6" y="76.5" font-weight="600"><tspan x="576.6" class="t">堆内结构（transient）</tspan></text><text x="508.8" y="92.5"><tspan x="508.8" class="t">LRU </tspan><tspan x="539.7" class="c">Cache&lt;partitionKey, TopNBuffer&gt;</tspan></text><text x="503.7" y="108.5"><tspan x="503.7" class="c">kvSortedMap</tspan><tspan x="593.0" class="t">，容量 </tspan><tspan x="639.3" class="c">cacheSize / N</tspan><tspan x="744.8" class="t"> 个 key</tspan></text><text x="472.1" y="124.5"><tspan x="472.1" class="c">TopNBuffer</tspan><tspan x="553.2" class="t"> = </tspan><tspan x="576.4" class="c">TreeMap&lt;sortKey, List&lt;RowData&gt;&gt;</tspan></text><rect x="1010.0" y="54.0" width="450.0" height="84.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1114.0" y="76.5" font-weight="600"><tspan x="1114.0" class="t">Flink State：进入 Top-N 的记录写回</tspan></text><text x="1105.2" y="92.5"><tspan x="1105.2" class="c">MapState&lt;RowData, List&lt;RowData&gt;&gt;</tspan></text><text x="1129.0" y="108.5"><tspan x="1129.0" class="t">名称 </tspan><tspan x="1162.5" class="c">data-state-with-append</tspan></text><text x="1107.5" y="124.5"><tspan x="1107.5" class="t">key 为 sortKey，value 为该键下的记录</tspan></text><rect x="25.0" y="188.0" width="330.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="104.8" y="210.5" font-weight="600"><tspan x="104.8" class="c">UpdatableTopNFunction</tspan></text><text x="125.6" y="226.5"><tspan x="125.6" class="t">UpdateFast，Top-N</tspan></text><rect x="430.0" y="172.0" width="440.0" height="84.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="576.6" y="194.5" font-weight="600"><tspan x="576.6" class="t">堆内结构（transient）</tspan></text><text x="456.1" y="210.5"><tspan x="456.1" class="t">LRU </tspan><tspan x="487.0" class="c">Cache&lt;partitionKey, Tuple2&lt;TopNBuffer, Map&gt;&gt;</tspan></text><text x="439.7" y="226.5"><tspan x="439.7" class="c">TopNBuffer</tspan><tspan x="520.8" class="t"> = </tspan><tspan x="544.0" class="c">TreeMap&lt;sortKey, LinkedHashSet&lt;rowKey&gt;&gt;</tspan></text><text x="484.2" y="242.5"><tspan x="484.2" class="c">Map&lt;rowKey, RankRow&gt;</tspan><tspan x="646.5" class="t">，RankRow 带 </tspan><tspan x="741.7" class="c">dirty</tspan><tspan x="782.3" class="t"> 标记</tspan></text><rect x="1010.0" y="172.0" width="450.0" height="84.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1075.3" y="194.5" font-weight="600"><tspan x="1075.3" class="t">Flink State：仅在 checkpoint 或缓存淘汰时写回</tspan></text><text x="1060.6" y="210.5"><tspan x="1060.6" class="c">MapState&lt;RowData, Tuple2&lt;RowData, Integer&gt;&gt;</tspan></text><text x="1129.0" y="226.5"><tspan x="1129.0" class="t">名称 </tspan><tspan x="1162.5" class="c">data-state-with-update</tspan></text><text x="1053.5" y="242.5"><tspan x="1053.5" class="t">key 为 rowKey（upsert key），value 为记录与组内序号</tspan></text><rect x="25.0" y="306.0" width="330.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="96.7" y="328.5" font-weight="600"><tspan x="96.7" class="c">RetractableTopNFunction</tspan></text><text x="137.2" y="344.5"><tspan x="137.2" class="t">Retract，Top-N</tspan></text><rect x="430.0" y="298.0" width="440.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="576.6" y="320.5" font-weight="600"><tspan x="576.6" class="t">堆内结构（transient）</tspan></text><text x="611.4" y="336.5"><tspan x="611.4" class="t">没有堆内缓存</tspan></text><text x="547.0" y="352.5"><tspan x="547.0" class="t">每次处理都先读状态、处理完再写回</tspan></text><rect x="1010.0" y="298.0" width="450.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1141.0" y="320.5" font-weight="600"><tspan x="1141.0" class="t">Flink State：每条记录都写回</tspan></text><text x="1044.1" y="336.5"><tspan x="1044.1" class="c">MapState&lt;sortKey, List&lt;RowData&gt;&gt;</tspan><tspan x="1303.6" class="t"> 名称 </tspan><tspan x="1344.8" class="c">data-state</tspan></text><text x="1027.8" y="352.5"><tspan x="1027.8" class="c">ValueState&lt;SortedMap&lt;sortKey, Long&gt;&gt;</tspan><tspan x="1319.8" class="t"> 名称 </tspan><tspan x="1361.0" class="c">sorted-map</tspan></text><rect x="25.0" y="424.0" width="330.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="125.1" y="446.5" font-weight="600"><tspan x="125.1" class="c">FastTop1Function</tspan></text><text x="75.4" y="462.5"><tspan x="75.4" class="t">AppendFast / UpdateFast，Top-1</tspan></text><rect x="430.0" y="416.0" width="440.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="576.6" y="438.5" font-weight="600"><tspan x="576.6" class="t">堆内结构（transient）</tspan></text><text x="521.0" y="454.5"><tspan x="521.0" class="t">LRU </tspan><tspan x="551.9" class="c">Cache&lt;partitionKey, RowData&gt;</tspan></text><text x="598.5" y="470.5"><tspan x="598.5" class="t">每个分区只有一行</tspan></text><rect x="1010.0" y="416.0" width="450.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1075.3" y="438.5" font-weight="600"><tspan x="1075.3" class="t">Flink State：仅在 checkpoint 或缓存淘汰时写回</tspan></text><text x="1157.9" y="454.5"><tspan x="1157.9" class="c">ValueState&lt;RowData&gt;</tspan></text><text x="1157.4" y="470.5"><tspan x="1157.4" class="t">名称 </tspan><tspan x="1190.9" class="c">Top1-Rank-State</tspan></text><rect x="25.0" y="542.0" width="330.0" height="52.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="92.7" y="564.5" font-weight="600"><tspan x="92.7" class="c">AppendOnlyFirstNFunction</tspan></text><text x="79.3" y="580.5"><tspan x="79.3" class="t">AppendFast，按 proctime 取前 N</tspan></text><rect x="430.0" y="534.0" width="440.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="576.6" y="556.5" font-weight="600"><tspan x="576.6" class="t">堆内结构（transient）</tspan></text><text x="611.4" y="572.5"><tspan x="611.4" class="t">没有堆内缓存</tspan></text><text x="529.0" y="588.5"><tspan x="529.0" class="t">排序键（proctime）单调递增，只需计数</tspan></text><rect x="1010.0" y="534.0" width="450.0" height="68.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="1116.5" y="556.5" font-weight="600"><tspan x="1116.5" class="t">Flink State：进入前 N 行的记录写回</tspan></text><text x="1157.9" y="572.5"><tspan x="1157.9" class="c">ValueState&lt;Integer&gt;</tspan></text><text x="1111.7" y="588.5"><tspan x="1111.7" class="t">名称 </tspan><tspan x="1145.1" class="c">counterState</tspan><tspan x="1242.5" class="t">，记录已输出的行数</tspan></text><text x="16" y="22" class="b">五个 Function 的状态模型：堆内结构（transient）与 Flink State（可恢复）</text></svg>
+<a class="zoom" href="diagrams/state-model.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:state-model-->
+</div>
+<figcaption><b>图 3-1</b> 五个 Function 的状态模型。Flink State 中的内容会进入 checkpoint，堆内结构在作业失败后需要重建。</figcaption>
+</figure>
+<p>三个处理 Top-N 的 Function 都使用 <code>TopNBuffer</code> 作为堆内的有序结构。它本质是一个 <code>TreeMap</code>：键是排序键，值是排序键相同的记录的集合，集合内部保持记录到达的先后顺序（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:36-50-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java">TopNBuffer.java:36-50</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:36-50-->）。新记录能否进入缓冲由 <code>checkSortKeyInBufferRange</code> 判断（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:255-270-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java">TopNBuffer.java:255-270</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/TopNBuffer.java:255-270-->）：缓冲为空时可以进入；排序键优于缓冲中最差的排序键时可以进入；其余情况下只有缓冲中的记录数小于 N 时才可以进入。</p>
+
+<h2 id="append">3.4 AppendOnlyTopNFunction</h2>
+<p><code>AppendOnlyTopNFunction</code> 用于输入只有 <code>INSERT</code> 的情况，对应案例 A、B、G。它有两份等价的数据：Flink State 中的 <code>data-state-with-append</code>（从排序键到记录列表的 <code>MapState</code>），以及堆内缓存 <code>kvSortedMap</code> 中每个分区一个的 <code>TopNBuffer</code>。处理一条记录的步骤如下：</p>
+<ol>
+  <li><code>initHeapStates</code>：以当前键在缓存中查找缓冲。没有找到时新建缓冲，并遍历 <code>dataState</code> 把该分区的记录按顺序放回缓冲。</li>
+  <li>计算排序键，用 <code>checkSortKeyInBufferRange</code> 判断它能否进入缓冲。不能则结束。</li>
+  <li>把记录的副本放入缓冲，并把该排序键下的记录列表整体重新写入 <code>dataState</code>。</li>
+  <li>输出变更消息。输出序号或名次范围带偏移时走带序号算法，否则走不带序号算法。</li>
+</ol>
+<h3>带序号算法</h3>
+<p>此时缓冲里已经有这条新记录。算法从头遍历缓冲，累计记录数得到每条记录的名次：</p>
+<ol>
+  <li>到达新记录的排序键时，名次为新记录在缓冲中的位置，把它记为 <code>currentRow</code>。</li>
+  <li>继续向后遍历。对之后的每条记录，输出 <code>-U</code> 撤回 <code>currentRow</code> 的旧名次，输出 <code>+U</code> 给出它的新名次，名次加 1，然后把这条记录记为新的 <code>currentRow</code>。</li>
+  <li>遍历结束后，如果名次仍在范围内，说明缓冲未满，以 <code>+I</code> 输出 <code>currentRow</code>。</li>
+  <li>把遍历中尚未经过、名次超出范围的排序键从缓冲和 <code>dataState</code> 中删除。</li>
+</ol>
+<div class="note">
+  <p>输出 <code>-U</code> 时，遍历已经越过了被撤回记录所在的排序键分组，所以最后一步不会处理这个分组。被挤出 Top-N 的记录因此会留在缓冲与状态里，直到下一次有记录挤入 Top-N 时才被删除。这不影响输出的正确性：这些记录的排序键不优于 Top-N 中任何一条记录，之后也不会被输出。</p>
+</div>
+<p>案例 A 的第 2 步对应这个过程：b2 成为第 1 名，b1 从第 1 名移到第 2 名。</p>
+<h3>不带序号算法</h3>
+<p>序号不输出时，已经在 Top-N 中的记录不需要因名次变化而重新输出，算法简单得多：</p>
+<ol>
+  <li>如果缓冲中的记录数超过上界，取出最后一个排序键下的最后一条记录并删除。如果该排序键下已没有记录，把整个键从 <code>dataState</code> 中移除。</li>
+  <li>被删除的记录如果与输入记录内容相同，说明缓冲里本来就有一条相同的记录，直接结束，不输出任何消息。</li>
+  <li>否则对被删除的记录输出 <code>-D</code>，再对输入记录输出 <code>+I</code>。</li>
+</ol>
+<div class="note">
+  <p>每次更新 <code>dataState</code> 时，代码都会先复制一份新的列表再写入，例如 <code>dataState.put(sortKey, new ArrayList&lt;&gt;(inputs))</code>。注释说明了原因：堆上的状态实现直接持有传入的对象，原地修改列表可能破坏状态的一致性。</p>
+</div>
+<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AppendOnlyTopNFunction.java:123-247-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AppendOnlyTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AppendOnlyTopNFunction.java">AppendOnlyTopNFunction.java:123-247</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AppendOnlyTopNFunction.java:123-247--></p>
+
+<h2 id="updatable">3.5 UpdatableTopNFunction</h2>
+<p><code>UpdatableTopNFunction</code> 是 <code>RetractableTopNFunction</code> 的快速版本，对应案例 C。它只在以下三个条件同时成立时才能使用：</p>
+<ol>
+  <li>排序字段单调：按升序排序时单调递减，或按降序排序时单调递增。</li>
+  <li>输入带有唯一键，并且唯一键包含分区键。</li>
+  <li>输入中不含 <code>DELETE</code> 与 <code>UPDATE_BEFORE</code>。</li>
+</ol>
+<p>前两个条件由规划期的策略推断保证，第三个条件由策略对上游的 changelog 要求保证。在这些条件下，一条记录的更新只会让它的排序键变优，Function 可以用很小的代价完成维护。</p>
+<h3>数据结构</h3>
+<ul>
+  <li><code>data-state-with-update</code>：<code>MapState</code>，键是行的唯一键（代码中称为 <code>rowKey</code>），值是记录本身和它在相同排序键内的序号 <code>innerRank</code>。</li>
+  <li><code>TopNBuffer</code>：从排序键到 <code>rowKey</code> 集合的有序映射，同一个排序键下的 <code>rowKey</code> 按插入顺序排列。</li>
+  <li><code>rowKeyMap</code>：从 <code>rowKey</code> 到 <code>RankRow</code> 的堆内映射。<code>RankRow</code> 保存记录、组内序号和一个表示“尚未写入状态”的 <code>dirty</code> 标记。</li>
+</ul>
+<h3>处理一条记录</h3>
+<p>以带序号输出为例，算法按 <code>rowKey</code> 是否已在 <code>rowKeyMap</code> 中分成两个分支：</p>
+<ul>
+  <li><b>已在 Top-N 中。</b>比较新的排序键与旧的排序键。二者相同，名次不变，输出一对 <code>-U</code>、<code>+U</code>。新的排序键更优时，把 <code>rowKey</code> 从旧的排序键下移到新的排序键下，修正旧排序键下各记录的组内序号，然后对名次受到影响的记录逐个输出 <code>-U</code>、<code>+U</code>。新的排序键更差的情况违反了策略的前提，代码默认只打印警告并尽力输出。</li>
+  <li><b>不在 Top-N 中。</b>用 <code>checkSortKeyInBufferRange</code> 判断它能否进入缓冲。能进入时把它放入缓冲，输出名次变化的记录，并把名次超出范围的记录从 <code>rowKeyMap</code> 与状态中删除。与 <a href="#append">3.4</a> 一样，紧邻范围之外的那个排序键分组要等到下一次有记录挤入时才被删除。</li>
+</ul>
+<p>与 <code>AppendOnlyTopNFunction</code> 不同，这里的处理过程不写状态。被修改的 <code>RankRow</code> 只是标记为 <code>dirty</code>，等到 checkpoint 时再批量写入。</p>
+<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:260-328-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java">UpdatableTopNFunction.java:260-328</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:260-328-->（分支判断）与 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:396-500-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java">UpdatableTopNFunction.java:396-500</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/UpdatableTopNFunction.java:396-500-->（输出名次变化的记录）。</p>
+
+<h2 id="retract">3.6 RetractableTopNFunction</h2>
+<p><code>RetractableTopNFunction</code> 是最通用的实现，输入可以包含任意 <code>RowKind</code>，对应案例 D。它没有堆内缓存，每条记录都直接读写状态：</p>
+<ul>
+  <li><code>data-state</code>：从排序键到记录列表的 <code>MapState</code>。</li>
+  <li><code>sorted-map</code>：一个 <code>ValueState</code>，保存从排序键到记录数的有序映射。</li>
+</ul>
+<p>处理一条记录时，先读出有序映射，再根据消息类型分成两条路径：<code>+I</code> 与 <code>+U</code> 是累加消息，<code>-U</code> 与 <code>-D</code> 是回撤消息。</p>
+<ul>
+  <li><b>累加。</b>把该排序键的记录数加 1，输出变更消息，再把记录追加到 <code>data-state</code> 中该排序键的列表里。</li>
+  <li><b>回撤。</b>在排序键对应的列表中找到这条记录并删除，输出变更消息，再把该排序键的记录数减 1，减到 0 时移除这个排序键。</li>
+</ul>
+<p>两条路径结束时都把有序映射写回状态。带序号输出时，累加路径的行为与 <a href="#append">3.4</a> 的带序号算法相同；回撤路径则相反：被删除的记录之后的所有记录名次减 1，它们逐个输出 <code>-U</code>、<code>+U</code>。</p>
+<div class="warn">
+  <p><b>状态不会被裁剪。</b>累加路径只追加，不删除名次超出范围的记录。原因是回撤消息可能针对分区内的任意一条记录，Function 必须能在状态中找到它。因此这个 Function 的状态大小与分区内的记录总数成正比，而不是与 N 成正比。状态 TTL 是控制它的唯一手段。</p>
+  <p>状态因 TTL 过期之后，如果又收到针对这些记录的回撤消息，代码在默认的 <code>lenient</code> 模式下只打印警告 <code>The state is cleared because of state ttl. This will result in incorrect result.</code>，作业不会失败，但结果不再正确。</p>
+</div>
+<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/RetractableTopNFunction.java:140-219-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/RetractableTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/RetractableTopNFunction.java">RetractableTopNFunction.java:140-219</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/RetractableTopNFunction.java:140-219--></p>
+
+<h2 id="top1">3.7 FastTop1Function 与 AppendOnlyFirstNFunction</h2>
+<p>这两个 Function 是两种特殊情况下的简化实现。</p>
+<table class="grid">
+  <thead><tr><th>Function</th><th>适用场景</th><th>状态</th><th>处理方式</th></tr></thead>
+  <tbody>
+    <tr><td><code>FastTop1Function</code></td><td>名次范围为 <code>[1, 1]</code></td><td>每个分区一行，保存在 <code>ValueState</code> 中，并由 LRU 缓存镜像</td><td>新记录的排序键优于当前记录时，替换当前记录并输出一对 <code>-U</code>、<code>+U</code>；否则丢弃。</td></tr>
+    <tr><td><code>AppendOnlyFirstNFunction</code></td><td>输入只有 <code>INSERT</code>，按单个处理时间列升序排序</td><td>每个分区一个整数计数，保存在 <code>ValueState</code> 中</td><td>计数小于上界时，计数加 1 并输出这条记录；否则丢弃。</td></tr>
+  </tbody>
+</table>
+<p><code>FastTop1Function</code> 的注释说明，只需要 Top-1 时分区键就是唯一键：每个分区只保留一行，所以状态里只需要保存一行。<code>AppendOnlyFirstNFunction</code> 利用的是处理时间单调递增这一事实：先到达的记录永远排在前面，所以不需要比较排序键，也不需要缓存。</p>
+
+<h2 id="checkpoint">3.8 缓存、checkpoint 与恢复</h2>
+<p>堆内缓存与堆内的 <code>TopNBuffer</code> 都不会进入 checkpoint。作业失败恢复后，缓存是空的，某个分区第一次被访问时由 <code>initHeapStates</code> 从状态中重建缓冲。因此，只要状态里的数据是完整的，缓存丢失不影响正确性。</p>
+<p>对延迟写入状态的两个 Function，checkpoint 有额外的含义：<code>UpdatableTopNFunction</code> 与 <code>FastTop1Function</code> 实现了 <code>CheckpointedFunction</code>。每次 checkpoint 时，<code>snapshotState</code> 遍历缓存中的全部分区，把其中的数据写入状态；<code>UpdatableTopNFunction</code> 只写入标记为 <code>dirty</code> 的记录。写入之前要先把当前键切换到该分区。</p>
+<p>缓存按容量淘汰分区时，<code>CacheRemovalListener</code> 同样会先把被淘汰分区的数据写入状态，否则这些数据会丢失；它在写完之后把当前键切换回原来的值。因为 TTL 过期而被淘汰的分区不写回。</p>
+<p>缓存能容纳的分区数由配置 <code>table.exec.rank.topn-cache-size</code> 决定：<code>AppendOnlyTopNFunction</code> 用它除以 N 得到分区数。例如配置为默认的 10000、N 为 2 时，缓存可以容纳 5000 个分区。</p>
+
+<h2 id="config">3.9 配置与指标</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>类型</th><th>默认值</th><th>含义</th></tr></thead>
+  <tbody>
+    <tr><td><code>table.exec.rank.topn-cache-size</code></td><td>配置项</td><td><code>10000</code></td><td>Rank 算子缓存中可容纳的记录数。缓存用来减少状态访问。</td></tr>
+    <tr><td><code>table.exec.state.ttl</code></td><td>配置项</td><td>不启用</td><td>状态的存活时间。启用后缓存与状态都按这个时间过期。</td></tr>
+    <tr><td><code>topn.cache.hitRate</code></td><td>Gauge</td><td>无</td><td>处理记录时在缓存中找到缓冲的比例。没有请求时为 1.0。</td></tr>
+    <tr><td><code>topn.cache.size</code></td><td>Gauge</td><td>无</td><td>在 <code>open()</code> 时按当时的缓存大小注册，之后不再变化。</td></tr>
+    <tr><td><code>topn.invalidTopSize</code></td><td>Counter</td><td>0</td><td>动态范围下，上界与该分区第一次取值不同的记录数。</td></tr>
+  </tbody>
+</table>
+<p class="meta">配置项定义在 <!--SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java" title="flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java">ExecutionConfigOptions.java:501-509</a>
+<!--/SNIPPET:src:flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java:501-509-->，指标注册在 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:233-246</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:233-246-->。</p>
+
+<h2 id="cost">3.10 五个 Function 的对比</h2>
+<table class="grid">
+  <thead><tr><th>Function</th><th>每个分区保存在状态中的记录</th><th>每条记录引起的状态访问</th><th>堆内结构</th></tr></thead>
+  <tbody>
+    <tr><td><code>AppendOnlyTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>进入 Top-N 的记录写一次 <code>MapState</code>；缓存未命中时全量读取一次</td><td><code>TreeMap</code></td></tr>
+    <tr><td><code>UpdatableTopNFunction</code></td><td>N 条左右，带序号输出时多一个排序键分组</td><td>平时不访问；checkpoint 或缓存淘汰时批量写入</td><td><code>TreeMap</code> 与 <code>HashMap</code></td></tr>
+    <tr><td><code>RetractableTopNFunction</code></td><td>分区内的全部记录</td><td>每条记录读写一次 <code>ValueState</code>，并读写 <code>MapState</code></td><td>无</td></tr>
+    <tr><td><code>FastTop1Function</code></td><td>1 条</td><td>平时不访问；checkpoint 或缓存淘汰时写入</td><td>LRU 缓存</td></tr>
+    <tr><td><code>AppendOnlyFirstNFunction</code></td><td>1 个计数</td><td>上界之内的记录各读写一次 <code>ValueState</code></td><td>无</td></tr>
+  </tbody>
+</table>
+<p>从这个对比可以看出策略选择的意义：输入只有 <code>INSERT</code> 时状态访问最少；输入带更新但排序字段单调时，状态同样只有 N 条左右，而且状态访问被推迟到 checkpoint；只有在排序字段不单调时，才需要保存分区内的全部记录。</p>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

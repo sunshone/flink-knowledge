@@ -1,0 +1,64 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], cnt=[$2], row_num=[$3])
++- LogicalFilter(condition=[<=($3, 2)])
+   +- LogicalProject(category=[$0], product=[$1], cnt=[$2], row_num=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalAggregate(group=[{0, 1}], cnt=[COUNT()])
+         +- LogicalTableScan(table=[[*anonymous_datastream_source$3*]])
+
+== Optimized Physical Plan ==
+Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0])
++- Exchange(distribution=[hash[category]])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt])
+      +- Exchange(distribution=[hash[category, product]])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product])
+
+== Optimized Execution Plan ==
+Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0])
++- Exchange(distribution=[hash[category]])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt])
+      +- Exchange(distribution=[hash[category, product]])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 3,
+    "type" : "Source: Collection Source",
+    "pact" : "Data Source",
+    "contents" : "Source: Collection Source",
+    "parallelism" : 1
+  }, {
+    "id" : 91,
+    "type" : "*anonymous_datastream_source$3*[63]",
+    "pact" : "Operator",
+    "contents" : "[63]:TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 3,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 93,
+    "type" : "GroupAggregate[65]",
+    "pact" : "Operator",
+    "contents" : "[65]:GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 91,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 95,
+    "type" : "Rank[67]",
+    "pact" : "Operator",
+    "contents" : "[67]:Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 93,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  } ]
+}

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6 批模式与窗口 Top-N · Flink Rank 算子分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink Rank 算子分析</a>
+  <nav>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-class-diagram.html">4 类图</a>
+    <a href="5-sequence-diagram.html">5 时序图</a>
+    <a href="6-batch-window.html">6 批模式与窗口 Top-N</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>6 批模式与窗口 Top-N</h1>
+<p class="lead">前五页讨论的是流模式下不带窗口的 Top-N，它由 <code>StreamExecRank</code> 实现。本页说明另外两种形态：批模式下 <code>RANK()</code> 生成的 <code>BatchExecRank</code>，以及流模式下带窗口的 Top-N <code>StreamExecWindowRank</code>。它们的实现都与前面讲的五个 Function 不同。</p>
+<div class="toc">
+  <a href="#batch">6.1 批模式：两阶段的 Rank 节点</a><br>
+  <a href="#rank-operator">6.2 批模式：RankOperator 的计算过程</a><br>
+  <a href="#batch-other">6.3 批模式下的 ROW_NUMBER 与 DENSE_RANK</a><br>
+  <a href="#window">6.4 窗口 Top-N</a>
+</div>
+
+<h2 id="batch">6.1 批模式：两阶段的 Rank 节点</h2>
+<p>批模式下只有 <code>RANK()</code> 会被改写成 Rank 节点。案例 H 在批模式下执行与案例 A 结构相同的查询，只是把 <code>ROW_NUMBER()</code> 换成了 <code>RANK()</code>：</p>
+<!--SNIPPET:sql:caseH_batch_rank-->
+<pre class="sql"><code>SELECT category, product, sales, rk
+FROM (
+  SELECT category, product, sales,
+         RANK() OVER (PARTITION BY category ORDER BY sales DESC) AS rk
+  FROM sales_src
+) t
+WHERE rk &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseH_batch_rank-->
+<!--SNIPPET:plan:caseH_batch_rank-->
+<pre class="plan"><code>Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[true], select=[category, product, sales, w0$o0])
++- Sort(orderBy=[category ASC, sales DESC])
+   +- Exchange(distribution=[hash[category]])
+      +- Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[false], select=[category, product, sales])
+         +- Sort(orderBy=[category ASC, sales DESC])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:plan:caseH_batch_rank-->
+<p id="caseH">计划中有两个 Rank 节点。<code>global=[false]</code> 的节点在每个并行实例上先对本地数据取前两名，不输出名次，这样能减少随后 <code>Exchange(distribution=[hash[category]])</code> 传输的数据量。数据按分区键重新分区并排序之后，<code>global=[true]</code> 的节点再对全量数据计算名次并输出。两个节点之前各有一个 <code>Sort</code>，因为它们都要求输入已经按“分区键升序、排序键降序”排好序。</p>
+<p>生成这个计划的规则是 <code>BatchPhysicalRankRule</code>。局部节点的名次范围总是从 1 开始，到查询指定的上界结束。如果优化过程中局部与全局节点之间的数据交换被去掉了，规则 <code>RemoveRedundantLocalRankRule</code> 会把两个节点合并成一个。</p>
+<p>案例 H 的实跑输出：</p>
+<!--SNIPPET:output:caseH_batch_rank-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseH_batch_rank-->
+
+<h2 id="rank-operator">6.2 批模式：RankOperator 的计算过程</h2>
+<p>两个 Rank 节点都由 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java:87-113-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java">RankOperator.java:87-113</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/sort/RankOperator.java:87-113--> 实现。它与流模式的实现完全不同：不使用 keyed state，也不维护缓冲。输入已经排好序，算子逐行扫描，只用两个变量记住上一行与当前名次：</p>
+<ol>
+  <li>行数 <code>rowNum</code> 加 1。</li>
+  <li>如果分区键与上一行不同，说明进入了新的分区：<code>rank</code> 与 <code>rowNum</code> 都置为 1。</li>
+  <li>否则，如果排序键与上一行不同，说明遇到了新的排序值：<code>rank</code> 取当前行数。</li>
+  <li>如果 <code>rank</code> 在名次范围内，输出这一行；需要输出名次时，把名次拼在行的末尾。</li>
+</ol>
+<p>排序键相同的行不会改变 <code>rank</code>，所以它们得到相同的名次；排序值变化后，<code>rank</code> 直接跳到当前行数，中间的名次留空。这正是 <code>RANK()</code> 的语义。用案例 H 的数据走一遍 book 分区：</p>
+<table class="grid">
+  <thead><tr><th>顺序</th><th>记录</th><th>与上一行比较</th><th>rowNum</th><th>rank</th><th>是否输出（范围 1 到 2）</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>b2，19</td><td>新的分区</td><td>1</td><td>1</td><td>输出，名次 1</td></tr>
+    <tr><td>2</td><td>b1，12</td><td>排序键变化</td><td>2</td><td>2</td><td>输出，名次 2</td></tr>
+    <tr><td>3</td><td>b3，11</td><td>排序键变化</td><td>3</td><td>3</td><td>不输出</td></tr>
+    <tr><td>4</td><td>b4，11</td><td>排序键相同</td><td>4</td><td>3</td><td>不输出</td></tr>
+  </tbody>
+</table>
+
+<h2 id="batch-other">6.3 批模式下的 ROW_NUMBER 与 DENSE_RANK</h2>
+<p>批模式下，<code>ROW_NUMBER()</code> 与 <code>DENSE_RANK()</code> 的查询不会被改写成 Rank 节点，因为 <code>FlinkLogicalRankRuleForConstantRange</code> 只接受 <code>RANK</code>。这两个函数由通用的 <code>OverAggregate</code> 计算，过滤条件留在上方的 <code>Calc</code> 中。案例 I 与案例 L 的实跑计划如下：</p>
+<div class="two">
+  <div>
+    <h4>案例 I：ROW_NUMBER</h4>
+<!--SNIPPET:plan:caseI_batch_rownumber-->
+<pre class="plan"><code>Calc(select=[category, product, sales, w0$o0], where=[&lt;=(w0$o0, 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:plan:caseI_batch_rownumber-->
+  </div>
+  <div>
+    <h4>案例 L：DENSE_RANK</h4>
+<!--SNIPPET:plan:caseL_batch_dense_rank-->
+<pre class="plan"><code>Calc(select=[category, product, sales, w0$o0], where=[&lt;=(w0$o0, 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[DENSE_RANK(*) AS w0$o0 RANG BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:plan:caseL_batch_dense_rank-->
+  </div>
+</div>
+<p>计划中的窗口帧也反映了两种函数的差别：<code>ROW_NUMBER</code> 使用 <code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>，<code>DENSE_RANK</code> 使用 <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>。</p>
+
+<h2 id="window">6.4 窗口 Top-N</h2>
+<p>如果 Top-N 查询的 <code>PARTITION BY</code> 中包含窗口的时间列，处理方式又不一样。下面的查询取每个 15 分钟窗口内点击次数最多的三个 <code>a</code>，它来自 Flink 的单元测试 <code>WindowRankTest</code>，下面是该测试期望的物理计划：</p>
+<pre><code>Calc(select=[window_start, window_end, window_time, a, cnt, sum_d, max_d, wAvg, uv])
++- WindowRank(window=[TUMBLE(win_start=[window_start], win_end=[window_end], size=[15 min])], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=3], partitionBy=[], orderBy=[cnt DESC], select=[a, window_start, window_end, window_time, cnt, sum_d, max_d, wAvg, uv])
+   +- Exchange(distribution=[single])
+      +- Calc(select=[a, window_start, window_end, window_time, cnt, sum_d, max_d, wAvg, uv])
+         +- GlobalWindowAggregate(groupBy=[a], window=[TUMBLE(slice_end=[$slice_end], size=[15 min])], ...)
+            +- Exchange(distribution=[hash[a]])
+               +- LocalWindowAggregate(groupBy=[a], window=[TUMBLE(time_col=[rowtime], size=[15 min])], ...)
+                  +- ...</code></pre>
+<p class="meta">来源：<code>flink-table/flink-table-planner/src/test/resources/org/apache/flink/table/planner/plan/stream/sql/WindowRankTest.xml</code> 中的 <code>testOnTumbleWindowAggregate</code>。</p>
+<p>这里的 <code>WindowRank</code> 节点对应 ExecNode <code>StreamExecWindowRank</code>。它不使用<a href="3-runtime.html">第 3 页</a>中的五个 Function，而是把 Top-N 逻辑放进窗口算子，由 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/WindowRankOperatorBuilder.java:147-164-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/WindowRankOperatorBuilder.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/WindowRankOperatorBuilder.java">WindowRankOperatorBuilder.java:147-164</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/WindowRankOperatorBuilder.java:147-164--> 组装出两个部件：</p>
+<table class="grid">
+  <thead><tr><th>部件</th><th>职责</th></tr></thead>
+  <tbody>
+    <tr><td><code>TopNRecordsCombiner</code></td><td>每个窗口切片内的数据先汇总到这里。它用一个 <code>TopNBuffer</code> 判断每条记录能否进入该切片的 Top-N，只把能进入的记录写入窗口状态，然后注册窗口定时器。</td></tr>
+    <tr><td><code>WindowRankProcessor</code></td><td>窗口触发时，它把窗口状态中的记录读入一个 <code>TopNBuffer</code>，按顺序给记录编号，输出名次在范围内的记录。已经触发的窗口之后到达的记录会被丢弃。</td></tr>
+  </tbody>
+</table>
+<p class="meta">源码：<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-124-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java">TopNRecordsCombiner.java:95-124</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/combines/TopNRecordsCombiner.java:95-124--> 与 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java:150-213-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java">WindowRankProcessor.java:150-213</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/window/processors/WindowRankProcessor.java:150-213-->。</p>
+<p>因为窗口的结束时间固定，窗口 Top-N 只需要在窗口触发时输出一次结果，输出全部是 <code>+I</code>。它与不带窗口的 Top-N 相比有三点不同：数据按窗口切片分开保存，状态会随窗口结束被清理；不需要输出更新消息；同样只支持 <code>ROW_NUMBER</code>，遇到 <code>RANK</code> 或 <code>DENSE_RANK</code> 时 <code>StreamExecWindowRank</code> 会抛出异常。</p>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

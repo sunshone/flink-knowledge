@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flink Rank 算子：原理与实现流程分析（原生 Flink 1.19）</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink Rank 算子分析</a>
+  <nav>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-class-diagram.html">4 类图</a>
+    <a href="5-sequence-diagram.html">5 时序图</a>
+    <a href="6-batch-window.html">6 批模式与窗口 Top-N</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>Flink Rank 算子：原理与实现流程分析</h1>
+<p class="lead">这里的“Rank 算子”指原生 Flink SQL 为了计算 Top-N 而生成的 <code>Rank</code> 算子：流模式下它是一个按分区键分区的有状态算子，批模式下它是一个排序后顺序扫描的算子。本站用源码加实跑结果说明它的原理与实现流程。</p>
+<p class="meta">源码：<code>/root/gfv/repos/flink</code>，分支 <code>release-1.19</code>（commit <code>46cbe8bc9d9</code>，pom 版本 1.19-SNAPSHOT）。实跑环境：原生 Flink 1.19.2，进程内 MiniCluster，并行度 1。页面里的计划与输出都取自实跑，原始记录在 <code>demo-out/</code>。</p>
+
+<h2 id="facts">结论速览</h2>
+<ol>
+  <li>Flink SQL 没有 Top-N 关键字。<code>ROW_NUMBER() OVER (PARTITION BY ... ORDER BY ...) </code>加上对序号的过滤条件（例如 <code>WHERE rn &lt;= N</code>），会被优化器识别并改写成 <code>Rank</code> 节点。</li>
+  <li>流模式只支持 <code>ROW_NUMBER()</code>。<code>RANK()</code> 与 <code>DENSE_RANK()</code> 能通过逻辑计划阶段，但在 <code>StreamExecRank</code> 被翻译成算子时抛出 <code>TableException</code>。</li>
+  <li>批模式恰好相反：只有 <code>RANK()</code> 会被改写成 <code>Rank</code> 节点（局部加全局两阶段），<code>ROW_NUMBER()</code> 与 <code>DENSE_RANK()</code> 仍由 <code>OverAggregate</code> 计算。</li>
+  <li>流模式的 Rank 算子按分区维护一个有序的 Top-N 缓冲，并把它持久化到状态。新记录进入 Top-N 时，它以及名次被挤后的记录会以 <code>-U</code>、<code>+U</code> 的形式发往下游。AppendFast 与 UpdateFast 两种策略下，状态里只保留 Top-N 附近的少量记录；Retract 策略下，状态里保留分区内的全部记录。</li>
+  <li>规划期根据输入流的特征选出一种处理策略（AppendFast、UpdateFast 或 Retract），运行期再据此选择五个 Function 之一。选择结果可以用 <code>EXPLAIN</code> 在 <code>Rank(strategy=[...])</code> 中直接看到。</li>
+  <li>五个 Function 中有三个使用堆内的 LRU 缓存来减少状态访问，其中两个还带一个有序缓冲 <code>TopNBuffer</code>；UpdatableTopNFunction 与 FastTop1Function 把状态写入推迟到 checkpoint 或缓存淘汰时。</li>
+</ol>
+
+<h2 id="nav">阅读顺序</h2>
+<div class="cards">
+  <a class="card" href="1-principle.html"><b>1 原理与 SQL 案例</b><span>Rank 算子的语义、识别模式、增量维护原理；14 个 SQL 案例，其中 8 个可以逐步推演算子内部状态。</span></a>
+  <a class="card" href="2-planner.html"><b>2 规划期流程</b><span>从 SQL 文本到 Transformation：窗口改写、FlinkLogicalRankRule、逻辑与物理规则、策略推断、ExecNode 与 Function 的选择。</span></a>
+  <a class="card" href="3-runtime.html"><b>3 运行期流程</b><span>算子栈、五个 Function 的状态模型与处理步骤、带序号与不带序号两种算法、缓存与 checkpoint、TTL 与指标。</span></a>
+  <a class="card" href="4-class-diagram.html"><b>4 类图</b><span>计划节点、规则与策略、运行时 Function 继承体系、批模式与窗口 Top-N，共四张类图。</span></a>
+  <a class="card" href="5-sequence-diagram.html"><b>5 时序图</b><span>规划期时序，以及 AppendOnly、Updatable、Retractable、Top-1 与 First-N 的运行期时序。</span></a>
+  <a class="card" href="6-batch-window.html"><b>6 批模式与窗口 Top-N</b><span>两阶段的 BatchExecRank 与 RankOperator 的 RANK 计算；基于切片窗口的 Window Top-N。</span></a>
+</div>
+
+<h2 id="cases">SQL 案例一览</h2>
+<p>案例 A、B、A2、B2、F 基于销售数据 <code>sales_src</code>（见 <code>data/sales_src.csv</code>）：品类 <code>book</code> 有四个商品，品类 <code>fruit</code> 有三个商品。案例 C、D 分别在点击数据与订单数据上先做聚合，再取 Top-2。同样是“取前几名”，流模式下生成的算子会因输入流特征不同而不同：</p>
+<table class="grid">
+  <thead><tr><th>案例</th><th>查询要点</th><th>规划器选出的策略</th><th>运行时 Function</th><th>输出消息数</th></tr></thead>
+  <tbody>
+    <tr><td><a href="1-principle.html#caseA">A</a></td><td>Top-2，输出 <code>row_num</code></td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>8</td></tr>
+    <tr><td><a href="1-principle.html#caseB">B</a></td><td>Top-2，不输出 <code>row_num</code></td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>4</td></tr>
+    <tr><td><a href="1-principle.html#caseA2">A2 / B2</a></td><td>同样的数据，更优的记录后到</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>12 / 8</td></tr>
+    <tr><td><a href="1-principle.html#caseC">C</a></td><td>按 <code>COUNT(*)</code> 降序取 Top-2</td><td><code>UpdateFastStrategy[0,1]</code></td><td>UpdatableTopNFunction</td><td>14</td></tr>
+    <tr><td><a href="1-principle.html#caseD">D</a></td><td>按 <code>SUM(amount)</code> 降序取 Top-2</td><td><code>RetractStrategy</code></td><td>RetractableTopNFunction</td><td>16</td></tr>
+    <tr><td><a href="1-principle.html#caseE">E</a></td><td>按处理时间取每个分区的前 2 行</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyFirstNFunction</td><td>4</td></tr>
+    <tr><td><a href="1-principle.html#caseF">F</a></td><td>Top-1</td><td><code>AppendFastStrategy</code></td><td>FastTop1Function</td><td>6</td></tr>
+    <tr><td><a href="1-principle.html#caseG">G</a></td><td>N 来自输入列</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>7</td></tr>
+    <tr><td><a href="1-principle.html#caseJ">J / K</a></td><td>流模式下的 <code>RANK()</code> 与 <code>DENSE_RANK()</code></td><td>（翻译阶段报错）</td><td>无</td><td>抛出 TableException</td></tr>
+    <tr><td><a href="6-batch-window.html#caseH">H / I / L</a></td><td>批模式下的 <code>RANK()</code>、<code>ROW_NUMBER()</code> 与 <code>DENSE_RANK()</code></td><td>BatchPhysicalRankRule / 不改写</td><td>RankOperator / OverAggregate</td><td>各 4</td></tr>
+  </tbody>
+</table>
+
+<h2 id="layout">目录结构</h2>
+<table class="grid">
+  <thead><tr><th>路径</th><th>内容</th></tr></thead>
+  <tbody>
+    <tr><td><code>*.html</code>、<code>assets/</code></td><td>本站的七个页面与样式、脚本。页面正文是手写的；<code>&lt;!--DIAGRAM:...--&gt;</code> 与 <code>&lt;!--SNIPPET:...--&gt;</code> 标记之间的内容由 <code>tools/build.py</code> 生成。</td></tr>
+    <tr><td><code>diagrams/</code></td><td>十三张 SVG 图，可以单独打开；<code>diagrams/preview/</code> 是不带浏览器时的 PNG 预览。</td></tr>
+    <tr><td><code>sql/</code>、<code>data/</code></td><td>十四个案例的 SQL 与固定输入数据。</td></tr>
+    <tr><td><code>verify/RankDemo.java</code></td><td>在原生 Flink 上执行全部案例，打印 EXPLAIN 计划与变更流输出。</td></tr>
+    <tr><td><code>demo-out/</code></td><td>实跑的原始输出：每个案例的完整 EXPLAIN、汇总的 <code>demo-output.txt</code>、逐行推演数据 <code>walkthrough.json</code>。</td></tr>
+    <tr><td><code>tools/simulate.py</code></td><td>Flink 五个 Function 的逐行 Python 移植，用来记录每一步的内部状态；自带与 Flink 单元测试期望值的对照。</td></tr>
+    <tr><td><code>verify/StateProbe.java</code></td><td>把同样的输入交给 Flink 原版的 Function 类（以内存对象模拟状态），记录每一步之后的状态，用来核对推演器里的状态栏。</td></tr>
+    <tr><td><code>tools/svgkit.py</code>、<code>tools/build.py</code></td><td>绘图工具与构建脚本。</td></tr>
+  </tbody>
+</table>
+
+<h2 id="reproduce">如何复现</h2>
+<pre><code># 1. 在原生 Flink 1.19 上执行十四个 SQL 案例，并运行模拟器的自检
+FLINK_HOME=/path/to/flink-1.19.2 bash verify/run.sh
+
+# 2. 重新生成全部图，并把图与实跑结果写回页面
+python3 tools/build.py</code></pre>
+<p>推演数据经过三层核对：模拟器先与 Flink 单元测试中的 13 个测试方法（分别对三个 Function 运行，共 23 组输入与期望输出）逐条对照；再把八个案例的输出与 Flink 1.19.2 的真实输出逐行比较；最后由 <code>StateProbe</code> 把每一步之后的缓冲与状态与 Flink 原版 Function 类的实际内容逐项比较。三者全部一致后，才使用 <code>demo-out/walkthrough.json</code> 中的推演数据。</p>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

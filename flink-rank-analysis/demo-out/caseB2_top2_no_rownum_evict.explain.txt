@@ -1,0 +1,48 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], sales=[$2])
++- LogicalFilter(condition=[<=($3, 2)])
+   +- LogicalProject(category=[$0], product=[$1], sales=[$2], row_num=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableScan(table=[[*anonymous_datastream_source$2*]])
+
+== Optimized Physical Plan ==
+Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales])
++- Exchange(distribution=[hash[category]])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[category, product, sales])
+
+== Optimized Execution Plan ==
+Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales])
++- Exchange(distribution=[hash[category]])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[category, product, sales])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 2,
+    "type" : "Source: Collection Source",
+    "pact" : "Data Source",
+    "contents" : "Source: Collection Source",
+    "parallelism" : 1
+  }, {
+    "id" : 68,
+    "type" : "*anonymous_datastream_source$2*[46]",
+    "pact" : "Operator",
+    "contents" : "[46]:TableSourceScan(table=[[*anonymous_datastream_source$2*]], fields=[category, product, sales])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 2,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 70,
+    "type" : "Rank[48]",
+    "pact" : "Operator",
+    "contents" : "[48]:Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 68,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  } ]
+}

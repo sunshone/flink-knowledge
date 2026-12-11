@@ -1,0 +1,78 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], sales=[$2], rk=[$3])
++- LogicalFilter(condition=[<=($3, 2)])
+   +- LogicalProject(category=[$0], product=[$1], sales=[$2], rk=[RANK() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+== Optimized Physical Plan ==
+Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[true], select=[category, product, sales, w0$o0])
++- Sort(orderBy=[category ASC, sales DESC])
+   +- Exchange(distribution=[hash[category]])
+      +- Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[false], select=[category, product, sales])
+         +- Sort(orderBy=[category ASC, sales DESC])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+
+== Optimized Execution Plan ==
+Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[true], select=[category, product, sales, w0$o0])
++- Exchange(distribution=[forward])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[false], select=[category, product, sales])
+            +- Exchange(distribution=[forward])
+               +- Sort(orderBy=[category ASC, sales DESC])
+                  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 218,
+    "type" : "Source: sales_src[164]",
+    "pact" : "Data Source",
+    "contents" : "[164]:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])",
+    "parallelism" : 32
+  }, {
+    "id" : 219,
+    "type" : "Sort[165]",
+    "pact" : "Operator",
+    "contents" : "[165]:Sort(orderBy=[category ASC, sales DESC])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 218,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 221,
+    "type" : "Rank[166]",
+    "pact" : "Operator",
+    "contents" : "[166]:Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[false], select=[category, product, sales])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 219,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 223,
+    "type" : "Sort[168]",
+    "pact" : "Operator",
+    "contents" : "[168]:Sort(orderBy=[category ASC, sales DESC])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 221,
+      "ship_strategy" : "HASH[category]",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 225,
+    "type" : "Rank[169]",
+    "pact" : "Operator",
+    "contents" : "[169]:Rank(rankType=[RANK], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], global=[true], select=[category, product, sales, w0$o0])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 223,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}

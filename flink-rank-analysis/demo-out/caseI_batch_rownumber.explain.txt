@@ -1,0 +1,64 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], sales=[$2], rn=[$3])
++- LogicalFilter(condition=[<=($3, 2)])
+   +- LogicalProject(category=[$0], product=[$1], sales=[$2], rn=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+== Optimized Physical Plan ==
+Calc(select=[category, product, sales, w0$o0], where=[<=(w0$o0, 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Sort(orderBy=[category ASC, sales DESC])
+      +- Exchange(distribution=[hash[category]])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+
+== Optimized Execution Plan ==
+Calc(select=[category, product, sales, w0$o0], where=[(w0$o0 <= 2)])
++- OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])
+   +- Exchange(distribution=[forward])
+      +- Sort(orderBy=[category ASC, sales DESC])
+         +- Exchange(distribution=[hash[category]])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 250,
+    "type" : "Source: sales_src[187]",
+    "pact" : "Data Source",
+    "contents" : "[187]:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])",
+    "parallelism" : 32
+  }, {
+    "id" : 252,
+    "type" : "Sort[189]",
+    "pact" : "Operator",
+    "contents" : "[189]:Sort(orderBy=[category ASC, sales DESC])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 250,
+      "ship_strategy" : "HASH[category]",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 254,
+    "type" : "OverAggregate[190]",
+    "pact" : "Operator",
+    "contents" : "[190]:OverAggregate(partitionBy=[category], orderBy=[sales DESC], window#0=[ROW_NUMBER(*) AS w0$o0 ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW], select=[category, product, sales, w0$o0])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 252,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 255,
+    "type" : "Calc[191]",
+    "pact" : "Operator",
+    "contents" : "[191]:Calc(select=[category, product, sales, w0$o0], where=[(w0$o0 <= 2)])",
+    "parallelism" : 32,
+    "predecessors" : [ {
+      "id" : 254,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}

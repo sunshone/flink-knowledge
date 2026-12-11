@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 原理与 SQL 案例 · Flink Rank 算子分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink Rank 算子分析</a>
+  <nav>
+    <a href="1-principle.html">1 原理与 SQL 案例</a>
+    <a href="2-planner.html">2 规划期流程</a>
+    <a href="3-runtime.html">3 运行期流程</a>
+    <a href="4-class-diagram.html">4 类图</a>
+    <a href="5-sequence-diagram.html">5 时序图</a>
+    <a href="6-batch-window.html">6 批模式与窗口 Top-N</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>1 原理与 SQL 案例：Rank 算子如何计算 Top-N</h1>
+<p class="lead">本页先说明 Rank 算子的语义与识别模式，再用具体的 SQL 任务解释它在流模式下的工作原理。每个案例都给出实跑得到的物理计划与变更流输出；其中八个案例可以用推演器逐步查看算子内部的状态变化。</p>
+<div class="toc">
+  <a href="#semantics">1.1 语义与适用范围</a><br>
+  <a href="#pattern">1.2 识别模式与 RankRange</a><br>
+  <a href="#principle">1.3 流上 Top-N 的增量维护原理</a><br>
+  <a href="#overview">1.4 案例总览</a><br>
+  <a href="#caseA">1.5 案例 A：输出序号的 Top-2</a><br>
+  <a href="#caseB">1.6 案例 B：不输出序号的 Top-2</a><br>
+  <a href="#caseA2">1.7 案例 A2 与 B2：原有记录被挤出 Top-N</a><br>
+  <a href="#caseC">1.8 案例 C：排序字段单调（UpdateFastStrategy）</a><br>
+  <a href="#caseD">1.9 案例 D：排序字段可增可减（RetractStrategy）</a><br>
+  <a href="#caseE">1.10 案例 E：按处理时间取前 N 行</a><br>
+  <a href="#caseF">1.11 案例 F：Top-1</a><br>
+  <a href="#caseG">1.12 案例 G：N 来自输入列</a><br>
+  <a href="#changelog">1.13 读变更流</a><br>
+  <a href="#limits">1.14 使用约束</a>
+</div>
+
+<h2 id="semantics">1.1 语义与适用范围</h2>
+<p>Flink SQL 用“窗口函数加过滤条件”来表达 Top-N。下面这条查询取每个品类销量最高的两个商品：</p>
+<!--SNIPPET:sql:caseA_top2_rownum-->
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseA_top2_rownum-->
+<p>优化器把其中的 <code>ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC)</code> 与 <code>WHERE row_num &lt;= 2</code> 一起改写成 <code>Rank</code> 节点。在流模式下，这个节点最终变成作业里的 <code>Rank</code> 算子。它按 <code>PARTITION BY</code> 的列分区，按 <code>ORDER BY</code> 的列排序，只保留名次落在 <code>[1, 2]</code> 内的行。</p>
+<p>SQL 标准里有三种排名函数，Flink 对它们的支持范围并不相同：</p>
+<table class="grid">
+  <thead><tr><th>函数</th><th>语义</th><th>并列值的编号</th><th>流模式</th><th>批模式</th></tr></thead>
+  <tbody>
+    <tr><td><code>ROW_NUMBER()</code></td><td>分区内按排序结果连续编号，从 1 开始</td><td>各不相同，按到达顺序</td><td>Rank 算子（案例 A 到 G）</td><td>不改写，由 <code>OverAggregate</code> 计算（案例 I）</td></tr>
+    <tr><td><code>RANK()</code></td><td>并列的行同名次，之后的名次留空</td><td>1, 1, 3</td><td>抛出 <code>TableException</code>（案例 J）</td><td>Rank 算子，局部加全局两阶段（案例 H）</td></tr>
+    <tr><td><code>DENSE_RANK()</code></td><td>并列的行同名次，名次不留空</td><td>1, 1, 2</td><td>抛出 <code>TableException</code>（案例 K）</td><td>不改写，由 <code>OverAggregate</code> 计算（案例 L）</td></tr>
+  </tbody>
+</table>
+<p id="caseJ">流模式下 <code>RANK()</code> 的报错发生在 <code>StreamExecRank</code> 被翻译成算子的时候，报错原文如下（案例 J、K 的实跑输出）：</p>
+<!--SNIPPET:error:caseJ_stream_rank-->
+<pre class="plan error"><code>org.apache.flink.table.api.TableException: RANK() on streaming table is not supported currently
+    at org.apache.flink.table.planner.plan.nodes.exec.stream.StreamExecRank.translateToPlanInternal(StreamExecRank.java:193)
+    at org.apache.flink.table.planner.plan.nodes.exec.ExecNodeBase.translateToPlan(ExecNodeBase.java:168)
+    at org.apache.flink.table.planner.delegation.StreamPlanner.$anonfun$translateToPlan$1(StreamPlanner.scala:85)
+    at scala.collection.TraversableLike.$anonfun$map$1(TraversableLike.scala:233)
+    at scala.collection.Iterator.foreach(Iterator.scala:937)
+    at scala.collection.Iterator.foreach$(Iterator.scala:937)
+    at scala.collection.AbstractIterator.foreach(Iterator.scala:1425)
+    at scala.collection.IterableLike.foreach(IterableLike.scala:70)
+    at scala.collection.IterableLike.foreach$(IterableLike.scala:69)
+    at scala.collection.AbstractIterable.foreach(Iterable.scala:54)
+    at scala.collection.TraversableLike.map(TraversableLike.scala:233)
+    at scala.collection.TraversableLike.map$(TraversableLike.scala:226)</code></pre>
+<!--/SNIPPET:error:caseJ_stream_rank-->
+<p class="meta">对应源码 <!--SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:189-201-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java">StreamExecRank.java:189-201</a>
+<!--/SNIPPET:src:flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:189-201-->；运行时 <!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:101-114-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:101-114</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:101-114--> 的构造函数对 <code>RANK</code> 与 <code>DENSE_RANK</code> 同样直接抛出异常。</p>
+
+<h2 id="pattern">1.2 识别模式与 RankRange</h2>
+<p>把窗口查询改写成 Rank 节点的规则只匹配很固定的形态：单个窗口分组、单个排名函数、窗口帧为 <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>，并且过滤条件里能提取出名次范围。过滤条件写法与提取结果的对应关系如下（由 <code>RankUtil.extractRankRange</code> 实现）：</p>
+<table class="grid">
+  <thead><tr><th>过滤条件</th><th>提取结果</th><th>说明</th></tr></thead>
+  <tbody>
+    <tr><td><code>rn &lt;= N</code>、<code>N &gt;= rn</code></td><td><code>ConstantRankRange(1, N)</code></td><td>最常见的 Top-N</td></tr>
+    <tr><td><code>rn &lt; N</code></td><td><code>ConstantRankRange(1, N - 1)</code></td><td>严格小于时上界减 1</td></tr>
+    <tr><td><code>rn &gt; M - 1 AND rn &lt;= N</code></td><td><code>ConstantRankRange(M, N)</code></td><td>带偏移：保留第 M 名到第 N 名</td></tr>
+    <tr><td><code>rn = K</code></td><td><code>ConstantRankRange(K, K)</code></td><td>只保留第 K 名</td></tr>
+    <tr><td><code>rn &gt;= M</code>（没有上界）</td><td>先得到 <code>ConstantRankRangeWithoutEnd</code>，流模式下随即报错</td><td>流模式必须指定名次上界</td></tr>
+    <tr><td><code>rn &lt;= col</code></td><td><code>VariableRankRange(col 的下标)</code></td><td>上界取自输入列（案例 G）</td></tr>
+  </tbody>
+</table>
+<p>对 <code>VariableRankRange</code>，每个分区以最先到达的那条记录的取值为准；之后同一分区的取值如果不同，不会改变上界，只会累加指标 <code>topn.invalidTopSize</code>（<!--SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:200-220-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java" title="flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java">AbstractTopNFunction.java:200-220</a>
+<!--/SNIPPET:src:flink-table/flink-table-runtime/src/main/java/org/apache/flink/table/runtime/operators/rank/AbstractTopNFunction.java:200-220-->）。</p>
+
+<h2 id="principle">1.3 流上 Top-N 的增量维护原理</h2>
+<p>流模式下没有“全部数据排好序”的时刻，Rank 算子把问题转化成维护一个不断更新的集合：对每个分区，维护由当前名次在前 N 名的记录组成的有序集合。一条记录到达时的处理过程如下。</p>
+<ol>
+  <li><b>取状态。</b>按分区键找到该分区的缓冲。缓冲通常在堆内存的 LRU 缓存里；缓存未命中时从 Flink State 中恢复。</li>
+  <li><b>比较。</b>把新记录的排序键与缓冲中最差记录的排序键比较。新记录不比最差记录更优，且缓冲已有 N 条记录时，直接丢弃这条记录：不写状态，也不产生输出。</li>
+  <li><b>插入。</b>新记录进入缓冲后，名次排在它之后的记录各后退一名。带序号输出时，每条后退的记录输出一对 <code>-U</code> 与 <code>+U</code>；缓冲未满时，新记录以 <code>+I</code> 输出。</li>
+  <li><b>淘汰。</b>缓冲超过 N 条时，名次落在范围之外的记录被撤回，并在下一次有记录挤入时移出缓冲和状态。</li>
+</ol>
+<p>因此下游看到的是一个不断变化的 Top-N 结果。把 <code>+I</code>、<code>+U</code> 视为加入，<code>-U</code>、<code>-D</code> 视为移除，任何时刻折叠变更流都能得到当时的 Top-N。</p>
+<div class="key">
+  <p><b>是否输出序号，决定了输出的消息量。</b>输出序号时，一条新记录进入 Top-N 会让它后面的记录名次全部改变，这些记录都要重新输出。不输出序号时，已经在 Top-N 中的记录内容没有变化，不需要重新输出；只有进入与离开 Top-N 的记录才会产生消息。</p>
+  <p>下面的案例 A 与案例 B 使用完全相同的输入，前者输出了 8 条消息，后者只输出了 4 条。</p>
+</div>
+
+<h2 id="overview">1.4 案例总览</h2>
+<p>除特别说明外，案例使用同一份数据 <code>sales_src</code>：品类 <code>book</code> 有商品 b1 到 b4，销量依次为 12、19、11、11；品类 <code>fruit</code> 有商品 f1 到 f3，销量依次为 33、44、22。数据按这个顺序到达。</p>
+<table class="grid">
+  <thead><tr><th>案例</th><th>输入特征</th><th>规划器选出的策略</th><th>运行时 Function</th><th>消息数</th></tr></thead>
+  <tbody>
+    <tr><td><a href="#caseA">A</a></td><td>只有 INSERT</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>8</td></tr>
+    <tr><td><a href="#caseB">B</a></td><td>只有 INSERT</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>4</td></tr>
+    <tr><td><a href="#caseA2">A2 / B2</a></td><td>只有 INSERT，更优的记录后到</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>12 / 8</td></tr>
+    <tr><td><a href="#caseC">C</a></td><td>上游 <code>COUNT(*)</code> 的结果只增不减</td><td><code>UpdateFastStrategy[0,1]</code></td><td>UpdatableTopNFunction</td><td>14</td></tr>
+    <tr><td><a href="#caseD">D</a></td><td>上游 <code>SUM(amount)</code> 的结果可增可减</td><td><code>RetractStrategy</code></td><td>RetractableTopNFunction</td><td>16</td></tr>
+    <tr><td><a href="#caseE">E</a></td><td>按处理时间升序排序</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyFirstNFunction</td><td>4</td></tr>
+    <tr><td><a href="#caseF">F</a></td><td>Top-1</td><td><code>AppendFastStrategy</code></td><td>FastTop1Function</td><td>6</td></tr>
+    <tr><td><a href="#caseG">G</a></td><td>上界取自输入列</td><td><code>AppendFastStrategy</code></td><td>AppendOnlyTopNFunction</td><td>7</td></tr>
+  </tbody>
+</table>
+<p class="meta">策略是如何选出来的，见 <a href="2-planner.html#strategy">2.5 策略推断</a>；每个 Function 的处理细节见 <a href="3-runtime.html">3 运行期流程</a>。</p>
+
+<h2 id="caseA">1.5 案例 A：输出序号的 Top-2</h2>
+<p>这是<a href="#semantics">1.1</a> 中的查询。实跑得到的物理计划（含 changelog mode）：</p>
+<!--SNIPPET:changelogplan:caseA_top2_rownum-->
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseA_top2_rownum-->
+<p>计划里有三个要点。<code>Exchange(distribution=[hash[category]])</code> 表示数据先按分区键重分区，同一个品类的记录会落到同一个并行实例上。<code>rankRange=[rankStart=1, rankEnd=2]</code> 是从 <code>WHERE row_num &lt;= 2</code> 提取出的范围。Rank 节点向上游只要求 <code>changelogMode=[I]</code>，即输入可以只有 INSERT；它自己输出 <code>[I, UA, D]</code>。</p>
+<div class="stepper" data-case="caseA"></div>
+<!--DATA:walkthrough-->
+<script id="data-walkthrough" type="application/json">{"caseA":{"function":"AppendOnlyTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12,1]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]]]}]},{"in":["+I",["book","b2",19]],"out":[["-U",["book","b1",12,1]],["+U",["book","b2",19,1]],["+I",["book","b1",12,2]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b3",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b4",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33,1]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]]]}]},{"in":["+I",["fruit","f2",44]],"out":[["-U",["fruit","f1",33,1]],["+U",["fruit","f2",44,1]],["+I",["fruit","f1",33,2]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}]},{"in":["+I",["fruit","f3",22]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}]}]},"caseB":{"function":"AppendOnlyTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]]]}]},{"in":["+I",["book","b2",19]],"out":[["+I",["book","b2",19]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b3",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b4",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]]]}]},{"in":["+I",["fruit","f2",44]],"out":[["+I",["fruit","f2",44]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}]},{"in":["+I",["fruit","f3",22]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}]}]},"caseA2":{"function":"AppendOnlyTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12,1]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]]]}]},{"in":["+I",["book","b3",11]],"out":[["+I",["book","b3",11,2]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]]]}]},{"in":["+I",["book","b2",19]],"out":[["-U",["book","b1",12,1]],["+U",["book","b2",19,1]],["-U",["book","b3",11,2]],["+U",["book","b1",12,2]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b4",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33,1]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]]]}]},{"in":["+I",["fruit","f3",22]],"out":[["+I",["fruit","f3",22,2]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]],[22,["fruit","f3",22]]],"dataState":[[33,[["fruit","f1",33]]],[22,[["fruit","f3",22]]]]}]},{"in":["+I",["fruit","f2",44]],"out":[["-U",["fruit","f1",33,1]],["+U",["fruit","f2",44,1]],["-U",["fruit","f3",22,2]],["+U",["fruit","f1",33,2]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]],[22,["fruit","f3",22]]],"dataState":[[33,[["fruit","f1",33]]],[22,[["fruit","f3",22]]],[44,[["fruit","f2",44]]]]}]}]},"caseB2":{"function":"AppendOnlyTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]]]}]},{"in":["+I",["book","b3",11]],"out":[["+I",["book","b3",11]]],"state":[{"key":"book","buffer":[[12,["book","b1",12]],[11,["book","b3",11]]],"dataState":[[12,[["book","b1",12]]],[11,[["book","b3",11]]]]}]},{"in":["+I",["book","b2",19]],"out":[["-D",["book","b3",11]],["+I",["book","b2",19]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["book","b4",11]],"out":[],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]]]}]},{"in":["+I",["fruit","f3",22]],"out":[["+I",["fruit","f3",22]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[33,["fruit","f1",33]],[22,["fruit","f3",22]]],"dataState":[[33,[["fruit","f1",33]]],[22,[["fruit","f3",22]]]]}]},{"in":["+I",["fruit","f2",44]],"out":[["-D",["fruit","f3",22]],["+I",["fruit","f2",44]]],"state":[{"key":"book","buffer":[[19,["book","b2",19]],[12,["book","b1",12]]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]},{"key":"fruit","buffer":[[44,["fruit","f2",44]],[33,["fruit","f1",33]]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}]}]},"caseC":{"function":"UpdatableTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",1]],"out":[["+I",["book","b1",1,1]]],"state":[{"key":"book","buffer":[[1,["book","b1",1]]],"dataState":[[["book","b1",1],1]]}],"src":["book","b1"]},{"in":["+I",["book","b2",1]],"out":[["+I",["book","b2",1,2]]],"state":[{"key":"book","buffer":[[1,["book","b1",1]],[1,["book","b2",1]]],"dataState":[[["book","b1",1],1],[["book","b2",1],2]]}],"src":["book","b2"]},{"in":["+I",["book","b3",1]],"out":[],"state":[{"key":"book","buffer":[[1,["book","b1",1]],[1,["book","b2",1]]],"dataState":[[["book","b1",1],1],[["book","b2",1],2]]}],"src":["book","b3"]},{"in":["+U",["book","b3",2]],"out":[["-U",["book","b1",1,1]],["+U",["book","b3",2,1]],["-U",["book","b2",1,2]],["+U",["book","b1",1,2]]],"state":[{"key":"book","buffer":[[2,["book","b3",2]],[1,["book","b1",1]],[1,["book","b2",1]]],"dataState":[[["book","b1",1],1],[["book","b2",1],2],[["book","b3",2],1]]}],"src":["book","b3"]},{"in":["+U",["book","b2",2]],"out":[["-U",["book","b1",1,2]],["+U",["book","b2",2,2]]],"state":[{"key":"book","buffer":[[2,["book","b3",2]],[2,["book","b2",2]],[1,["book","b1",1]]],"dataState":[[["book","b1",1],1],[["book","b2",2],2],[["book","b3",2],1]]}],"src":["book","b2"]},{"in":["+U",["book","b3",3]],"out":[["-U",["book","b3",2,1]],["+U",["book","b3",3,1]]],"state":[{"key":"book","buffer":[[3,["book","b3",3]],[2,["book","b2",2]],[1,["book","b1",1]]],"dataState":[[["book","b1",1],1],[["book","b2",2],1],[["book","b3",3],1]]}],"src":["book","b3"]},{"in":["+I",["fruit","f1",1]],"out":[["+I",["fruit","f1",1,1]]],"state":[{"key":"book","buffer":[[3,["book","b3",3]],[2,["book","b2",2]],[1,["book","b1",1]]],"dataState":[[["book","b1",1],1],[["book","b2",2],1],[["book","b3",3],1]]},{"key":"fruit","buffer":[[1,["fruit","f1",1]]],"dataState":[[["fruit","f1",1],1]]}],"src":["fruit","f1"]},{"in":["+I",["fruit","f2",1]],"out":[["+I",["fruit","f2",1,2]]],"state":[{"key":"book","buffer":[[3,["book","b3",3]],[2,["book","b2",2]],[1,["book","b1",1]]],"dataState":[[["book","b1",1],1],[["book","b2",2],1],[["book","b3",3],1]]},{"key":"fruit","buffer":[[1,["fruit","f1",1]],[1,["fruit","f2",1]]],"dataState":[[["fruit","f1",1],1],[["fruit","f2",1],2]]}],"src":["fruit","f2"]},{"in":["+U",["fruit","f1",2]],"out":[["-U",["fruit","f1",1,1]],["+U",["fruit","f1",2,1]]],"state":[{"key":"book","buffer":[[3,["book","b3",3]],[2,["book","b2",2]],[1,["book","b1",1]]],"dataState":[[["book","b1",1],1],[["book","b2",2],1],[["book","b3",3],1]]},{"key":"fruit","buffer":[[2,["fruit","f1",2]],[1,["fruit","f2",1]]],"dataState":[[["fruit","f1",2],1],[["fruit","f2",1],1]]}],"src":["fruit","f1"]}]},"caseD":{"function":"RetractableTopNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12,1]]],"state":[{"key":"book","sortedMap":[[12,1]],"dataState":[[12,[["book","b1",12]]]]}],"src":["book","b1",12]},{"in":["+I",["book","b2",19]],"out":[["-U",["book","b1",12,1]],["+U",["book","b2",19,1]],["+I",["book","b1",12,2]]],"state":[{"key":"book","sortedMap":[[19,1],[12,1]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]]]}],"src":["book","b2",19]},{"in":["+I",["book","b3",11]],"out":[],"state":[{"key":"book","sortedMap":[[19,1],[12,1],[11,1]],"dataState":[[12,[["book","b1",12]]],[19,[["book","b2",19]]],[11,[["book","b3",11]]]]}],"src":["book","b3",11]},{"in":["-U",["book","b1",12]],"out":[["-U",["book","b1",12,2]],["+U",["book","b3",11,2]]],"state":[{"key":"book","sortedMap":[[19,1],[11,1]],"dataState":[[19,[["book","b2",19]]],[11,[["book","b3",11]]]]}],"src":["book","b1",10]},{"in":["+U",["book","b1",22]],"out":[["-U",["book","b2",19,1]],["+U",["book","b1",22,1]],["-U",["book","b3",11,2]],["+U",["book","b2",19,2]]],"state":[{"key":"book","sortedMap":[[22,1],[19,1],[11,1]],"dataState":[[19,[["book","b2",19]]],[11,[["book","b3",11]]],[22,[["book","b1",22]]]]}],"src":["book","b1",10]},{"in":["-U",["book","b2",19]],"out":[["-U",["book","b2",19,2]],["+U",["book","b3",11,2]]],"state":[{"key":"book","sortedMap":[[22,1],[11,1]],"dataState":[[11,[["book","b3",11]]],[22,[["book","b1",22]]]]}],"src":["book","b2",-10]},{"in":["+U",["book","b2",9]],"out":[],"state":[{"key":"book","sortedMap":[[22,1],[11,1],[9,1]],"dataState":[[11,[["book","b3",11]]],[22,[["book","b1",22]]],[9,[["book","b2",9]]]]}],"src":["book","b2",-10]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33,1]]],"state":[{"key":"book","sortedMap":[[22,1],[11,1],[9,1]],"dataState":[[11,[["book","b3",11]]],[22,[["book","b1",22]]],[9,[["book","b2",9]]]]},{"key":"fruit","sortedMap":[[33,1]],"dataState":[[33,[["fruit","f1",33]]]]}],"src":["fruit","f1",33]},{"in":["+I",["fruit","f2",44]],"out":[["-U",["fruit","f1",33,1]],["+U",["fruit","f2",44,1]],["+I",["fruit","f1",33,2]]],"state":[{"key":"book","sortedMap":[[22,1],[11,1],[9,1]],"dataState":[[11,[["book","b3",11]]],[22,[["book","b1",22]]],[9,[["book","b2",9]]]]},{"key":"fruit","sortedMap":[[44,1],[33,1]],"dataState":[[33,[["fruit","f1",33]]],[44,[["fruit","f2",44]]]]}],"src":["fruit","f2",44]}]},"caseF":{"function":"FastTop1Function","rankEnd":1,"steps":[{"in":["+I",["book","b1",12]],"out":[["+I",["book","b1",12,1]]],"state":[{"key":"book","row":["book","b1",12]}]},{"in":["+I",["book","b2",19]],"out":[["-U",["book","b1",12,1]],["+U",["book","b2",19,1]]],"state":[{"key":"book","row":["book","b2",19]}]},{"in":["+I",["book","b3",11]],"out":[],"state":[{"key":"book","row":["book","b2",19]}]},{"in":["+I",["book","b4",11]],"out":[],"state":[{"key":"book","row":["book","b2",19]}]},{"in":["+I",["fruit","f1",33]],"out":[["+I",["fruit","f1",33,1]]],"state":[{"key":"book","row":["book","b2",19]},{"key":"fruit","row":["fruit","f1",33]}]},{"in":["+I",["fruit","f2",44]],"out":[["-U",["fruit","f1",33,1]],["+U",["fruit","f2",44,1]]],"state":[{"key":"book","row":["book","b2",19]},{"key":"fruit","row":["fruit","f2",44]}]},{"in":["+I",["fruit","f3",22]],"out":[],"state":[{"key":"book","row":["book","b2",19]},{"key":"fruit","row":["fruit","f2",44]}]}]},"caseE":{"function":"AppendOnlyFirstNFunction","rankEnd":2,"steps":[{"in":["+I",["book","b1"]],"out":[["+I",["book","b1",1]]],"state":[{"key":"book","count":1}]},{"in":["+I",["book","b2"]],"out":[["+I",["book","b2",2]]],"state":[{"key":"book","count":2}]},{"in":["+I",["book","b3"]],"out":[],"state":[{"key":"book","count":2}]},{"in":["+I",["fruit","f1"]],"out":[["+I",["fruit","f1",1]]],"state":[{"key":"book","count":2},{"key":"fruit","count":1}]},{"in":["+I",["fruit","f2"]],"out":[["+I",["fruit","f2",2]]],"state":[{"key":"book","count":2},{"key":"fruit","count":2}]},{"in":["+I",["fruit","f3"]],"out":[],"state":[{"key":"book","count":2},{"key":"fruit","count":2}]}]}}</script>
+<!--/DATA:walkthrough-->
+<p>下表是同一次推演的静态版本。中列是处理完该行之后，当前分区在算子内部的状态：<code>TopNBuffer</code> 是堆内按排序键有序的缓冲，<code>data-state</code> 是 Flink State 中与之对应的内容。</p>
+<!--SNIPPET:steps:caseA-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12</td><td>TopNBuffer：12→b1；data-state：12→[b1]</td><td><span class="flag k-i">+I</span> book, b1, 12, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2, 19</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="flag k-ub">-U</span> book, b1, 12, 1<br><span class="flag k-ua">+U</span> book, b2, 19, 1<br><span class="flag k-i">+I</span> book, b1, 12, 2</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3, 11</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> book, b4, 11</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f1, 33</td><td>TopNBuffer：33→f1；data-state：33→[f1]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33, 1</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f2, 44</td><td>TopNBuffer：44→f2，33→f1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-ub">-U</span> fruit, f1, 33, 1<br><span class="flag k-ua">+U</span> fruit, f2, 44, 1<br><span class="flag k-i">+I</span> fruit, f1, 33, 2</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f3, 22</td><td>TopNBuffer：44→f2，33→f1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="muted">（无输出）</span></td></tr></tbody></table>
+<!--/SNIPPET:steps:caseA-->
+<p>逐步说明：</p>
+<ol>
+  <li><code>+I[book, b1, 12]</code>：缓冲为空，b1 放入缓冲。缓冲未满，输出 <code>+I[book, b1, 12, 1]</code>。</li>
+  <li><code>+I[book, b2, 19]</code>：19 优于缓冲中最差的 12，b2 进入缓冲并排在第 1 名。原来的第 1 名 b1 退到第 2 名，于是输出 <code>-U[book, b1, 12, 1]</code>、<code>+U[book, b2, 19, 1]</code>，再以 <code>+I[book, b1, 12, 2]</code> 重新输出 b1。</li>
+  <li><code>+I[book, b3, 11]</code>：11 不优于最差的 12，而缓冲里已经有 2 条记录，这条记录被丢弃。状态与输出都没有变化。</li>
+  <li><code>+I[book, b4, 11]</code>：同上，被丢弃。</li>
+  <li>到 7：<code>fruit</code> 分区独立经历同样的过程。f1 先成为第 1 名，f2 到达后成为第 1 名、f1 退到第 2 名，f3 被丢弃。</li>
+</ol>
+<p>Flink 1.19.2 的实际输出与上面的推演逐行一致：</p>
+<!--SNIPPET:output:caseA_top2_rownum-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseA_top2_rownum-->
+<p>输出中的序号列参与组成结果的唯一键：<code>(category, row_num)</code>。在 AppendFast 与 UpdateFast 两种策略下，带序号输出时不会出现 <code>-D</code>：一条记录离开 Top-N 时，它原来占用的序号被另一条记录以 <code>-U</code>、<code>+U</code> 接管（见<a href="#caseA2">案例 A2</a>）。RetractStrategy 下，如果被撤回的记录是 Top-N 中的最后一条，并且状态中没有更差的记录，它会以 <code>-D</code> 输出。</p>
+
+<h2 id="caseB">1.6 案例 B：不输出序号的 Top-2</h2>
+<p>把外层查询中的 <code>row_num</code> 去掉，Rank 节点就不再输出序号列。官方文档把这种写法称为 No Ranking Output Optimization。</p>
+<!--SNIPPET:sql:caseB_top2_no_rownum-->
+<pre class="sql"><code>SELECT category, product, sales
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseB_top2_no_rownum-->
+<!--SNIPPET:changelogplan:caseB_top2_no_rownum-->
+<pre class="plan"><code>Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I])
+   +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseB_top2_no_rownum-->
+<div class="stepper" data-case="caseB"></div>
+<!--SNIPPET:steps:caseB-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12</td><td>TopNBuffer：12→b1；data-state：12→[b1]</td><td><span class="flag k-i">+I</span> book, b1, 12</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2, 19</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="flag k-i">+I</span> book, b2, 19</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3, 11</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> book, b4, 11</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f1, 33</td><td>TopNBuffer：33→f1；data-state：33→[f1]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f2, 44</td><td>TopNBuffer：44→f2，33→f1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f2, 44</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f3, 22</td><td>TopNBuffer：44→f2，33→f1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="muted">（无输出）</span></td></tr></tbody></table>
+<!--/SNIPPET:steps:caseB-->
+<!--SNIPPET:output:caseB_top2_no_rownum-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44</td></tr></tbody></table>
+<!--/SNIPPET:output:caseB_top2_no_rownum-->
+<p>算子内部的状态与案例 A 完全相同，差别只在输出：b2 到达时 b1 仍然在 Top-2 中，内容也没有变化，所以不需要为 b1 输出任何消息，只输出新进入的 b2。输入的 7 条记录里只有 4 条进入 Top-N，因此一共只有 4 条 <code>+I</code>。</p>
+<p>这种写法要求下游能够按业务键更新数据。带序号时结果的唯一键是分区键加序号；不带序号时，唯一键只能来自上游（本例中是 <code>product</code>）。</p>
+
+<h2 id="caseA2">1.7 案例 A2 与 B2：原有记录被挤出 Top-N</h2>
+<p>调整数据的到达顺序，让一条记录先进入 Top-2、随后又被挤出去：book 分区的到达顺序改为 b1（12）、b3（11）、b2（19）、b4（11）。b3 先以第 2 名进入，b2 到达后被挤出。</p>
+<div class="note">
+  <p><b>案例 A2 的推演到第 3 步时，TopNBuffer 里会出现 3 条记录。这是 Flink 原版实现的真实状态，不是推演错误，已用 Flink 原版的 <code>AppendOnlyTopNFunction</code> 类逐步核对。</b>此时 b3 已经被撤回（输出 <code>-U[book, b3, 11, 2]</code>），不再属于 Top-2，推演器用灰色标出。它所在的排序键分组还留在缓冲与状态里：带序号算法在撤回一条记录时已经遍历到了这个分组，而清理只处理尚未遍历到的分组，所以这条记录要等到下一次有记录挤入 Top-N 时才被删除。</p>
+  <p>案例 B2 使用的不带序号算法在溢出时立即删除最后一条记录，缓冲里始终只有 2 条。两种情况下输出的消息都是正确的。</p>
+</div>
+<div class="two">
+  <div>
+    <h4>案例 A2：输出序号</h4>
+    <!--SNIPPET:sql:caseA2_top2_rownum_evict-->
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_evict_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseA2_top2_rownum_evict-->
+    <!--SNIPPET:output:caseA2_top2_rownum_evict-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f3, 22, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f3, 22, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseA2_top2_rownum_evict-->
+  </div>
+  <div>
+    <h4>案例 B2：不输出序号</h4>
+    <!--SNIPPET:sql:caseB2_top2_no_rownum_evict-->
+<pre class="sql"><code>SELECT category, product, sales
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_evict_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseB2_top2_no_rownum_evict-->
+    <!--SNIPPET:output:caseB2_top2_no_rownum_evict-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b3, 11</td></tr><tr><td><span class="flag k-d">-D</span></td><td>book, b3, 11</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 19</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f3, 22</td></tr><tr><td><span class="flag k-d">-D</span></td><td>fruit, f3, 22</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 44</td></tr></tbody></table>
+<!--/SNIPPET:output:caseB2_top2_no_rownum_evict-->
+  </div>
+</div>
+<div class="stepper" data-case="caseA2"></div>
+<div class="stepper" data-case="caseB2"></div>
+<p>两个案例的逐步明细如下，左边输出序号，右边不输出序号：</p>
+<div class="two">
+  <div>
+<!--SNIPPET:steps:caseA2-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12</td><td>TopNBuffer：12→b1；data-state：12→[b1]</td><td><span class="flag k-i">+I</span> book, b1, 12, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b3, 11</td><td>TopNBuffer：12→b1，11→b3；data-state：12→[b1]，11→[b3]</td><td><span class="flag k-i">+I</span> book, b3, 11, 2</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b2, 19</td><td>TopNBuffer：19→b2，12→b1，11→b3（已撤回，待清理）；data-state：12→[b1]，11→[b3]，19→[b2]</td><td><span class="flag k-ub">-U</span> book, b1, 12, 1<br><span class="flag k-ua">+U</span> book, b2, 19, 1<br><span class="flag k-ub">-U</span> book, b3, 11, 2<br><span class="flag k-ua">+U</span> book, b1, 12, 2</td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> book, b4, 11</td><td>TopNBuffer：19→b2，12→b1，11→b3（已撤回，待清理）；data-state：12→[b1]，11→[b3]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f1, 33</td><td>TopNBuffer：33→f1；data-state：33→[f1]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1，11→b3（已撤回，待清理）；data-state：12→[b1]，11→[b3]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33, 1</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f3, 22</td><td>TopNBuffer：33→f1，22→f3；data-state：33→[f1]，22→[f3]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1，11→b3（已撤回，待清理）；data-state：12→[b1]，11→[b3]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f3, 22, 2</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f2, 44</td><td>TopNBuffer：44→f2，33→f1，22→f3（已撤回，待清理）；data-state：33→[f1]，22→[f3]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1，11→b3（已撤回，待清理）；data-state：12→[b1]，11→[b3]，19→[b2]</span></td><td><span class="flag k-ub">-U</span> fruit, f1, 33, 1<br><span class="flag k-ua">+U</span> fruit, f2, 44, 1<br><span class="flag k-ub">-U</span> fruit, f3, 22, 2<br><span class="flag k-ua">+U</span> fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:steps:caseA2-->
+  </div>
+  <div>
+<!--SNIPPET:steps:caseB2-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12</td><td>TopNBuffer：12→b1；data-state：12→[b1]</td><td><span class="flag k-i">+I</span> book, b1, 12</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b3, 11</td><td>TopNBuffer：12→b1，11→b3；data-state：12→[b1]，11→[b3]</td><td><span class="flag k-i">+I</span> book, b3, 11</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b2, 19</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="flag k-d">-D</span> book, b3, 11<br><span class="flag k-i">+I</span> book, b2, 19</td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> book, b4, 11</td><td>TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f1, 33</td><td>TopNBuffer：33→f1；data-state：33→[f1]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f3, 22</td><td>TopNBuffer：33→f1，22→f3；data-state：33→[f1]，22→[f3]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f3, 22</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f2, 44</td><td>TopNBuffer：44→f2，33→f1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：TopNBuffer：19→b2，12→b1；data-state：12→[b1]，19→[b2]</span></td><td><span class="flag k-d">-D</span> fruit, f3, 22<br><span class="flag k-i">+I</span> fruit, f2, 44</td></tr></tbody></table>
+<!--/SNIPPET:steps:caseB2-->
+  </div>
+</div>
+<p>b2 到达时，两种输出方式的区别最明显。输出序号时，b3 原来占着第 2 名，它以 <code>-U[book, b3, 11, 2]</code> 被撤回，第 2 名由 <code>+U[book, b1, 12, 2]</code> 接管。不输出序号时，b3 的离开直接表现为 <code>-D[book, b3, 11]</code>。</p>
+
+<h2 id="caseC">1.8 案例 C：排序字段单调（UpdateFastStrategy）</h2>
+<p>实际业务中 Top-N 的排序字段常常来自聚合，例如“每个商品被点击的次数”。下面的查询先按品类与商品统计点击次数，再取每个品类点击次数最多的两个商品：</p>
+<!--SNIPPET:sql:caseC_updatefast-->
+<pre class="sql"><code>SELECT category, product, cnt, row_num
+FROM (
+  SELECT category, product, cnt,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY cnt DESC) AS row_num
+  FROM (
+    SELECT category, product, COUNT(*) AS cnt
+    FROM clicks_src
+    GROUP BY category, product
+  ) agg
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseC_updatefast-->
+<!--SNIPPET:changelogplan:caseC_updatefast-->
+<pre class="plan"><code>Rank(strategy=[UpdateFastStrategy[0,1]], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[cnt DESC], select=[category, product, cnt, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I,UA])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, COUNT(*) AS cnt], changelogMode=[I,UA])
+      +- Exchange(distribution=[hash[category, product]], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$3*]], fields=[category, product], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseC_updatefast-->
+<p><code>COUNT(*)</code> 只增不减，所以每个商品的点击次数只会上升，它在 Top-N 中的名次只会前移。规划器据此选出了 <code>UpdateFastStrategy[0,1]</code>，括号里是上游的唯一键（<code>category</code>、<code>product</code> 两列的下标）。这个策略对上游的要求是 <code>changelogMode=[I,UA]</code>：一条记录更新时只发新的值，不发更新前的值。</p>
+<p>点击数据的到达顺序是：b1、b2、b3、b3、b2、b3，然后是 f1、f2、f1。聚合算子把它们变成下面推演中的输入。</p>
+<div class="stepper" data-case="caseC"></div>
+<!--SNIPPET:steps:caseC-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 1<br><span class="muted">由输入行 (book, b1) 触发</span></td><td>TopNBuffer：1→b1；data-state：b1→1</td><td><span class="flag k-i">+I</span> book, b1, 1, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2, 1<br><span class="muted">由输入行 (book, b2) 触发</span></td><td>TopNBuffer：1→b1，1→b2；data-state：b1→1，b2→2</td><td><span class="flag k-i">+I</span> book, b2, 1, 2</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3, 1<br><span class="muted">由输入行 (book, b3) 触发</span></td><td>TopNBuffer：1→b1，1→b2；data-state：b1→1，b2→2</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-ua">+U</span> book, b3, 2<br><span class="muted">由输入行 (book, b3) 触发</span></td><td>TopNBuffer：2→b3，1→b1，1→b2（已撤回，待清理）；data-state：b1→1，b2→2，b3→1</td><td><span class="flag k-ub">-U</span> book, b1, 1, 1<br><span class="flag k-ua">+U</span> book, b3, 2, 1<br><span class="flag k-ub">-U</span> book, b2, 1, 2<br><span class="flag k-ua">+U</span> book, b1, 1, 2</td></tr><tr><td>5</td><td><span class="flag k-ua">+U</span> book, b2, 2<br><span class="muted">由输入行 (book, b2) 触发</span></td><td>TopNBuffer：2→b3，2→b2，1→b1（已撤回，待清理）；data-state：b1→1，b2→2，b3→1</td><td><span class="flag k-ub">-U</span> book, b1, 1, 2<br><span class="flag k-ua">+U</span> book, b2, 2, 2</td></tr><tr><td>6</td><td><span class="flag k-ua">+U</span> book, b3, 3<br><span class="muted">由输入行 (book, b3) 触发</span></td><td>TopNBuffer：3→b3，2→b2，1→b1（已撤回，待清理）；data-state：b1→1，b2→1，b3→1</td><td><span class="flag k-ub">-U</span> book, b3, 2, 1<br><span class="flag k-ua">+U</span> book, b3, 3, 1</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f1, 1<br><span class="muted">由输入行 (fruit, f1) 触发</span></td><td>TopNBuffer：1→f1；data-state：f1→1<br><span class="muted">其它分区 book：TopNBuffer：3→b3，2→b2，1→b1（已撤回，待清理）；data-state：b1→1，b2→1，b3→1</span></td><td><span class="flag k-i">+I</span> fruit, f1, 1, 1</td></tr><tr><td>8</td><td><span class="flag k-i">+I</span> fruit, f2, 1<br><span class="muted">由输入行 (fruit, f2) 触发</span></td><td>TopNBuffer：1→f1，1→f2；data-state：f1→1，f2→2<br><span class="muted">其它分区 book：TopNBuffer：3→b3，2→b2，1→b1（已撤回，待清理）；data-state：b1→1，b2→1，b3→1</span></td><td><span class="flag k-i">+I</span> fruit, f2, 1, 2</td></tr><tr><td>9</td><td><span class="flag k-ua">+U</span> fruit, f1, 2<br><span class="muted">由输入行 (fruit, f1) 触发</span></td><td>TopNBuffer：2→f1，1→f2；data-state：f1→1，f2→1<br><span class="muted">其它分区 book：TopNBuffer：3→b3，2→b2，1→b1（已撤回，待清理）；data-state：b1→1，b2→1，b3→1</span></td><td><span class="flag k-ub">-U</span> fruit, f1, 1, 1<br><span class="flag k-ua">+U</span> fruit, f1, 2, 1</td></tr></tbody></table>
+<!--/SNIPPET:steps:caseC-->
+<!--SNIPPET:output:caseC_updatefast-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 1, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 2, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 1, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 1, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 2, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 2, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 3, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 1, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 1, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f1, 2, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseC_updatefast-->
+<p>几个值得注意的步骤：</p>
+<ol>
+  <li>第 3 步，b3 第一次出现时点击次数为 1，与缓冲中最差的记录并列，缓冲已满，b3 被丢弃，也不进入状态。</li>
+  <li>第 4 步，b3 的点击次数变成 2。b3 在第 3 步被丢弃后不在状态里，这条更新被当作新记录处理：b3 进入缓冲并排在第 1 名，b1 退到第 2 名，b2 被挤出 Top-N，以 <code>-U</code> 撤回。</li>
+  <li>第 5 步，b2 的点击次数变成 2。上一步被撤回的 b2 此刻仍留在缓冲里（见<a href="#caseA2">1.7</a> 的说明），所以这条更新按“已在 Top-N 中”的分支处理：排序键从 1 变成 2，b2 移到排序键相同的 b3 之后，名次变为第 2，b1 被撤回。</li>
+  <li>第 6 步，b3 的点击次数变成 3。排序键变优，但名次仍是第 1，所以只输出一对 <code>-U</code>、<code>+U</code>。</li>
+</ol>
+
+<h2 id="caseD">1.9 案例 D：排序字段可增可减（RetractStrategy）</h2>
+<p>把排序字段换成 <code>SUM(amount)</code>。求和的结果可能变大也可能变小，规划器无法保证它单调，于是退回到 <code>RetractStrategy</code>：</p>
+<!--SNIPPET:sql:caseD_retract-->
+<pre class="sql"><code>SELECT category, product, total, row_num
+FROM (
+  SELECT category, product, total,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY total DESC) AS row_num
+  FROM (
+    SELECT category, product, SUM(amount) AS total
+    FROM orders_src
+    GROUP BY category, product
+  ) agg
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseD_retract-->
+<!--SNIPPET:changelogplan:caseD_retract-->
+<pre class="plan"><code>Rank(strategy=[RetractStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[total DESC], select=[category, product, total, w0$o0], changelogMode=[I,UA,D])
++- Exchange(distribution=[hash[category]], changelogMode=[I,UB,UA])
+   +- GroupAggregate(groupBy=[category, product], select=[category, product, SUM(amount) AS total], changelogMode=[I,UB,UA])
+      +- Exchange(distribution=[hash[category, product]], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$4*]], fields=[category, product, amount], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseD_retract-->
+<p>与案例 C 相比有两处变化。聚合算子输出 <code>changelogMode=[I,UB,UA]</code>：记录更新时先发更新前的值，再发更新后的值。Rank 节点需要逐条处理这些消息，所以运行时使用 <code>RetractableTopNFunction</code>。</p>
+<p>订单数据的到达顺序是：(b1, 12)、(b2, 19)、(b3, 11)、(b1, 10)、(b2, -10)，然后是 (f1, 33)、(f2, 44)。一条订单如果属于已有商品，会让聚合算子发出一对更新消息。</p>
+<div class="stepper" data-case="caseD"></div>
+<!--SNIPPET:steps:caseD-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12<br><span class="muted">由输入行 (book, b1, 12) 触发</span></td><td>sorted-map：12→1；data-state：12→[b1]</td><td><span class="flag k-i">+I</span> book, b1, 12, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2, 19<br><span class="muted">由输入行 (book, b2, 19) 触发</span></td><td>sorted-map：19→1，12→1；data-state：12→[b1]，19→[b2]</td><td><span class="flag k-ub">-U</span> book, b1, 12, 1<br><span class="flag k-ua">+U</span> book, b2, 19, 1<br><span class="flag k-i">+I</span> book, b1, 12, 2</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3, 11<br><span class="muted">由输入行 (book, b3, 11) 触发</span></td><td>sorted-map：19→1，12→1，11→1；data-state：12→[b1]，19→[b2]，11→[b3]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-ub">-U</span> book, b1, 12<br><span class="muted">由输入行 (book, b1, 10) 触发</span></td><td>sorted-map：19→1，11→1；data-state：19→[b2]，11→[b3]</td><td><span class="flag k-ub">-U</span> book, b1, 12, 2<br><span class="flag k-ua">+U</span> book, b3, 11, 2</td></tr><tr><td>5</td><td><span class="flag k-ua">+U</span> book, b1, 22<br><span class="muted">由输入行 (book, b1, 10) 触发</span></td><td>sorted-map：22→1，19→1，11→1；data-state：19→[b2]，11→[b3]，22→[b1]</td><td><span class="flag k-ub">-U</span> book, b2, 19, 1<br><span class="flag k-ua">+U</span> book, b1, 22, 1<br><span class="flag k-ub">-U</span> book, b3, 11, 2<br><span class="flag k-ua">+U</span> book, b2, 19, 2</td></tr><tr><td>6</td><td><span class="flag k-ub">-U</span> book, b2, 19<br><span class="muted">由输入行 (book, b2, -10) 触发</span></td><td>sorted-map：22→1，11→1；data-state：11→[b3]，22→[b1]</td><td><span class="flag k-ub">-U</span> book, b2, 19, 2<br><span class="flag k-ua">+U</span> book, b3, 11, 2</td></tr><tr><td>7</td><td><span class="flag k-ua">+U</span> book, b2, 9<br><span class="muted">由输入行 (book, b2, -10) 触发</span></td><td>sorted-map：22→1，11→1，9→1；data-state：11→[b3]，22→[b1]，9→[b2]</td><td><span class="muted">（无输出）</span></td></tr><tr><td>8</td><td><span class="flag k-i">+I</span> fruit, f1, 33<br><span class="muted">由输入行 (fruit, f1, 33) 触发</span></td><td>sorted-map：33→1；data-state：33→[f1]<br><span class="muted">其它分区 book：sorted-map：22→1，11→1，9→1；data-state：11→[b3]，22→[b1]，9→[b2]</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33, 1</td></tr><tr><td>9</td><td><span class="flag k-i">+I</span> fruit, f2, 44<br><span class="muted">由输入行 (fruit, f2, 44) 触发</span></td><td>sorted-map：44→1，33→1；data-state：33→[f1]，44→[f2]<br><span class="muted">其它分区 book：sorted-map：22→1，11→1，9→1；data-state：11→[b3]，22→[b1]，9→[b2]</span></td><td><span class="flag k-ub">-U</span> fruit, f1, 33, 1<br><span class="flag k-ua">+U</span> fruit, f2, 44, 1<br><span class="flag k-i">+I</span> fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:steps:caseD-->
+<!--SNIPPET:output:caseD_retract-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b1, 22, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 2</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b2, 19, 2</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b3, 11, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseD_retract-->
+<p>几个值得注意的步骤：</p>
+<ol>
+  <li>第 3 步，b3 没有进入 Top-2，没有输出，但它被保存在状态里。这是 RetractStrategy 与前两种策略的重要区别：回撤消息可能针对分区内的任意一条记录，所以状态保留分区内的全部记录，不会裁剪。</li>
+  <li>第 4 步与第 5 步来自同一笔订单 (b1, 10)。第 4 步撤回 b1 的旧值 12，b1 离开 Top-2，原本在第 3 名的 b3 顶上来。第 5 步加入 b1 的新值 22，b1 成为第 1 名，其余记录顺延。</li>
+  <li>第 6 步与第 7 步来自订单 (b2, -10)。b2 的求和值从 19 变成 9：撤回旧值后 b3 再次顶上来；新值 9 排在 Top-2 之外，没有输出，但保留在状态中。</li>
+</ol>
+
+<h2 id="caseE">1.10 案例 E：按处理时间取前 N 行</h2>
+<p>按处理时间升序排序时，每个分区最先到达的 N 条记录就是结果，之后的记录永远不可能更优。这种查询仍然会生成 Rank 节点，但运行时使用最简单的 <code>AppendOnlyFirstNFunction</code>，状态里只有一个计数器。</p>
+<!--SNIPPET:sql:caseE_firstn_proctime-->
+<pre class="sql"><code>SELECT category, product, row_num
+FROM (
+  SELECT category, product,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY proctime ASC) AS row_num
+  FROM timed_src
+) t
+WHERE row_num &lt;= 2</code></pre>
+<!--/SNIPPET:sql:caseE_firstn_proctime-->
+<!--SNIPPET:changelogplan:caseE_firstn_proctime-->
+<pre class="plan"><code>Calc(select=[category, product, w0$o0], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[$2 ASC], select=[category, product, $2, w0$o0], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- Calc(select=[category, product, PROCTIME() AS $2], changelogMode=[I])
+         +- TableSourceScan(table=[[*anonymous_datastream_source$5*]], fields=[category, product], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseE_firstn_proctime-->
+<div class="stepper" data-case="caseE"></div>
+<!--SNIPPET:steps:caseE-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1</td><td>已输出行数：1</td><td><span class="flag k-i">+I</span> book, b1, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2</td><td>已输出行数：2</td><td><span class="flag k-i">+I</span> book, b2, 2</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3</td><td>已输出行数：2</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> fruit, f1</td><td>已输出行数：1<br><span class="muted">其它分区 book：已输出行数：2</span></td><td><span class="flag k-i">+I</span> fruit, f1, 1</td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f2</td><td>已输出行数：2<br><span class="muted">其它分区 book：已输出行数：2</span></td><td><span class="flag k-i">+I</span> fruit, f2, 2</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f3</td><td>已输出行数：2<br><span class="muted">其它分区 book：已输出行数：2</span></td><td><span class="muted">（无输出）</span></td></tr></tbody></table>
+<!--/SNIPPET:steps:caseE-->
+<!--SNIPPET:output:caseE_firstn_proctime-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b2, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f2, 2</td></tr></tbody></table>
+<!--/SNIPPET:output:caseE_firstn_proctime-->
+<p class="meta">如果不输出序号，并且只取前 1 行，查询会被 <code>StreamPhysicalDeduplicateRule</code> 改写成去重算子，不再经过 Rank 节点。</p>
+
+<h2 id="caseF">1.11 案例 F：Top-1</h2>
+<p>把过滤条件改成 <code>row_num &lt;= 1</code>。此时序号列的取值恒为 1，规则 <code>ConstantRankNumberColumnRemoveRule</code> 让 Rank 节点不再输出序号列，改由上方的 <code>Calc</code> 填入常量 1：</p>
+<!--SNIPPET:sql:caseF_fast_top1-->
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM sales_src
+) t
+WHERE row_num &lt;= 1</code></pre>
+<!--/SNIPPET:sql:caseF_fast_top1-->
+<!--SNIPPET:changelogplan:caseF_fast_top1-->
+<pre class="plan"><code>Calc(select=[category, product, sales, 1:BIGINT AS w0$o0], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=1], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$1*]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseF_fast_top1-->
+<p>名次范围为 <code>[1, 1]</code> 时，每个分区只需要保存一行，运行时使用 <code>FastTop1Function</code>。</p>
+<div class="stepper" data-case="caseF"></div>
+<!--SNIPPET:steps:caseF-->
+<table class="grid steps"><thead><tr><th>步</th><th>输入</th><th>处理后的分区状态</th><th>输出</th></tr></thead><tbody><tr><td>1</td><td><span class="flag k-i">+I</span> book, b1, 12</td><td>Top-1 行：book, b1, 12</td><td><span class="flag k-i">+I</span> book, b1, 12, 1</td></tr><tr><td>2</td><td><span class="flag k-i">+I</span> book, b2, 19</td><td>Top-1 行：book, b2, 19</td><td><span class="flag k-ub">-U</span> book, b1, 12, 1<br><span class="flag k-ua">+U</span> book, b2, 19, 1</td></tr><tr><td>3</td><td><span class="flag k-i">+I</span> book, b3, 11</td><td>Top-1 行：book, b2, 19</td><td><span class="muted">（无输出）</span></td></tr><tr><td>4</td><td><span class="flag k-i">+I</span> book, b4, 11</td><td>Top-1 行：book, b2, 19</td><td><span class="muted">（无输出）</span></td></tr><tr><td>5</td><td><span class="flag k-i">+I</span> fruit, f1, 33</td><td>Top-1 行：fruit, f1, 33<br><span class="muted">其它分区 book：Top-1 行：book, b2, 19</span></td><td><span class="flag k-i">+I</span> fruit, f1, 33, 1</td></tr><tr><td>6</td><td><span class="flag k-i">+I</span> fruit, f2, 44</td><td>Top-1 行：fruit, f2, 44<br><span class="muted">其它分区 book：Top-1 行：book, b2, 19</span></td><td><span class="flag k-ub">-U</span> fruit, f1, 33, 1<br><span class="flag k-ua">+U</span> fruit, f2, 44, 1</td></tr><tr><td>7</td><td><span class="flag k-i">+I</span> fruit, f3, 22</td><td>Top-1 行：fruit, f2, 44<br><span class="muted">其它分区 book：Top-1 行：book, b2, 19</span></td><td><span class="muted">（无输出）</span></td></tr></tbody></table>
+<!--/SNIPPET:steps:caseF-->
+<!--SNIPPET:output:caseF_fast_top1-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseF_fast_top1-->
+
+<h2 id="caseG">1.12 案例 G：N 来自输入列</h2>
+<p>过滤条件的右值也可以是输入中的列。下面的数据中 book 分区的 <code>max_n</code> 为 2，fruit 分区为 1：</p>
+<!--SNIPPET:sql:caseG_variable_rank_range-->
+<pre class="sql"><code>SELECT category, product, sales, row_num
+FROM (
+  SELECT category, product, sales, max_n,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS row_num
+  FROM limits_src
+) t
+WHERE row_num &lt;= max_n</code></pre>
+<!--/SNIPPET:sql:caseG_variable_rank_range-->
+<!--SNIPPET:changelogplan:caseG_variable_rank_range-->
+<pre class="plan"><code>Calc(select=[category, product, sales, row_num], changelogMode=[I,UA,D])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankEnd=max_n], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, max_n, row_num], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$6*]], fields=[category, product, sales, max_n], changelogMode=[I])</code></pre>
+<!--/SNIPPET:changelogplan:caseG_variable_rank_range-->
+<!--SNIPPET:output:caseG_variable_rank_range-->
+<table class="changelog"><thead><tr><th>标志</th><th>行</th></tr></thead><tbody><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>book, b1, 12, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>book, b2, 19, 1</td></tr><tr><td><span class="flag k-i">+I</span></td><td>book, b1, 12, 2</td></tr><tr><td><span class="flag k-i">+I</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ub">-U</span></td><td>fruit, f1, 33, 1</td></tr><tr><td><span class="flag k-ua">+U</span></td><td>fruit, f2, 44, 1</td></tr></tbody></table>
+<!--/SNIPPET:output:caseG_variable_rank_range-->
+<p>计划中的 <code>rankRange=[rankEnd=max_n]</code> 表示范围的上界是动态的。fruit 分区只保留了第 1 名 f2；f1 先以第 1 名输出，f2 到达后被撤回。</p>
+
+<h2 id="changelog">1.13 读变更流</h2>
+<p>Rank 算子输出的是变更流，四种消息的含义如下：</p>
+<table class="grid">
+  <thead><tr><th>消息</th><th>含义</th><th>在 Rank 算子中出现的情况</th></tr></thead>
+  <tbody>
+    <tr><td><span class="flag k-i">+I</span></td><td>新增一行</td><td>缓冲未满时新记录进入 Top-N</td></tr>
+    <tr><td><span class="flag k-ub">-U</span></td><td>撤回一行的旧值</td><td>记录的内容或序号发生变化</td></tr>
+    <tr><td><span class="flag k-ua">+U</span></td><td>给出一行的新值</td><td>与 <code>-U</code> 成对出现</td></tr>
+    <tr><td><span class="flag k-d">-D</span></td><td>删除一行</td><td>不输出序号时，记录离开 Top-N</td></tr>
+  </tbody>
+</table>
+<p>把变更流折叠成结果集时不需要知道唯一键：<code>+I</code> 与 <code>+U</code> 把一行加入多重集，<code>-U</code> 与 <code>-D</code> 移除一行内容完全相同的记录。推演器底部的“最终结果”就是这样计算出来的。案例 A 的 8 条消息折叠后得到 4 行，正好是两个品类各前两名。</p>
+
+<h2 id="limits">1.14 使用约束</h2>
+<ul>
+  <li>查询必须符合 <a href="#semantics">1.1</a> 的识别模式，否则优化器不会生成 Rank 节点。其它过滤条件只能用 <code>AND</code> 与序号条件连接。</li>
+  <li>Top-N 的结果会不断更新，下游存储必须支持更新。结果表的唯一键应与 Top-N 查询的唯一键保持一致。</li>
+  <li>输出序号会放大写入量。一条记录升到第 1 名时，原来排在它前面的所有记录都要重新写入。通常建议在外层查询中去掉序号列。</li>
+  <li>配置状态 TTL 时要保证它长于分区内数据的最大间隔。状态过期之后，Rank 算子收到的回撤或更新消息会找不到对应记录；运行时默认只打印警告并继续运行，但结果不再正确。</li>
+</ul>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

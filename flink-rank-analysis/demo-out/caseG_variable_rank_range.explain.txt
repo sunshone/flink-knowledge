@@ -1,0 +1,61 @@
+== Abstract Syntax Tree ==
+LogicalProject(category=[$0], product=[$1], sales=[$2], row_num=[$4])
++- LogicalFilter(condition=[<=($4, $3)])
+   +- LogicalProject(category=[$0], product=[$1], sales=[$2], max_n=[$3], row_num=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+      +- LogicalTableScan(table=[[*anonymous_datastream_source$6*]])
+
+== Optimized Physical Plan ==
+Calc(select=[category, product, sales, row_num])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankEnd=max_n], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, max_n, row_num])
+   +- Exchange(distribution=[hash[category]])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$6*]], fields=[category, product, sales, max_n])
+
+== Optimized Execution Plan ==
+Calc(select=[category, product, sales, row_num])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankEnd=max_n], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, max_n, row_num])
+   +- Exchange(distribution=[hash[category]])
+      +- TableSourceScan(table=[[*anonymous_datastream_source$6*]], fields=[category, product, sales, max_n])
+
+== Physical Execution Plan ==
+{
+  "nodes" : [ {
+    "id" : 6,
+    "type" : "Source: Collection Source",
+    "pact" : "Data Source",
+    "contents" : "Source: Collection Source",
+    "parallelism" : 1
+  }, {
+    "id" : 195,
+    "type" : "*anonymous_datastream_source$6*[141]",
+    "pact" : "Operator",
+    "contents" : "[141]:TableSourceScan(table=[[*anonymous_datastream_source$6*]], fields=[category, product, sales, max_n])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 6,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 197,
+    "type" : "Rank[143]",
+    "pact" : "Operator",
+    "contents" : "[143]:Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankEnd=max_n], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, max_n, row_num])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 195,
+      "ship_strategy" : "HASH",
+      "side" : "second"
+    } ]
+  }, {
+    "id" : 198,
+    "type" : "Calc[144]",
+    "pact" : "Operator",
+    "contents" : "[144]:Calc(select=[category, product, sales, row_num])",
+    "parallelism" : 1,
+    "predecessors" : [ {
+      "id" : 197,
+      "ship_strategy" : "FORWARD",
+      "side" : "second"
+    } ]
+  } ]
+}
