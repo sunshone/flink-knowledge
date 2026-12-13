@@ -1,0 +1,1583 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第6章 函数库与注册机制 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第6章 函数库与注册机制 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/functions/（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch06-functions-registry.md">ch06-functions-registry.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="4852" height="1693" viewBox="0 0 4852 1693" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="4852" height="1693" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="898" height="680" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 注册表与注册入口（functions/ + expression/）</text>
+</g>
+<g id="panel-E" class="panel">
+<rect x="26" y="802" width="902" height="478" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="826" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. 聚合/窗口函数注册入口（exec/）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="968" y="92" width="1306" height="1101" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="984" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. UDF 类型推导与适配（core/SimpleFunctionMetadata.h + expression/）</text>
+</g>
+<g id="panel-F" class="panel">
+<rect x="968" y="1223" width="912" height="444" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="984" y="1247" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. GFV 加载链与 gluten 映射（velox4j / gluten）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="2314" y="92" width="832" height="461" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="2330" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">E. 函数签名与绑定（expression/FunctionSignature.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="2314" y="583" width="2512" height="578" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="2330" y="607" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">F. flinksql 命名空间注册（functions/flinksql/registration/）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第6章 函数库与注册机制 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/functions/（基线分支 gluten-20260829）</text>
+<rect x="4092" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4112.0" y1="48.0" x2="4172.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4172,41 4164,54 4180,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4188" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4252.0" y1="48.0" x2="4312.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4252,48 4258,42 4264,48 4258,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="4328" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="4422.0" y1="48.0" x2="4482.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="4482.0,48.0 4471.0,53.0 4471.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="4498" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="4562.0" y1="48.0" x2="4622.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4622.0,48.0 4611.0,53.0 4611.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="4638" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="4728" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="4772" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="registerFunction&lt;Func,TReturn,Args...&gt;">
+<rect x="70" y="152" width="403" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="272" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerFunction&lt;Func,TReturn,Args...&gt;</text>
+<text x="80" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/Registerer.h:44 / :62</text>
+<text x="80" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Func::udf&lt;VectorExec&gt; 或 Func&lt;VectorExec&gt;</text>
+<text x="80" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">-&gt; UDFHolder&lt;func, VectorExec, TReturn, CC, Args...&gt;</text>
+<text x="80" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">-&gt; exec::registerSimpleFunction&lt;holder&gt;</text>
+<text x="80" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">     (aliases, constraints, overwrite)</text>
+</g>
+<g id="n1" class="node" data-node="FunctionRegistry (自由函数)">
+<rect x="499" y="152" width="381" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="152" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="172" width="381" height="8" fill="#dbe7f6"/>
+<text x="690" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FunctionRegistry (自由函数)</text>
+<text x="509" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/FunctionRegistry.h:27-105</text>
+<text x="509" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getFunctionSignatures() : FunctionSignatureMap</text>
+<text x="509" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isDeterministic(name) : optional&lt;bool&gt;</text>
+<text x="509" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveFunction(name, argTypes) : TypePtr</text>
+<text x="509" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveFunctionWithMetadata(name, argTypes)</text>
+<text x="509" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ removeFunction(name)  + clearFunctionRegistry()</text>
+</g>
+<g id="n2" class="node" data-node="SimpleFunctionRegistry">
+<rect x="70" y="354" width="418" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="354" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="374" width="418" height="8" fill="#dbe7f6"/>
+<text x="279" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionRegistry</text>
+<text x="80" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/SimpleFunctionRegistry.h:63</text>
+<text x="80" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFunction&lt;UDF&gt;(aliases, constraints,</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    overwrite)</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveFunction(name, argTypes) : optional&lt;Resolved&gt;</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    逐签名 SignatureBinder::tryBind (:161)</text>
+<text x="80" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getFunctionSignatures(name)</text>
+<text x="80" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">FunctionMap = name -&gt; SignatureMap -&gt;</text>
+<text x="80" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    vector&lt;FunctionEntry&gt;</text>
+</g>
+<g id="n3" class="node" data-node="VectorFunctionEntry">
+<rect x="514" y="354" width="337" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="354" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="374" width="337" height="8" fill="#dbe7f6"/>
+<text x="682" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorFunctionEntry</text>
+<text x="524" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/VectorFunction.h:237</text>
+<text x="524" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ signatures : vector&lt;FunctionSignaturePtr&gt;</text>
+<text x="524" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ factory : VectorFunctionFactory</text>
+<text x="524" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ metadata : VectorFunctionMetadata</text>
+<text x="524" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">入口 registerVectorFunction (:218) /</text>
+<text x="524" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    registerStatefulVectorFunction (:270)</text>
+</g>
+<g id="n4" class="node" data-node="VectorFunctionMetadata">
+<rect x="70" y="607" width="257" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="607" width="257" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="627" width="257" height="8" fill="#dbe7f6"/>
+<text x="198" y="626" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorFunctionMetadata</text>
+<text x="80" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/FunctionMetadata.h:20</text>
+<text x="80" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsFlattening = false</text>
+<text x="80" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ deterministic = true</text>
+<text x="80" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ defaultNullBehavior = true</text>
+<text x="80" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ companionFunction = false</text>
+</g>
+<g id="n5" class="node" data-node="AggregateFunctionEntry">
+<rect x="70" y="862" width="405" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="862" width="405" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="882" width="405" height="8" fill="#dbe7f6"/>
+<text x="272" y="881" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">AggregateFunctionEntry</text>
+<text x="80" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exec/Aggregate.h:570</text>
+<text x="80" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ signatures : vector&lt;AggregateFunctionSignaturePtr&gt;</text>
+<text x="80" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    : FunctionSignature + intermediateType (:200)</text>
+<text x="80" y="959" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ factory : AggregateFunctionFactory</text>
+<text x="80" y="976" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (step, argTypes, resultType, config)</text>
+<text x="80" y="993" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ metadata : AggregateFunctionMetadata</text>
+<text x="80" y="1010" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    { orderSensitive=true, companionFunction=false }</text>
+<text x="80" y="1027" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">入口 exec::registerAggregateFunction(name, ...) exec/</text>
+<text x="80" y="1044" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Aggregate.h:523</text>
+</g>
+<g id="n6" class="node" data-node="WindowFunctionEntry">
+<rect x="501" y="862" width="383" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="501" y="862" width="383" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="501" y="882" width="383" height="8" fill="#dbe7f6"/>
+<text x="692" y="881" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">WindowFunctionEntry</text>
+<text x="511" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exec/WindowFunction.h:182</text>
+<text x="511" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ signatures : vector&lt;FunctionSignaturePtr&gt;</text>
+<text x="511" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ factory : WindowFunctionFactory</text>
+<text x="511" y="959" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (args, resultType, ignoreNulls, pool, ...)</text>
+<text x="511" y="976" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ metadata : WindowFunction::Metadata</text>
+<text x="511" y="993" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">入口 exec::registerWindowFunction(name, ...) exec/</text>
+<text x="511" y="1010" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    WindowFunction.h:171</text>
+</g>
+<g id="n7" class="node note" data-node="阅读提示">
+<rect x="70" y="1115" width="342" height="121" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="398,1115 398,1129 412,1129" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="82" y="1135" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">阅读提示</text>
+<text x="80" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">继承/组合边只在面板内分层；</text>
+<text x="80" y="1178" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">跨面板虚线为依赖，实线为关联。</text>
+<text x="80" y="1195" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">flinksql 与 sparksql/prestosql 共用同一张</text>
+<text x="80" y="1212" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">SimpleFunctionRegistry / VectorFunctionMap，</text>
+<text x="80" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">仅靠函数名与物理签名区分（无命名空间隔离）。</text>
+<rect x="70" y="1115" width="342" height="121" fill="transparent"/>
+</g>
+<g id="n8" class="node" data-node="SimpleFunctionAdapterFactory «interface»">
+<rect x="1042" y="152" width="344" height="104" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1042" y="152" width="344" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1042" y="172" width="344" height="8" fill="#dbe7f6"/>
+<text x="1214" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapterFactory «interface»</text>
+<text x="1052" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/VectorFunction.h:164</text>
+<text x="1052" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createVectorFunction(inputTypes,</text>
+<text x="1052" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    constantInputs, config)</text>
+<text x="1052" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    : unique_ptr&lt;VectorFunction&gt; = 0</text>
+</g>
+<g id="n9" class="node" data-node="ISimpleFunctionMetadata «interface»">
+<rect x="1456" y="152" width="367" height="138" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1456" y="152" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1456" y="172" width="367" height="8" fill="#dbe7f6"/>
+<text x="1639" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ISimpleFunctionMetadata «interface»</text>
+<text x="1466" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">core/SimpleFunctionMetadata.h:380</text>
+<text x="1466" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryResolveReturnType() : TypePtr = 0</text>
+<text x="1466" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getName() / isDeterministic() = 0</text>
+<text x="1466" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ defaultNullBehavior() = 0  + priority() = 0</text>
+<text x="1466" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ signature() : FunctionSignaturePtr = 0</text>
+<text x="1466" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ argPhysicalTypes() / resultPhysicalType() = 0</text>
+</g>
+<g id="n10" class="node" data-node="VectorFunction «abstract»">
+<rect x="1900" y="152" width="293" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1900" y="152" width="293" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1900" y="172" width="293" height="8" fill="#dbe7f6"/>
+<text x="2046" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorFunction «abstract»</text>
+<text x="1910" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/VectorFunction.h:36</text>
+<text x="1910" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ apply(rows, args, outputType,</text>
+<text x="1910" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    context, result) = 0 (:79)</text>
+<text x="1910" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsFlatNoNullsFastPath() (:90)</text>
+<text x="1910" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ensureStringEncodingSetAt() (:97)</text>
+<text x="1910" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getCanonicalName() (:121)</text>
+</g>
+<g id="n11" class="node" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">
+<rect x="1863" y="354" width="367" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1863" y="354" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1863" y="374" width="367" height="8" fill="#dbe7f6"/>
+<text x="2046" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapter&lt;FUNC&gt;</text>
+<text x="1873" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/SimpleFunctionAdapter.h:68</text>
+<text x="1873" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- fn_ : unique_ptr&lt;FUNC&gt;  (即 UDFHolder)</text>
+<text x="1873" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ apply(...) override (:308)</text>
+<text x="1873" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsFlatNoNullsFastPath() override (:439)</text>
+<text x="1873" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">负责解码参数 / 空值过滤 / 写结果向量</text>
+</g>
+<g id="n12" class="node" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">
+<rect x="1441" y="354" width="396" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1441" y="354" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1441" y="374" width="396" height="8" fill="#dbe7f6"/>
+<text x="1639" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</text>
+<text x="1451" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">core/SimpleFunctionMetadata.h:453</text>
+<text x="1451" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- signature_ : FunctionSignaturePtr</text>
+<text x="1451" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- resultPhysicalType_ / argPhysicalTypes_ : TypePtr</text>
+<text x="1451" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- priority_ : uint32_t  (rank*1e6 - concreteCount)</text>
+<text x="1451" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">构造时 analyzeSignatureTypes + buildSignature</text>
+<text x="1451" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (:519-526)</text>
+</g>
+<g id="n13" class="node" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<rect x="1012" y="354" width="403" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="354" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="374" width="403" height="8" fill="#dbe7f6"/>
+<text x="1214" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</text>
+<text x="1022" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/SimpleFunctionAdapter.h:960</text>
+<text x="1022" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ Metadata = UDFHolder::Metadata (:963)</text>
+<text x="1022" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ is_default_null_behavior (:967)</text>
+<text x="1022" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createVectorFunction(...) override (:970)</text>
+<text x="1022" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    -&gt; make_unique&lt;SimpleFunctionAdapter&lt;UDFHolder&gt;&gt;</text>
+</g>
+<g id="n14" class="node" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">
+<rect x="1012" y="556" width="374" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="556" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="576" width="374" height="8" fill="#dbe7f6"/>
+<text x="1199" y="575" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</text>
+<text x="1022" y="602" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">core/SimpleFunctionMetadata.h:657</text>
+<text x="1022" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- instance_ : Fun</text>
+<text x="1022" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ Metadata = SimpleFunctionMetadata&lt;Fun,...&gt;</text>
+<text x="1022" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ exec_resolver&lt;T&gt; = Exec::resolver&lt;T&gt; (:672)</text>
+<text x="1022" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ is_default_null_behavior (:870)</text>
+<text x="1022" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ can_produce_null_output (:875)</text>
+<text x="1022" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ call / callNullable / callAscii / callNullFree</text>
+<text x="1022" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (:933-991)</text>
+</g>
+<g id="n15" class="node" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">
+<rect x="1012" y="792" width="367" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="792" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="812" width="367" height="8" fill="#dbe7f6"/>
+<text x="1196" y="811" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorExec::resolver&lt;T&gt; (detail::resolver)</text>
+<text x="1022" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/UdfTypeResolver.h:190 / :77</text>
+<text x="1022" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ in_type = CppToType&lt;T&gt;::NativeType</text>
+<text x="1022" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ null_free_in_type  + out_type</text>
+<text x="1022" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Varchar -&gt; StringView / StringWriter (:119)</text>
+<text x="1022" y="906" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Array&lt;V&gt; -&gt; ArrayView&lt;V&gt; / ArrayWriter&lt;V&gt; (:98)</text>
+<text x="1022" y="923" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Variadic&lt;T&gt; -&gt; VariadicView&lt;T&gt; (:161)</text>
+</g>
+<g id="n16" class="node" data-node="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;">
+<rect x="1012" y="994" width="301" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="994" width="301" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="1014" width="301" height="8" fill="#dbe7f6"/>
+<text x="1162" y="1013" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;</text>
+<text x="1022" y="1040" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">type/CppToType.h:24 / :27</text>
+<text x="1022" y="1057" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">CppToTypeBase&lt;KIND&gt; : TypeTraits&lt;KIND&gt;</text>
+<text x="1022" y="1074" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">int64_t -&gt; BIGINT   int32_t -&gt; INTEGER</text>
+<text x="1022" y="1091" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">std::string / StringView -&gt; VARCHAR</text>
+<text x="1022" y="1108" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Varchar/Varbinary/Date 特化</text>
+<text x="1022" y="1125" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    type/SimpleFunctionApi.h:255</text>
+</g>
+<g id="n17" class="node" data-node="UDFOutputString «abstract»">
+<rect x="1339" y="994" width="352" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1339" y="994" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1339" y="1014" width="352" height="8" fill="#dbe7f6"/>
+<text x="1515" y="1013" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">UDFOutputString «abstract»</text>
+<text x="1349" y="1040" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/UDFOutputString.h:27</text>
+<text x="1349" y="1057" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- data_ / size_ / capacity_</text>
+<text x="1349" y="1074" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resize(n)  + data()  + size()  + capacity()</text>
+<text x="1349" y="1091" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reserve(n) = 0  (子类实现)</text>
+<text x="1349" y="1108" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ assign&lt;T&gt;(output, string_view) (:60)</text>
+<text x="1349" y="1125" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">StringWriter : UDFOutputString</text>
+<text x="1349" y="1142" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    expression/StringWriter.h:26</text>
+</g>
+<g id="n18" class="node" data-node="velox4j::initForFlink()">
+<rect x="1012" y="1283" width="388" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="1283" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="1303" width="388" height="8" fill="#dbe7f6"/>
+<text x="1206" y="1302" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">velox4j::initForFlink()</text>
+<text x="1022" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">velox4j:src/main/cpp/main/velox4j/init/Init.cc:224</text>
+<text x="1022" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">1. initForSpark()  sparksql/presto 基线 (:232)</text>
+<text x="1022" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">2. functions::flinksql::registerFunctions() (:233)</text>
+<text x="1022" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">preset=FLINK 时由 initialize() 调用 (:250-251)</text>
+</g>
+<g id="n19" class="node" data-node="RexCallConverterFactory">
+<rect x="1426" y="1283" width="410" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1426" y="1283" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1426" y="1303" width="410" height="8" fill="#dbe7f6"/>
+<text x="1631" y="1302" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RexCallConverterFactory</text>
+<text x="1436" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">gluten:gluten-flink/planner/src/main/java/org/apache/</text>
+<text x="1436" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    gluten/</text>
+<text x="1436" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    rexnode/functions/RexCallConverterFactory.java:30</text>
+<text x="1436" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- converters : Map&lt;算子名, List&lt;Builder&gt;&gt; (:39)</text>
+<text x="1436" y="1397" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getConverter(RexCall, ctx) (:207)</text>
+<text x="1436" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">按 isSuitable 过滤，恰一个 converter 才通过</text>
+</g>
+<g id="n20" class="node" data-node="DefaultRexCallConverter">
+<rect x="1012" y="1485" width="359" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="1485" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1012" y="1505" width="359" height="8" fill="#dbe7f6"/>
+<text x="1192" y="1504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DefaultRexCallConverter</text>
+<text x="1022" y="1531" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">gluten:.../rexnode/functions/</text>
+<text x="1022" y="1548" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    BaseRexCallConverters.java:68</text>
+<text x="1022" y="1565" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- functionName : String (velox 侧函数名)</text>
+<text x="1022" y="1582" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isSuitable(RexCall, ctx) (:53)</text>
+<text x="1022" y="1599" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toTypedExpr -&gt; new CallTypedExpr(resultType,</text>
+<text x="1022" y="1616" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    params, functionName) (:90)</text>
+</g>
+<g id="n21" class="node" data-node="FunctionSignature">
+<rect x="2358" y="152" width="388" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="152" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="172" width="388" height="8" fill="#dbe7f6"/>
+<text x="2552" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FunctionSignature</text>
+<text x="2368" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/FunctionSignature.h:110</text>
+<text x="2368" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- variables_ : map&lt;string, SignatureVariable&gt;</text>
+<text x="2368" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- returnType_ : TypeSignature</text>
+<text x="2368" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- argumentTypes_ : vector&lt;TypeSignature&gt;</text>
+<text x="2368" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- constantArguments_ : vector&lt;bool&gt;</text>
+<text x="2368" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- variableArity_ : bool</text>
+<text x="2368" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ returnType() / argumentTypes() / variableArity()</text>
+</g>
+<g id="n22" class="node" data-node="FunctionSignatureBuilder">
+<rect x="2358" y="371" width="403" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="371" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="391" width="403" height="8" fill="#dbe7f6"/>
+<text x="2560" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FunctionSignatureBuilder</text>
+<text x="2368" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/FunctionSignature.h:265</text>
+<text x="2368" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ typeVariable / knownTypeVariable / integerVariable</text>
+<text x="2368" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ returnType(t)  + argumentType(t) (:295-300)</text>
+<text x="2368" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constantArgumentType(t) (:306)</text>
+<text x="2368" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ variableArity() (:315)</text>
+<text x="2368" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ build() : FunctionSignaturePtr (:338)</text>
+</g>
+<g id="n23" class="node" data-node="SignatureBinder">
+<rect x="2787" y="371" width="315" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2787" y="371" width="315" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2787" y="391" width="315" height="8" fill="#dbe7f6"/>
+<text x="2944" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SignatureBinder</text>
+<text x="2797" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">expression/SignatureBinder.h:68</text>
+<text x="2797" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryBind() : bool (:77)</text>
+<text x="2797" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryResolveReturnType() : TypePtr (:80)</text>
+<text x="2797" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- typeVariablesBindings_</text>
+<text x="2797" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- integerVariablesBindings_</text>
+</g>
+<g id="n24" class="node" data-node="flinksql::registerFunctions(prefix)">
+<rect x="2358" y="643" width="339" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="643" width="339" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="663" width="339" height="8" fill="#dbe7f6"/>
+<text x="2528" y="662" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">flinksql::registerFunctions(prefix)</text>
+<text x="2368" y="689" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/flinksql/registration/</text>
+<text x="2368" y="706" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RegistrationFunctions.cpp:20</text>
+<text x="2368" y="723" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">依次调用 7 个族注册函数（prefix 透传）</text>
+<text x="2368" y="740" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">prefix 缺省为空串  RegistrationFunctions.h:23</text>
+<text x="2368" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">语义：同名注册被替换（幂等）</text>
+</g>
+<g id="n25" class="node" data-node="registerArithmeticFunctions(prefix)">
+<rect x="2358" y="828" width="352" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="828" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="848" width="352" height="8" fill="#dbe7f6"/>
+<text x="2534" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerArithmeticFunctions(prefix)</text>
+<text x="2368" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ArithmeticFunctionsRegistration.cpp:48</text>
+<text x="2368" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">abs / negate / floor / ceil / ceiling / round</text>
+<text x="2368" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">decimal floor/ceil 用签名变量约束 (:28-37)</text>
+</g>
+<g id="n26" class="node" data-node="registerHashFunctions(prefix)">
+<rect x="2736" y="828" width="410" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2736" y="828" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2736" y="848" width="410" height="8" fill="#dbe7f6"/>
+<text x="2941" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerHashFunctions(prefix)</text>
+<text x="2746" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">HashFunctionsRegistration.cpp:23</text>
+<text x="2746" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">md5 / sha1 / sha2 / sha224 / sha256 / sha384 / sha512</text>
+<text x="2746" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">sha2 按 int8..int64 长度入参各注册一次</text>
+</g>
+<g id="n27" class="node" data-node="registerLogicalFunctions(prefix)">
+<rect x="3172" y="828" width="367" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3172" y="828" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3172" y="848" width="367" height="8" fill="#dbe7f6"/>
+<text x="3356" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerLogicalFunctions(prefix)</text>
+<text x="3182" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">LogicalFunctionsRegistration.cpp:39</text>
+<text x="3182" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">not (复用 prestosql udf_not, :32)</text>
+<text x="3182" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">is_true / is_false / is_not_true / is_not_false</text>
+</g>
+<g id="n28" class="node" data-node="registerJsonFunctions / registerConditionalFunctions">
+<rect x="3565" y="828" width="443" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3565" y="828" width="443" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3565" y="848" width="443" height="8" fill="#dbe7f6"/>
+<text x="3786" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerJsonFunctions / registerConditionalFunctions</text>
+<text x="3575" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">JsonFunctionsRegistration.cpp:22 /</text>
+<text x="3575" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ConditionalFunctionsRegistration.cpp:22</text>
+<text x="3575" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">json_value : 4 种结果类型重载 (:24-55)</text>
+<text x="3575" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ifnull : 数值 / 字符串 / 日期 / decimal 重载</text>
+</g>
+<g id="n29" class="node" data-node="registerStringFunctions(prefix)">
+<rect x="4034" y="828" width="355" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4034" y="828" width="355" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4034" y="848" width="355" height="8" fill="#dbe7f6"/>
+<text x="4212" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerStringFunctions(prefix)</text>
+<text x="4044" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">StringFunctionsRegistration.cpp:35</text>
+<text x="4044" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">regexp_extract / replace / like : 有状态向量函数</text>
+<text x="4044" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">trim 族 / lpad / rpad / right / from_base64</text>
+</g>
+<g id="n30" class="node" data-node="registerTemporalFunctions(prefix)">
+<rect x="4415" y="828" width="367" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4415" y="828" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4415" y="848" width="367" height="8" fill="#dbe7f6"/>
+<text x="4598" y="847" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerTemporalFunctions(prefix)</text>
+<text x="4425" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">TemporalFunctionsRegistration.cpp:26</text>
+<text x="4425" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">from_unixtime / unix_timestamp / plus / minus /</text>
+<text x="4425" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">multiply / interval_* / current_* / to_date /</text>
+<text x="4425" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">to_timestamp / to_timestamp_ltz / localtime</text>
+</g>
+<g id="n31" class="node" data-node="TrimFunctionBase&lt;T,left,right&gt;">
+<rect x="2358" y="996" width="425" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="996" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2358" y="1016" width="425" height="8" fill="#dbe7f6"/>
+<text x="2570" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TrimFunctionBase&lt;T,left,right&gt;</text>
+<text x="2368" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/flinksql/StringFunctions.h:182</text>
+<text x="2368" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: TrimSpaceFunctionBase + TrimCharsFunctionBase</text>
+<text x="2368" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">TrimFunction / LTrimFunction / RTrimFunction (:195-201)</text>
+<text x="2368" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">TrimRuntimeFunction 族 (:251-257)</text>
+<text x="2368" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ call(out_type&lt;Varchar&gt;&amp;, arg_type&lt;Varchar&gt;&amp;) (:68)</text>
+</g>
+<g id="n32" class="node" data-node="Md5Function">
+<rect x="2809" y="996" width="410" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2809" y="996" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2809" y="1016" width="410" height="8" fill="#dbe7f6"/>
+<text x="3014" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Md5Function</text>
+<text x="2819" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/flinksql/HashFunctions.h:65</text>
+<text x="2819" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_DEFINE_FUNCTION_TYPES(TExec)</text>
+<text x="2819" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ call(out_type&lt;Varchar&gt;&amp;,</text>
+<text x="2819" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">      const arg_type&lt;Varchar&gt;&amp;) (:68)</text>
+<text x="2819" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">-&gt; stringImpl::md5_radix  lib/string/StringImpl.h:272</text>
+</g>
+<g id="n33" class="node" data-node="IsTrueFunction">
+<rect x="3245" y="996" width="354" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3245" y="996" width="354" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3245" y="1016" width="354" height="8" fill="#dbe7f6"/>
+<text x="3422" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">IsTrueFunction</text>
+<text x="3255" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/flinksql/LogicalFunctions.h:32</text>
+<text x="3255" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ void callNullable(out_type&lt;bool&gt;&amp;,</text>
+<text x="3255" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">      const arg_type&lt;bool&gt;* x) (:35)</text>
+<text x="3255" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">定义 callNullable =&gt; defaultNullBehavior=false</text>
+</g>
+<g id="n34" class="node" data-node="FlinkCurrentTimestampFunction">
+<rect x="3625" y="996" width="323" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3625" y="996" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3625" y="1016" width="323" height="8" fill="#dbe7f6"/>
+<text x="3786" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FlinkCurrentTimestampFunction</text>
+<text x="3635" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions/flinksql/TemporalFunctions.h:57</text>
+<text x="3635" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ is_deterministic = false (:60)</text>
+<text x="3635" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ bool call(out_type&lt;Timestamp&gt;&amp;) (:62)</text>
+<text x="3635" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">-&gt; RecordClock::current()  RecordClock.h</text>
+</g>
+<g id="e0" class="edge dep" data-src="registerFunction&lt;Func,TReturn,Args...&gt;" data-dst="SimpleFunctionRegistry" data-label="registerSimpleFunction">
+<polyline points="271.5,273.0 271.5,313.5 195.4,313.5 195.4,354.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="195.4,354.0 190.4,343.0 200.3,343.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="156" y="294" width="156" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="160" y="306" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerSimpleFunction</text>
+</g>
+<g id="e1" class="edge dep" data-src="FunctionRegistry (自由函数)" data-dst="SimpleFunctionRegistry" data-label="resolveSimpleFunction">
+<line x1="689.5" y1="290.0" x2="689.5" y2="330.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="689.5" y1="330.0" x2="279.0" y2="330.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="279.0" y1="330.0" x2="279.0" y2="354.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="279.0,354.0 274.1,343.0 283.9,343.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="490" y="312" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="494" y="325" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">resolveSimpleFunction</text>
+</g>
+<g id="e2" class="edge dep" data-src="FunctionRegistry (自由函数)" data-dst="VectorFunctionEntry" data-label="resolveVectorFunction">
+<line x1="689.5" y1="290.0" x2="689.5" y2="330.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="689.5" y1="330.0" x2="682.5" y2="330.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="682.5" y1="330.0" x2="682.5" y2="354.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="682.5,354.0 677.5,343.0 687.5,343.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="692" y="312" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="696" y="325" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">resolveVectorFunction</text>
+</g>
+<g id="e3" class="edge dep" data-src="VectorFunctionEntry" data-dst="VectorFunctionMetadata" data-label="metadata">
+<polyline points="615.1,492.0 615.1,549.5 198.5,549.5 198.5,607.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="198.5,607.0 193.6,596.0 203.4,596.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="376" y="552" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="380" y="564" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">metadata</text>
+</g>
+<g id="e4" class="edge inh" data-src="VectorFunction «abstract»" data-dst="SimpleFunctionAdapter&lt;FUNC&gt;">
+<polygon points="2046.5,290.0 2038.5,303.0 2054.5,303.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2046.5" y1="303.0" x2="2046.5" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2046.5" y1="330.0" x2="2046.5" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2046.5" y1="330.0" x2="2046.5" y2="354.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e5" class="edge inh" data-src="ISimpleFunctionMetadata «interface»" data-dst="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">
+<polygon points="1639.0,290.0 1631.0,303.0 1647.0,303.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="1639.0" y1="303.0" x2="1639.0" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1639.0" y1="330.0" x2="1639.0" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1639.0" y1="330.0" x2="1639.0" y2="354.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e6" class="edge inh" data-src="SimpleFunctionAdapterFactory «interface»" data-dst="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<polygon points="1213.5,256.0 1205.5,269.0 1221.5,269.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="1213.5" y1="269.0" x2="1213.5" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1213.5" y1="330.0" x2="1213.5" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1213.5" y1="330.0" x2="1213.5" y2="354.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e7" class="edge dep" data-src="SimpleFunctionAdapter&lt;FUNC&gt;" data-dst="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;" data-label="fn_">
+<polyline points="2046.5,475.0 2046.5,515.5 1105.5,515.5 1105.5,556.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1105.5,556.0 1100.5,545.0 1110.5,545.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1562" y="496" width="28" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1566" y="508" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">fn_</text>
+</g>
+<g id="e8" class="edge dep" data-src="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;" data-dst="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;" data-label="Metadata">
+<polyline points="1213.5,475.0 1213.5,515.5 1199.0,515.5 1199.0,556.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1199.0,556.0 1194.0,545.0 1204.0,545.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1220" y="486" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1224" y="499" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">Metadata</text>
+</g>
+<g id="e9" class="edge dep" data-src="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;" data-dst="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;" data-label="using Metadata">
+<polyline points="1292.5,556.0 1292.5,524.0 1559.8,524.0 1559.8,492.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1559.8,492.0 1564.8,503.0 1554.8,503.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1375" y="526" width="102" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1379" y="539" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">using Metadata</text>
+</g>
+<g id="e10" class="edge dep" data-src="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;" data-dst="VectorExec::resolver&lt;T&gt; (detail::resolver)" data-label="Exec = VectorExec">
+<polyline points="1199.0,728.0 1199.0,760.0 1122.1,760.0 1122.1,792.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1122.1,792.0 1117.1,781.0 1127.0,781.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1099" y="740" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1103" y="753" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">Exec = VectorExec</text>
+</g>
+<g id="e11" class="edge dep" data-src="VectorExec::resolver&lt;T&gt; (detail::resolver)" data-dst="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;" data-label="NativeType">
+<line x1="1195.5" y1="930.0" x2="1195.5" y2="970.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="1195.5" y1="970.0" x2="1162.5" y2="970.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="1162.5" y1="970.0" x2="1162.5" y2="994.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1162.5,994.0 1157.5,983.0 1167.5,983.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1185" y="952" width="75" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1189" y="965" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">NativeType</text>
+</g>
+<g id="e12" class="edge dep" data-src="VectorExec::resolver&lt;T&gt; (detail::resolver)" data-dst="UDFOutputString «abstract»" data-label="out_type&lt;Varchar&gt;">
+<line x1="1195.5" y1="930.0" x2="1195.5" y2="970.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="1195.5" y1="970.0" x2="1515.0" y2="970.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="1515.0" y1="970.0" x2="1515.0" y2="994.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1515.0,994.0 1510.0,983.0 1520.0,983.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1361" y="952" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1365" y="965" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">out_type&lt;Varchar&gt;</text>
+</g>
+<g id="e13" class="edge dep" data-src="RexCallConverterFactory" data-dst="DefaultRexCallConverter" data-label="build()">
+<polyline points="1631.0,1421.0 1631.0,1453.0 1191.5,1453.0 1191.5,1485.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1191.5,1485.0 1186.5,1474.0 1196.5,1474.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1384" y="1433" width="55" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1388" y="1446" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">build()</text>
+</g>
+<g id="e14" class="edge dep" data-src="FunctionSignatureBuilder" data-dst="FunctionSignature" data-label="build()">
+<polyline points="2478.9,371.0 2478.9,339.0 2487.3,339.0 2487.3,307.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2487.3,307.0 2492.3,318.0 2482.4,318.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2486" y="346" width="55" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2490" y="359" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">build()</text>
+</g>
+<g id="e15" class="edge dep" data-src="SignatureBinder" data-dst="FunctionSignature" data-label="tryBind 绑定变量">
+<polyline points="2944.5,371.0 2944.5,339.0 2616.7,339.0 2616.7,307.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2616.7,307.0 2621.6,318.0 2611.7,318.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2726" y="319" width="110" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2730" y="332" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">tryBind 绑定变量</text>
+</g>
+<g id="e16" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerArithmeticFunctions(prefix)" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="2534.0" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2534.0" y1="804.0" x2="2534.0" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2534.0,828.0 2529.1,817.0 2538.9,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2537" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2541" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e17" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerHashFunctions(prefix)" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="2941.0" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2941.0" y1="804.0" x2="2941.0" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2941.0,828.0 2936.1,817.0 2945.9,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2740" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2744" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e18" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerLogicalFunctions(prefix)" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="3355.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="3355.5" y1="804.0" x2="3355.5" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3355.5,828.0 3350.6,817.0 3360.4,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2948" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2952" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e19" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerJsonFunctions / registerConditionalFunctions" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="3786.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="3786.5" y1="804.0" x2="3786.5" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3786.5,828.0 3781.6,817.0 3791.4,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3163" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3167" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e20" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerStringFunctions(prefix)" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="4211.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="4211.5" y1="804.0" x2="4211.5" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4211.5,828.0 4206.6,817.0 4216.4,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3376" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3380" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e21" class="edge dep" data-src="flinksql::registerFunctions(prefix)" data-dst="registerTemporalFunctions(prefix)" data-label="prefix">
+<line x1="2527.5" y1="764.0" x2="2527.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2527.5" y1="804.0" x2="4598.5" y2="804.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="4598.5" y1="804.0" x2="4598.5" y2="828.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4598.5,828.0 4593.6,817.0 4603.4,817.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3569" y="786" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3573" y="799" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">prefix</text>
+</g>
+<g id="e22" class="edge dep" data-src="registerStringFunctions(prefix)" data-dst="TrimFunctionBase&lt;T,left,right&gt;" data-label="registerFunction&lt;...&gt;">
+<polyline points="4211.5,915.0 4211.5,955.5 2570.5,955.5 2570.5,996.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2570.5,996.0 2565.6,985.0 2575.4,985.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3645" y="936" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3649" y="948" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunction&lt;...&gt;</text>
+</g>
+<g id="e23" class="edge dep" data-src="registerHashFunctions(prefix)" data-dst="Md5Function" data-label="registerFunction&lt;...&gt;">
+<polyline points="2941.0,915.0 2941.0,969.5 3014.0,969.5 3014.0,996.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3014.0,996.0 3009.1,985.0 3018.9,985.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2903" y="972" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2907" y="984" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunction&lt;...&gt;</text>
+</g>
+<g id="e24" class="edge dep" data-src="registerLogicalFunctions(prefix)" data-dst="IsTrueFunction" data-label="registerFunction&lt;...&gt;">
+<polyline points="3355.5,915.0 3355.5,969.5 3422.0,969.5 3422.0,996.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3422.0,996.0 3417.1,985.0 3426.9,985.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3314" y="972" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3318" y="984" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunction&lt;...&gt;</text>
+</g>
+<g id="e25" class="edge dep" data-src="registerTemporalFunctions(prefix)" data-dst="FlinkCurrentTimestampFunction" data-label="registerFunction&lt;...&gt;">
+<polyline points="4598.5,932.0 4598.5,964.0 3786.5,964.0 3786.5,996.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3786.5,996.0 3781.6,985.0 3791.4,985.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4118" y="966" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4122" y="979" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunction&lt;...&gt;</text>
+</g>
+<g id="e26" class="edge assoc" data-src="SimpleFunctionRegistry" data-dst="SimpleFunctionAdapterFactory «interface»" data-label="factory_ 创建">
+<polyline points="279.0,543.0 279.0,533.0 948.0,533.0 948.0,152.0 1213.5,152.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="1213.5,152.0 1202.5,156.9 1202.5,147.1" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="701" y="513" width="92" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="705" y="526" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">factory_ 创建</text>
+</g>
+<g id="e27" class="edge assoc" data-src="VectorFunctionEntry" data-dst="VectorFunction «abstract»" data-label="factory 创建实例">
+<polyline points="682.5,492.0 682.5,491.0 962.0,491.0 962.0,138.0 2046.5,138.0 2046.5,152.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="2046.5,152.0 2041.5,141.0 2051.4,141.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="1449" y="118" width="110" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1453" y="131" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">factory 创建实例</text>
+</g>
+<g id="e28" class="edge dep" data-src="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;" data-dst="FunctionSignatureBuilder" data-label="buildSignature (:620)">
+<polyline points="1639.0,492.0 1639.0,482.0 2294.0,482.0 2294.0,371.0 2559.5,371.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2559.5,371.0 2548.5,375.9 2548.5,366.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1892" y="484" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1896" y="497" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">buildSignature (:620)</text>
+</g>
+<g id="e29" class="edge dep" data-src="Md5Function" data-dst="VectorExec::resolver&lt;T&gt; (detail::resolver)" data-label="arg_type / out_type">
+<polyline points="3014.0,1117.0 3014.0,1121.0 2294.0,1121.0 2294.0,792.0 1195.5,792.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1195.5,792.0 1206.5,787.0 1206.5,797.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1677" y="772" width="136" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1681" y="785" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">arg_type / out_type</text>
+</g>
+<g id="e30" class="edge dep" data-src="DefaultRexCallConverter" data-dst="FunctionRegistry (自由函数)" data-label="函数名进入 CallTypedExpr">
+<polyline points="1191.5,1623.0 1191.5,1613.0 934.0,1613.0 934.0,152.0 689.5,152.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="689.5,152.0 700.5,147.1 700.5,156.9" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="941" y="1166" width="162" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="945" y="1179" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">函数名进入 CallTypedExpr</text>
+</g>
+<g id="e31" class="edge dep" data-src="velox4j::initForFlink()" data-dst="flinksql::registerFunctions(prefix)" data-label="registerFunctions()">
+<polyline points="1206.0,1387.0 1206.0,1425.0 2308.0,1425.0 2308.0,643.0 2527.5,643.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2527.5,643.0 2516.5,648.0 2516.5,638.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1689" y="1427" width="136" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1693" y="1440" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunctions()</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第6章 函数库与注册机制 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/functions/（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>6 个面板，34 个类/接口/结构/枚举，1 个说明便签，32 条关系</td></tr><tr><th>画布</th><td>4852 × 1693 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 注册表与注册入口（functions/ + expression/）</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="registerFunction&lt;Func,TReturn,Args...&gt;">registerFunction&lt;Func,TReturn,Args...&gt;</a>
+<a class="chip" href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a>
+<a class="chip" href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a>
+<a class="chip" href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a>
+<a class="chip" href="#c-n4" data-node="VectorFunctionMetadata">VectorFunctionMetadata</a>
+</p></div>
+<div class="panel"><h4>B. 聚合/窗口函数注册入口（exec/）</h4><p class="chips">
+<a class="chip" href="#c-n5" data-node="AggregateFunctionEntry">AggregateFunctionEntry</a>
+<a class="chip" href="#c-n6" data-node="WindowFunctionEntry">WindowFunctionEntry</a>
+<a class="chip note" href="#c-n7" data-node="阅读提示">阅读提示</a>
+</p></div>
+<div class="panel"><h4>C. UDF 类型推导与适配（core/SimpleFunctionMetadata.h + expression/）</h4><p class="chips">
+<a class="chip" href="#c-n8" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory</a>
+<a class="chip" href="#c-n9" data-node="ISimpleFunctionMetadata «interface»">ISimpleFunctionMetadata</a>
+<a class="chip" href="#c-n10" data-node="VectorFunction «abstract»">VectorFunction</a>
+<a class="chip" href="#c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a>
+<a class="chip" href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a>
+<a class="chip" href="#c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a>
+<a class="chip" href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a>
+<a class="chip" href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a>
+<a class="chip" href="#c-n16" data-node="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;">CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;</a>
+<a class="chip" href="#c-n17" data-node="UDFOutputString «abstract»">UDFOutputString</a>
+</p></div>
+<div class="panel"><h4>D. GFV 加载链与 gluten 映射（velox4j / gluten）</h4><p class="chips">
+<a class="chip" href="#c-n18" data-node="velox4j::initForFlink()">velox4j::initForFlink()</a>
+<a class="chip" href="#c-n19" data-node="RexCallConverterFactory">RexCallConverterFactory</a>
+<a class="chip" href="#c-n20" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a>
+</p></div>
+<div class="panel"><h4>E. 函数签名与绑定（expression/FunctionSignature.h）</h4><p class="chips">
+<a class="chip" href="#c-n21" data-node="FunctionSignature">FunctionSignature</a>
+<a class="chip" href="#c-n22" data-node="FunctionSignatureBuilder">FunctionSignatureBuilder</a>
+<a class="chip" href="#c-n23" data-node="SignatureBinder">SignatureBinder</a>
+</p></div>
+<div class="panel"><h4>F. flinksql 命名空间注册（functions/flinksql/registration/）</h4><p class="chips">
+<a class="chip" href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a>
+<a class="chip" href="#c-n25" data-node="registerArithmeticFunctions(prefix)">registerArithmeticFunctions(prefix)</a>
+<a class="chip" href="#c-n26" data-node="registerHashFunctions(prefix)">registerHashFunctions(prefix)</a>
+<a class="chip" href="#c-n27" data-node="registerLogicalFunctions(prefix)">registerLogicalFunctions(prefix)</a>
+<a class="chip" href="#c-n28" data-node="registerJsonFunctions / registerConditionalFunctions">registerJsonFunctions / registerConditionalFunctions</a>
+<a class="chip" href="#c-n29" data-node="registerStringFunctions(prefix)">registerStringFunctions(prefix)</a>
+<a class="chip" href="#c-n30" data-node="registerTemporalFunctions(prefix)">registerTemporalFunctions(prefix)</a>
+<a class="chip" href="#c-n31" data-node="TrimFunctionBase&lt;T,left,right&gt;">TrimFunctionBase&lt;T,left,right&gt;</a>
+<a class="chip" href="#c-n32" data-node="Md5Function">Md5Function</a>
+<a class="chip" href="#c-n33" data-node="IsTrueFunction">IsTrueFunction</a>
+<a class="chip" href="#c-n34" data-node="FlinkCurrentTimestampFunction">FlinkCurrentTimestampFunction</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">35 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 注册表与注册入口（functions/ + expression/）</h3>
+<article class="cls" id="c-n0" data-node="registerFunction&lt;Func,TReturn,Args...&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>registerFunction&lt;Func,TReturn,Args...&gt;</h4>
+<pre>functions/Registerer.h:44 / :62
+Func::udf&lt;VectorExec&gt; 或 Func&lt;VectorExec&gt;
+-&gt; UDFHolder&lt;func, VectorExec, TReturn, CC, Args...&gt;
+-&gt; exec::registerSimpleFunction&lt;holder&gt;
+     (aliases, constraints, overwrite)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e0">依赖/创建 <a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“registerSimpleFunction”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="FunctionRegistry (自由函数)">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>FunctionRegistry (自由函数)</h4>
+<pre>functions/FunctionRegistry.h:27-105
++ getFunctionSignatures() : FunctionSignatureMap
++ isDeterministic(name) : optional&lt;bool&gt;
++ resolveFunction(name, argTypes) : TypePtr
++ resolveFunctionWithMetadata(name, argTypes)
++ removeFunction(name)  + clearFunctionRegistry()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e1">依赖/创建 <a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“resolveSimpleFunction”</span></dd>
+<dd data-edge="e2">依赖/创建 <a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a> <span class="lbl">“resolveVectorFunction”</span></dd>
+<dd data-edge="e30">被依赖/创建于 <a href="#c-n20" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a> <span class="lbl">“函数名进入 CallTypedExpr”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="SimpleFunctionRegistry">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SimpleFunctionRegistry</h4>
+<pre>expression/SimpleFunctionRegistry.h:63
+- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;
++ registerFunction&lt;UDF&gt;(aliases, constraints,
+    overwrite)
++ resolveFunction(name, argTypes) : optional&lt;Resolved&gt;
+    逐签名 SignatureBinder::tryBind (:161)
++ getFunctionSignatures(name)
+FunctionMap = name -&gt; SignatureMap -&gt;
+    vector&lt;FunctionEntry&gt;</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e26">关联到 <a href="#c-n8" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a> <span class="lbl">“factory_ 创建”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e0">被依赖/创建于 <a href="#c-n0" data-node="registerFunction&lt;Func,TReturn,Args...&gt;">registerFunction&lt;Func,TReturn,Args...&gt;</a> <span class="lbl">“registerSimpleFunction”</span></dd>
+<dd data-edge="e1">被依赖/创建于 <a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a> <span class="lbl">“resolveSimpleFunction”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="VectorFunctionEntry">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>VectorFunctionEntry</h4>
+<pre>expression/VectorFunction.h:237
++ signatures : vector&lt;FunctionSignaturePtr&gt;
++ factory : VectorFunctionFactory
++ metadata : VectorFunctionMetadata
+入口 registerVectorFunction (:218) /
+    registerStatefulVectorFunction (:270)</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e27">关联到 <a href="#c-n10" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a> <span class="lbl">“factory 创建实例”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e2">被依赖/创建于 <a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a> <span class="lbl">“resolveVectorFunction”</span></dd>
+<dd data-edge="e3">依赖/创建 <a href="#c-n4" data-node="VectorFunctionMetadata">VectorFunctionMetadata</a> <span class="lbl">“metadata”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="VectorFunctionMetadata">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>VectorFunctionMetadata</h4>
+<pre>expression/FunctionMetadata.h:20
++ supportsFlattening = false
++ deterministic = true
++ defaultNullBehavior = true
++ companionFunction = false</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e3">被依赖/创建于 <a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a> <span class="lbl">“metadata”</span></dd>
+</dl>
+</article>
+<h3 class="group">B. 聚合/窗口函数注册入口（exec/）</h3>
+<article class="cls" id="c-n5" data-node="AggregateFunctionEntry">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>AggregateFunctionEntry</h4>
+<pre>exec/Aggregate.h:570
++ signatures : vector&lt;AggregateFunctionSignaturePtr&gt;
+    : FunctionSignature + intermediateType (:200)
++ factory : AggregateFunctionFactory
+    (step, argTypes, resultType, config)
++ metadata : AggregateFunctionMetadata
+    { orderSensitive=true, companionFunction=false }
+入口 exec::registerAggregateFunction(name, ...) exec/
+    Aggregate.h:523</pre>
+</article>
+<article class="cls" id="c-n6" data-node="WindowFunctionEntry">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>WindowFunctionEntry</h4>
+<pre>exec/WindowFunction.h:182
++ signatures : vector&lt;FunctionSignaturePtr&gt;
++ factory : WindowFunctionFactory
+    (args, resultType, ignoreNulls, pool, ...)
++ metadata : WindowFunction::Metadata
+入口 exec::registerWindowFunction(name, ...) exec/
+    WindowFunction.h:171</pre>
+</article>
+<article class="cls note" id="c-n7" data-node="阅读提示">
+<header><span class="tag">说明</span><span class="where">面板 B</span></header>
+<h4>阅读提示</h4>
+<pre>继承/组合边只在面板内分层；
+跨面板虚线为依赖，实线为关联。
+flinksql 与 sparksql/prestosql 共用同一张
+SimpleFunctionRegistry / VectorFunctionMap，
+仅靠函数名与物理签名区分（无命名空间隔离）。</pre>
+</article>
+<h3 class="group">C. UDF 类型推导与适配（core/SimpleFunctionMetadata.h + expression/）</h3>
+<article class="cls" id="c-n8" data-node="SimpleFunctionAdapterFactory «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapterFactory</h4>
+<pre>expression/VectorFunction.h:164
++ createVectorFunction(inputTypes,
+    constantInputs, config)
+    : unique_ptr&lt;VectorFunction&gt; = 0</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e6">子类 <a href="#c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></dd>
+<dt>关联</dt>
+<dd data-edge="e26">被关联于 <a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“factory_ 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="ISimpleFunctionMetadata «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 C</span></header>
+<h4>ISimpleFunctionMetadata</h4>
+<pre>core/SimpleFunctionMetadata.h:380
++ tryResolveReturnType() : TypePtr = 0
++ getName() / isDeterministic() = 0
++ defaultNullBehavior() = 0  + priority() = 0
++ signature() : FunctionSignaturePtr = 0
++ argPhysicalTypes() / resultPhysicalType() = 0</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">子类 <a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="VectorFunction «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 C</span></header>
+<h4>VectorFunction</h4>
+<pre>expression/VectorFunction.h:36
++ apply(rows, args, outputType,
+    context, result) = 0 (:79)
++ supportsFlatNoNullsFastPath() (:90)
++ ensureStringEncodingSetAt() (:97)
++ getCanonicalName() (:121)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">子类 <a href="#c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></dd>
+<dt>关联</dt>
+<dd data-edge="e27">被关联于 <a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a> <span class="lbl">“factory 创建实例”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</h4>
+<pre>expression/SimpleFunctionAdapter.h:960
++ Metadata = UDFHolder::Metadata (:963)
++ is_default_null_behavior (:967)
++ createVectorFunction(...) override (:970)
+    -&gt; make_unique&lt;SimpleFunctionAdapter&lt;UDFHolder&gt;&gt;</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e6">父类 <a href="#c-n8" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e8">依赖/创建 <a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a> <span class="lbl">“Metadata”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</h4>
+<pre>core/SimpleFunctionMetadata.h:453
+- signature_ : FunctionSignaturePtr
+- resultPhysicalType_ / argPhysicalTypes_ : TypePtr
+- priority_ : uint32_t  (rank*1e6 - concreteCount)
+构造时 analyzeSignatureTypes + buildSignature
+    (:519-526)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">父类 <a href="#c-n9" data-node="ISimpleFunctionMetadata «interface»">ISimpleFunctionMetadata «interface»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e9">被依赖/创建于 <a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a> <span class="lbl">“using Metadata”</span></dd>
+<dd data-edge="e28">依赖/创建 <a href="#c-n22" data-node="FunctionSignatureBuilder">FunctionSignatureBuilder</a> <span class="lbl">“buildSignature (:620)”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapter&lt;FUNC&gt;</h4>
+<pre>expression/SimpleFunctionAdapter.h:68
+- fn_ : unique_ptr&lt;FUNC&gt;  (即 UDFHolder)
++ apply(...) override (:308)
++ supportsFlatNoNullsFastPath() override (:439)
+负责解码参数 / 空值过滤 / 写结果向量</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">父类 <a href="#c-n10" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e7">依赖/创建 <a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a> <span class="lbl">“fn_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</h4>
+<pre>core/SimpleFunctionMetadata.h:657
+- instance_ : Fun
++ Metadata = SimpleFunctionMetadata&lt;Fun,...&gt;
++ exec_resolver&lt;T&gt; = Exec::resolver&lt;T&gt; (:672)
++ is_default_null_behavior (:870)
++ can_produce_null_output (:875)
++ call / callNullable / callAscii / callNullFree
+    (:933-991)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e7">被依赖/创建于 <a href="#c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a> <span class="lbl">“fn_”</span></dd>
+<dd data-edge="e8">被依赖/创建于 <a href="#c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a> <span class="lbl">“Metadata”</span></dd>
+<dd data-edge="e9">依赖/创建 <a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a> <span class="lbl">“using Metadata”</span></dd>
+<dd data-edge="e10">依赖/创建 <a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a> <span class="lbl">“Exec = VectorExec”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>VectorExec::resolver&lt;T&gt; (detail::resolver)</h4>
+<pre>expression/UdfTypeResolver.h:190 / :77
++ in_type = CppToType&lt;T&gt;::NativeType
++ null_free_in_type  + out_type
+Varchar -&gt; StringView / StringWriter (:119)
+Array&lt;V&gt; -&gt; ArrayView&lt;V&gt; / ArrayWriter&lt;V&gt; (:98)
+Variadic&lt;T&gt; -&gt; VariadicView&lt;T&gt; (:161)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e10">被依赖/创建于 <a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a> <span class="lbl">“Exec = VectorExec”</span></dd>
+<dd data-edge="e11">依赖/创建 <a href="#c-n16" data-node="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;">CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;</a> <span class="lbl">“NativeType”</span></dd>
+<dd data-edge="e12">依赖/创建 <a href="#c-n17" data-node="UDFOutputString «abstract»">UDFOutputString «abstract»</a> <span class="lbl">“out_type&lt;Varchar&gt;”</span></dd>
+<dd data-edge="e29">被依赖/创建于 <a href="#c-n32" data-node="Md5Function">Md5Function</a> <span class="lbl">“arg_type / out_type”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n16" data-node="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;</h4>
+<pre>type/CppToType.h:24 / :27
+CppToTypeBase&lt;KIND&gt; : TypeTraits&lt;KIND&gt;
+int64_t -&gt; BIGINT   int32_t -&gt; INTEGER
+std::string / StringView -&gt; VARCHAR
+Varchar/Varbinary/Date 特化
+    type/SimpleFunctionApi.h:255</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e11">被依赖/创建于 <a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a> <span class="lbl">“NativeType”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="UDFOutputString «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 C</span></header>
+<h4>UDFOutputString</h4>
+<pre>functions/UDFOutputString.h:27
+- data_ / size_ / capacity_
++ resize(n)  + data()  + size()  + capacity()
++ reserve(n) = 0  (子类实现)
++ assign&lt;T&gt;(output, string_view) (:60)
+StringWriter : UDFOutputString
+    expression/StringWriter.h:26</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e12">被依赖/创建于 <a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a> <span class="lbl">“out_type&lt;Varchar&gt;”</span></dd>
+</dl>
+</article>
+<h3 class="group">D. GFV 加载链与 gluten 映射（velox4j / gluten）</h3>
+<article class="cls" id="c-n18" data-node="velox4j::initForFlink()">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>velox4j::initForFlink()</h4>
+<pre>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224
+1. initForSpark()  sparksql/presto 基线 (:232)
+2. functions::flinksql::registerFunctions() (:233)
+preset=FLINK 时由 initialize() 调用 (:250-251)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e31">依赖/创建 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“registerFunctions()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="RexCallConverterFactory">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>RexCallConverterFactory</h4>
+<pre>gluten:gluten-flink/planner/src/main/java/org/apache/
+    gluten/
+    rexnode/functions/RexCallConverterFactory.java:30
+- converters : Map&lt;算子名, List&lt;Builder&gt;&gt; (:39)
++ getConverter(RexCall, ctx) (:207)
+按 isSuitable 过滤，恰一个 converter 才通过</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e13">依赖/创建 <a href="#c-n20" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a> <span class="lbl">“build()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="DefaultRexCallConverter">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>DefaultRexCallConverter</h4>
+<pre>gluten:.../rexnode/functions/
+    BaseRexCallConverters.java:68
+- functionName : String (velox 侧函数名)
++ isSuitable(RexCall, ctx) (:53)
++ toTypedExpr -&gt; new CallTypedExpr(resultType,
+    params, functionName) (:90)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e13">被依赖/创建于 <a href="#c-n19" data-node="RexCallConverterFactory">RexCallConverterFactory</a> <span class="lbl">“build()”</span></dd>
+<dd data-edge="e30">依赖/创建 <a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a> <span class="lbl">“函数名进入 CallTypedExpr”</span></dd>
+</dl>
+</article>
+<h3 class="group">E. 函数签名与绑定（expression/FunctionSignature.h）</h3>
+<article class="cls" id="c-n21" data-node="FunctionSignature">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>FunctionSignature</h4>
+<pre>expression/FunctionSignature.h:110
+- variables_ : map&lt;string, SignatureVariable&gt;
+- returnType_ : TypeSignature
+- argumentTypes_ : vector&lt;TypeSignature&gt;
+- constantArguments_ : vector&lt;bool&gt;
+- variableArity_ : bool
++ returnType() / argumentTypes() / variableArity()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e14">被依赖/创建于 <a href="#c-n22" data-node="FunctionSignatureBuilder">FunctionSignatureBuilder</a> <span class="lbl">“build()”</span></dd>
+<dd data-edge="e15">被依赖/创建于 <a href="#c-n23" data-node="SignatureBinder">SignatureBinder</a> <span class="lbl">“tryBind 绑定变量”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="FunctionSignatureBuilder">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>FunctionSignatureBuilder</h4>
+<pre>expression/FunctionSignature.h:265
++ typeVariable / knownTypeVariable / integerVariable
++ returnType(t)  + argumentType(t) (:295-300)
++ constantArgumentType(t) (:306)
++ variableArity() (:315)
++ build() : FunctionSignaturePtr (:338)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e14">依赖/创建 <a href="#c-n21" data-node="FunctionSignature">FunctionSignature</a> <span class="lbl">“build()”</span></dd>
+<dd data-edge="e28">被依赖/创建于 <a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a> <span class="lbl">“buildSignature (:620)”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="SignatureBinder">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>SignatureBinder</h4>
+<pre>expression/SignatureBinder.h:68
++ tryBind() : bool (:77)
++ tryResolveReturnType() : TypePtr (:80)
+- typeVariablesBindings_
+- integerVariablesBindings_</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e15">依赖/创建 <a href="#c-n21" data-node="FunctionSignature">FunctionSignature</a> <span class="lbl">“tryBind 绑定变量”</span></dd>
+</dl>
+</article>
+<h3 class="group">F. flinksql 命名空间注册（functions/flinksql/registration/）</h3>
+<article class="cls" id="c-n24" data-node="flinksql::registerFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>flinksql::registerFunctions(prefix)</h4>
+<pre>functions/flinksql/registration/
+    RegistrationFunctions.cpp:20
+依次调用 7 个族注册函数（prefix 透传）
+prefix 缺省为空串  RegistrationFunctions.h:23
+语义：同名注册被替换（幂等）</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e16">依赖/创建 <a href="#c-n25" data-node="registerArithmeticFunctions(prefix)">registerArithmeticFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e17">依赖/创建 <a href="#c-n26" data-node="registerHashFunctions(prefix)">registerHashFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e18">依赖/创建 <a href="#c-n27" data-node="registerLogicalFunctions(prefix)">registerLogicalFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e19">依赖/创建 <a href="#c-n28" data-node="registerJsonFunctions / registerConditionalFunctions">registerJsonFunctions / registerConditionalFunctions</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e20">依赖/创建 <a href="#c-n29" data-node="registerStringFunctions(prefix)">registerStringFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e21">依赖/创建 <a href="#c-n30" data-node="registerTemporalFunctions(prefix)">registerTemporalFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e31">被依赖/创建于 <a href="#c-n18" data-node="velox4j::initForFlink()">velox4j::initForFlink()</a> <span class="lbl">“registerFunctions()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="registerArithmeticFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerArithmeticFunctions(prefix)</h4>
+<pre>ArithmeticFunctionsRegistration.cpp:48
+abs / negate / floor / ceil / ceiling / round
+decimal floor/ceil 用签名变量约束 (:28-37)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e16">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="registerHashFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerHashFunctions(prefix)</h4>
+<pre>HashFunctionsRegistration.cpp:23
+md5 / sha1 / sha2 / sha224 / sha256 / sha384 / sha512
+sha2 按 int8..int64 长度入参各注册一次</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e17">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e23">依赖/创建 <a href="#c-n32" data-node="Md5Function">Md5Function</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="registerLogicalFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerLogicalFunctions(prefix)</h4>
+<pre>LogicalFunctionsRegistration.cpp:39
+not (复用 prestosql udf_not, :32)
+is_true / is_false / is_not_true / is_not_false</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e18">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e24">依赖/创建 <a href="#c-n33" data-node="IsTrueFunction">IsTrueFunction</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="registerJsonFunctions / registerConditionalFunctions">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerJsonFunctions / registerConditionalFunctions</h4>
+<pre>JsonFunctionsRegistration.cpp:22 /
+    ConditionalFunctionsRegistration.cpp:22
+json_value : 4 种结果类型重载 (:24-55)
+ifnull : 数值 / 字符串 / 日期 / decimal 重载</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e19">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="registerStringFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerStringFunctions(prefix)</h4>
+<pre>StringFunctionsRegistration.cpp:35
+regexp_extract / replace / like : 有状态向量函数
+trim 族 / lpad / rpad / right / from_base64</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e20">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e22">依赖/创建 <a href="#c-n31" data-node="TrimFunctionBase&lt;T,left,right&gt;">TrimFunctionBase&lt;T,left,right&gt;</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n30" data-node="registerTemporalFunctions(prefix)">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>registerTemporalFunctions(prefix)</h4>
+<pre>TemporalFunctionsRegistration.cpp:26
+from_unixtime / unix_timestamp / plus / minus /
+multiply / interval_* / current_* / to_date /
+to_timestamp / to_timestamp_ltz / localtime</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e21">被依赖/创建于 <a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a> <span class="lbl">“prefix”</span></dd>
+<dd data-edge="e25">依赖/创建 <a href="#c-n34" data-node="FlinkCurrentTimestampFunction">FlinkCurrentTimestampFunction</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n31" data-node="TrimFunctionBase&lt;T,left,right&gt;">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>TrimFunctionBase&lt;T,left,right&gt;</h4>
+<pre>functions/flinksql/StringFunctions.h:182
+: TrimSpaceFunctionBase + TrimCharsFunctionBase
+TrimFunction / LTrimFunction / RTrimFunction (:195-201)
+TrimRuntimeFunction 族 (:251-257)
++ call(out_type&lt;Varchar&gt;&amp;, arg_type&lt;Varchar&gt;&amp;) (:68)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e22">被依赖/创建于 <a href="#c-n29" data-node="registerStringFunctions(prefix)">registerStringFunctions(prefix)</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="Md5Function">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>Md5Function</h4>
+<pre>functions/flinksql/HashFunctions.h:65
+VELOX_DEFINE_FUNCTION_TYPES(TExec)
++ call(out_type&lt;Varchar&gt;&amp;,
+      const arg_type&lt;Varchar&gt;&amp;) (:68)
+-&gt; stringImpl::md5_radix  lib/string/StringImpl.h:272</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">被依赖/创建于 <a href="#c-n26" data-node="registerHashFunctions(prefix)">registerHashFunctions(prefix)</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+<dd data-edge="e29">依赖/创建 <a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a> <span class="lbl">“arg_type / out_type”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n33" data-node="IsTrueFunction">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>IsTrueFunction</h4>
+<pre>functions/flinksql/LogicalFunctions.h:32
++ void callNullable(out_type&lt;bool&gt;&amp;,
+      const arg_type&lt;bool&gt;* x) (:35)
+定义 callNullable =&gt; defaultNullBehavior=false</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e24">被依赖/创建于 <a href="#c-n27" data-node="registerLogicalFunctions(prefix)">registerLogicalFunctions(prefix)</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n34" data-node="FlinkCurrentTimestampFunction">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>FlinkCurrentTimestampFunction</h4>
+<pre>functions/flinksql/TemporalFunctions.h:57
++ is_deterministic = false (:60)
++ bool call(out_type&lt;Timestamp&gt;&amp;) (:62)
+-&gt; RecordClock::current()  RecordClock.h</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e25">被依赖/创建于 <a href="#c-n30" data-node="registerTemporalFunctions(prefix)">registerTemporalFunctions(prefix)</a> <span class="lbl">“registerFunction&lt;...&gt;”</span></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">32 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="registerFunction&lt;Func,TReturn,Args...&gt;">registerFunction&lt;Func,TReturn,Args...&gt;</a></td><td><a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td>registerSimpleFunction</td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a></td><td><a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td>resolveSimpleFunction</td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a></td><td><a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a></td><td>resolveVectorFunction</td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a></td><td><a href="#c-n4" data-node="VectorFunctionMetadata">VectorFunctionMetadata</a></td><td>metadata</td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n10" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></td><td><a href="#c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n9" data-node="ISimpleFunctionMetadata «interface»">ISimpleFunctionMetadata «interface»</a></td><td><a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n8" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></td><td><a href="#c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n11" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></td><td><a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a></td><td>fn_</td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n13" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></td><td><a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a></td><td>Metadata</td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a></td><td><a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a></td><td>using Metadata</td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n14" data-node="UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;">UDFHolder&lt;Fun,Exec,TReturn,CC,Args...&gt;</a></td><td><a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a></td><td>Exec = VectorExec</td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a></td><td><a href="#c-n16" data-node="CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;">CppToType&lt;T&gt; / CppToTypeBase&lt;KIND&gt;</a></td><td>NativeType</td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a></td><td><a href="#c-n17" data-node="UDFOutputString «abstract»">UDFOutputString «abstract»</a></td><td>out_type&lt;Varchar&gt;</td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n19" data-node="RexCallConverterFactory">RexCallConverterFactory</a></td><td><a href="#c-n20" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a></td><td>build()</td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n22" data-node="FunctionSignatureBuilder">FunctionSignatureBuilder</a></td><td><a href="#c-n21" data-node="FunctionSignature">FunctionSignature</a></td><td>build()</td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n23" data-node="SignatureBinder">SignatureBinder</a></td><td><a href="#c-n21" data-node="FunctionSignature">FunctionSignature</a></td><td>tryBind 绑定变量</td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n25" data-node="registerArithmeticFunctions(prefix)">registerArithmeticFunctions(prefix)</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n26" data-node="registerHashFunctions(prefix)">registerHashFunctions(prefix)</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n27" data-node="registerLogicalFunctions(prefix)">registerLogicalFunctions(prefix)</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n28" data-node="registerJsonFunctions / registerConditionalFunctions">registerJsonFunctions / registerConditionalFunctions</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n29" data-node="registerStringFunctions(prefix)">registerStringFunctions(prefix)</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td><a href="#c-n30" data-node="registerTemporalFunctions(prefix)">registerTemporalFunctions(prefix)</a></td><td>prefix</td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n29" data-node="registerStringFunctions(prefix)">registerStringFunctions(prefix)</a></td><td><a href="#c-n31" data-node="TrimFunctionBase&lt;T,left,right&gt;">TrimFunctionBase&lt;T,left,right&gt;</a></td><td>registerFunction&lt;...&gt;</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n26" data-node="registerHashFunctions(prefix)">registerHashFunctions(prefix)</a></td><td><a href="#c-n32" data-node="Md5Function">Md5Function</a></td><td>registerFunction&lt;...&gt;</td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n27" data-node="registerLogicalFunctions(prefix)">registerLogicalFunctions(prefix)</a></td><td><a href="#c-n33" data-node="IsTrueFunction">IsTrueFunction</a></td><td>registerFunction&lt;...&gt;</td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n30" data-node="registerTemporalFunctions(prefix)">registerTemporalFunctions(prefix)</a></td><td><a href="#c-n34" data-node="FlinkCurrentTimestampFunction">FlinkCurrentTimestampFunction</a></td><td>registerFunction&lt;...&gt;</td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n2" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td><a href="#c-n8" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></td><td>factory_ 创建</td></tr>
+<tr class="edge-row" data-edge="e27"><td>28</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n3" data-node="VectorFunctionEntry">VectorFunctionEntry</a></td><td><a href="#c-n10" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></td><td>factory 创建实例</td></tr>
+<tr class="edge-row" data-edge="e28"><td>29</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n12" data-node="SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;">SimpleFunctionMetadata&lt;Fun,TReturn,CC,Args...&gt;</a></td><td><a href="#c-n22" data-node="FunctionSignatureBuilder">FunctionSignatureBuilder</a></td><td>buildSignature (:620)</td></tr>
+<tr class="edge-row" data-edge="e29"><td>30</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n32" data-node="Md5Function">Md5Function</a></td><td><a href="#c-n15" data-node="VectorExec::resolver&lt;T&gt; (detail::resolver)">VectorExec::resolver&lt;T&gt; (detail::resolver)</a></td><td>arg_type / out_type</td></tr>
+<tr class="edge-row" data-edge="e30"><td>31</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a></td><td><a href="#c-n1" data-node="FunctionRegistry (自由函数)">FunctionRegistry (自由函数)</a></td><td>函数名进入 CallTypedExpr</td></tr>
+<tr class="edge-row" data-edge="e31"><td>32</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n18" data-node="velox4j::initForFlink()">velox4j::initForFlink()</a></td><td><a href="#c-n24" data-node="flinksql::registerFunctions(prefix)">flinksql::registerFunctions(prefix)</a></td><td>registerFunctions()</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 4852.0, "H": 1693, "panels": [{"name": "A", "letter": "A", "title": "A. 注册表与注册入口（functions/ + expression/）", "rect": [26, 92, 898, 680]}, {"name": "E", "letter": "B", "title": "B. 聚合/窗口函数注册入口（exec/）", "rect": [26, 802, 902, 478]}, {"name": "B", "letter": "C", "title": "C. UDF 类型推导与适配（core/SimpleFunctionMetadata.h + expression/）", "rect": [968, 92, 1306.0, 1101]}, {"name": "F", "letter": "D", "title": "D. GFV 加载链与 gluten 映射（velox4j / gluten）", "rect": [968, 1223, 912, 444]}, {"name": "C", "letter": "E", "title": "E. 函数签名与绑定（expression/FunctionSignature.h）", "rect": [2314.0, 92, 832, 461]}, {"name": "D", "letter": "F", "title": "F. flinksql 命名空间注册（functions/flinksql/registration/）", "rect": [2314.0, 583, 2512, 578]}], "nodes": [{"id": "n0", "name": "registerFunction<Func,TReturn,Args...>", "title": "registerFunction<Func,TReturn,Args...>", "st": [], "kind": "class", "panel": "A", "lines": ["functions/Registerer.h:44 / :62", "Func::udf<VectorExec> 或 Func<VectorExec>", "-> UDFHolder<func, VectorExec, TReturn, CC, Args...>", "-> exec::registerSimpleFunction<holder>", "     (aliases, constraints, overwrite)"], "x": 70, "y": 152, "w": 403, "h": 121}, {"id": "n1", "name": "FunctionRegistry (自由函数)", "title": "FunctionRegistry (自由函数)", "st": [], "kind": "class", "panel": "A", "lines": ["functions/FunctionRegistry.h:27-105", "+ getFunctionSignatures() : FunctionSignatureMap", "+ isDeterministic(name) : optional<bool>", "+ resolveFunction(name, argTypes) : TypePtr", "+ resolveFunctionWithMetadata(name, argTypes)", "+ removeFunction(name)  + clearFunctionRegistry()"], "x": 499, "y": 152, "w": 381, "h": 138}, {"id": "n2", "name": "SimpleFunctionRegistry", "title": "SimpleFunctionRegistry", "st": [], "kind": "class", "panel": "A", "lines": ["expression/SimpleFunctionRegistry.h:63", "- registeredFunctions_ : Synchronized<FunctionMap>", "+ registerFunction<UDF>(aliases, constraints,", "    overwrite)", "+ resolveFunction(name, argTypes) : optional<Resolved>", "    逐签名 SignatureBinder::tryBind (:161)", "+ getFunctionSignatures(name)", "FunctionMap = name -> SignatureMap ->", "    vector<FunctionEntry>"], "x": 70, "y": 354, "w": 418, "h": 189}, {"id": "n3", "name": "VectorFunctionEntry", "title": "VectorFunctionEntry", "st": [], "kind": "class", "panel": "A", "lines": ["expression/VectorFunction.h:237", "+ signatures : vector<FunctionSignaturePtr>", "+ factory : VectorFunctionFactory", "+ metadata : VectorFunctionMetadata", "入口 registerVectorFunction (:218) /", "    registerStatefulVectorFunction (:270)"], "x": 514, "y": 354, "w": 337, "h": 138}, {"id": "n4", "name": "VectorFunctionMetadata", "title": "VectorFunctionMetadata", "st": [], "kind": "class", "panel": "A", "lines": ["expression/FunctionMetadata.h:20", "+ supportsFlattening = false", "+ deterministic = true", "+ defaultNullBehavior = true", "+ companionFunction = false"], "x": 70, "y": 607, "w": 257, "h": 121}, {"id": "n5", "name": "AggregateFunctionEntry", "title": "AggregateFunctionEntry", "st": [], "kind": "class", "panel": "E", "lines": ["exec/Aggregate.h:570", "+ signatures : vector<AggregateFunctionSignaturePtr>", "    : FunctionSignature + intermediateType (:200)", "+ factory : AggregateFunctionFactory", "    (step, argTypes, resultType, config)", "+ metadata : AggregateFunctionMetadata", "    { orderSensitive=true, companionFunction=false }", "入口 exec::registerAggregateFunction(name, ...) exec/", "    Aggregate.h:523"], "x": 70, "y": 862, "w": 405, "h": 189}, {"id": "n6", "name": "WindowFunctionEntry", "title": "WindowFunctionEntry", "st": [], "kind": "class", "panel": "E", "lines": ["exec/WindowFunction.h:182", "+ signatures : vector<FunctionSignaturePtr>", "+ factory : WindowFunctionFactory", "    (args, resultType, ignoreNulls, pool, ...)", "+ metadata : WindowFunction::Metadata", "入口 exec::registerWindowFunction(name, ...) exec/", "    WindowFunction.h:171"], "x": 501, "y": 862, "w": 383, "h": 155}, {"id": "n7", "name": "阅读提示", "title": "阅读提示", "st": [], "kind": "note", "panel": "E", "lines": ["继承/组合边只在面板内分层；", "跨面板虚线为依赖，实线为关联。", "flinksql 与 sparksql/prestosql 共用同一张", "SimpleFunctionRegistry / VectorFunctionMap，", "仅靠函数名与物理签名区分（无命名空间隔离）。"], "x": 70, "y": 1115, "w": 342, "h": 121}, {"id": "n8", "name": "SimpleFunctionAdapterFactory «interface»", "title": "SimpleFunctionAdapterFactory", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["expression/VectorFunction.h:164", "+ createVectorFunction(inputTypes,", "    constantInputs, config)", "    : unique_ptr<VectorFunction> = 0"], "x": 1041.5, "y": 152, "w": 344, "h": 104}, {"id": "n9", "name": "ISimpleFunctionMetadata «interface»", "title": "ISimpleFunctionMetadata", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["core/SimpleFunctionMetadata.h:380", "+ tryResolveReturnType() : TypePtr = 0", "+ getName() / isDeterministic() = 0", "+ defaultNullBehavior() = 0  + priority() = 0", "+ signature() : FunctionSignaturePtr = 0", "+ argPhysicalTypes() / resultPhysicalType() = 0"], "x": 1455.5, "y": 152, "w": 367, "h": 138}, {"id": "n10", "name": "VectorFunction «abstract»", "title": "VectorFunction", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["expression/VectorFunction.h:36", "+ apply(rows, args, outputType,", "    context, result) = 0 (:79)", "+ supportsFlatNoNullsFastPath() (:90)", "+ ensureStringEncodingSetAt() (:97)", "+ getCanonicalName() (:121)"], "x": 1900.0, "y": 152, "w": 293, "h": 138}, {"id": "n11", "name": "SimpleFunctionAdapter<FUNC>", "title": "SimpleFunctionAdapter<FUNC>", "st": [], "kind": "class", "panel": "B", "lines": ["expression/SimpleFunctionAdapter.h:68", "- fn_ : unique_ptr<FUNC>  (即 UDFHolder)", "+ apply(...) override (:308)", "+ supportsFlatNoNullsFastPath() override (:439)", "负责解码参数 / 空值过滤 / 写结果向量"], "x": 1863.0, "y": 354, "w": 367, "h": 121}, {"id": "n12", "name": "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>", "title": "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>", "st": [], "kind": "class", "panel": "B", "lines": ["core/SimpleFunctionMetadata.h:453", "- signature_ : FunctionSignaturePtr", "- resultPhysicalType_ / argPhysicalTypes_ : TypePtr", "- priority_ : uint32_t  (rank*1e6 - concreteCount)", "构造时 analyzeSignatureTypes + buildSignature", "    (:519-526)"], "x": 1441.0, "y": 354, "w": 396, "h": 138}, {"id": "n13", "name": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "title": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "st": [], "kind": "class", "panel": "B", "lines": ["expression/SimpleFunctionAdapter.h:960", "+ Metadata = UDFHolder::Metadata (:963)", "+ is_default_null_behavior (:967)", "+ createVectorFunction(...) override (:970)", "    -> make_unique<SimpleFunctionAdapter<UDFHolder>>"], "x": 1012.0, "y": 354, "w": 403, "h": 121}, {"id": "n14", "name": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "title": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "st": [], "kind": "class", "panel": "B", "lines": ["core/SimpleFunctionMetadata.h:657", "- instance_ : Fun", "+ Metadata = SimpleFunctionMetadata<Fun,...>", "+ exec_resolver<T> = Exec::resolver<T> (:672)", "+ is_default_null_behavior (:870)", "+ can_produce_null_output (:875)", "+ call / callNullable / callAscii / callNullFree", "    (:933-991)"], "x": 1012, "y": 556, "w": 374, "h": 172}, {"id": "n15", "name": "VectorExec::resolver<T> (detail::resolver)", "title": "VectorExec::resolver<T> (detail::resolver)", "st": [], "kind": "class", "panel": "B", "lines": ["expression/UdfTypeResolver.h:190 / :77", "+ in_type = CppToType<T>::NativeType", "+ null_free_in_type  + out_type", "Varchar -> StringView / StringWriter (:119)", "Array<V> -> ArrayView<V> / ArrayWriter<V> (:98)", "Variadic<T> -> VariadicView<T> (:161)"], "x": 1012, "y": 792, "w": 367, "h": 138}, {"id": "n16", "name": "CppToType<T> / CppToTypeBase<KIND>", "title": "CppToType<T> / CppToTypeBase<KIND>", "st": [], "kind": "class", "panel": "B", "lines": ["type/CppToType.h:24 / :27", "CppToTypeBase<KIND> : TypeTraits<KIND>", "int64_t -> BIGINT   int32_t -> INTEGER", "std::string / StringView -> VARCHAR", "Varchar/Varbinary/Date 特化", "    type/SimpleFunctionApi.h:255"], "x": 1012, "y": 994, "w": 301, "h": 138}, {"id": "n17", "name": "UDFOutputString «abstract»", "title": "UDFOutputString", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["functions/UDFOutputString.h:27", "- data_ / size_ / capacity_", "+ resize(n)  + data()  + size()  + capacity()", "+ reserve(n) = 0  (子类实现)", "+ assign<T>(output, string_view) (:60)", "StringWriter : UDFOutputString", "    expression/StringWriter.h:26"], "x": 1339, "y": 994, "w": 352, "h": 155}, {"id": "n18", "name": "velox4j::initForFlink()", "title": "velox4j::initForFlink()", "st": [], "kind": "class", "panel": "F", "lines": ["velox4j:src/main/cpp/main/velox4j/init/Init.cc:224", "1. initForSpark()  sparksql/presto 基线 (:232)", "2. functions::flinksql::registerFunctions() (:233)", "preset=FLINK 时由 initialize() 调用 (:250-251)"], "x": 1012, "y": 1283, "w": 388, "h": 104}, {"id": "n19", "name": "RexCallConverterFactory", "title": "RexCallConverterFactory", "st": [], "kind": "class", "panel": "F", "lines": ["gluten:gluten-flink/planner/src/main/java/org/apache/", "    gluten/", "    rexnode/functions/RexCallConverterFactory.java:30", "- converters : Map<算子名, List<Builder>> (:39)", "+ getConverter(RexCall, ctx) (:207)", "按 isSuitable 过滤，恰一个 converter 才通过"], "x": 1426, "y": 1283, "w": 410, "h": 138}, {"id": "n20", "name": "DefaultRexCallConverter", "title": "DefaultRexCallConverter", "st": [], "kind": "class", "panel": "F", "lines": ["gluten:.../rexnode/functions/", "    BaseRexCallConverters.java:68", "- functionName : String (velox 侧函数名)", "+ isSuitable(RexCall, ctx) (:53)", "+ toTypedExpr -> new CallTypedExpr(resultType,", "    params, functionName) (:90)"], "x": 1012, "y": 1485, "w": 359, "h": 138}, {"id": "n21", "name": "FunctionSignature", "title": "FunctionSignature", "st": [], "kind": "class", "panel": "C", "lines": ["expression/FunctionSignature.h:110", "- variables_ : map<string, SignatureVariable>", "- returnType_ : TypeSignature", "- argumentTypes_ : vector<TypeSignature>", "- constantArguments_ : vector<bool>", "- variableArity_ : bool", "+ returnType() / argumentTypes() / variableArity()"], "x": 2358.0, "y": 152, "w": 388, "h": 155}, {"id": "n22", "name": "FunctionSignatureBuilder", "title": "FunctionSignatureBuilder", "st": [], "kind": "class", "panel": "C", "lines": ["expression/FunctionSignature.h:265", "+ typeVariable / knownTypeVariable / integerVariable", "+ returnType(t)  + argumentType(t) (:295-300)", "+ constantArgumentType(t) (:306)", "+ variableArity() (:315)", "+ build() : FunctionSignaturePtr (:338)"], "x": 2358.0, "y": 371, "w": 403, "h": 138}, {"id": "n23", "name": "SignatureBinder", "title": "SignatureBinder", "st": [], "kind": "class", "panel": "C", "lines": ["expression/SignatureBinder.h:68", "+ tryBind() : bool (:77)", "+ tryResolveReturnType() : TypePtr (:80)", "- typeVariablesBindings_", "- integerVariablesBindings_"], "x": 2787.0, "y": 371, "w": 315, "h": 121}, {"id": "n24", "name": "flinksql::registerFunctions(prefix)", "title": "flinksql::registerFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["functions/flinksql/registration/", "    RegistrationFunctions.cpp:20", "依次调用 7 个族注册函数（prefix 透传）", "prefix 缺省为空串  RegistrationFunctions.h:23", "语义：同名注册被替换（幂等）"], "x": 2358.0, "y": 643, "w": 339, "h": 121}, {"id": "n25", "name": "registerArithmeticFunctions(prefix)", "title": "registerArithmeticFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["ArithmeticFunctionsRegistration.cpp:48", "abs / negate / floor / ceil / ceiling / round", "decimal floor/ceil 用签名变量约束 (:28-37)"], "x": 2358.0, "y": 828, "w": 352, "h": 87}, {"id": "n26", "name": "registerHashFunctions(prefix)", "title": "registerHashFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["HashFunctionsRegistration.cpp:23", "md5 / sha1 / sha2 / sha224 / sha256 / sha384 / sha512", "sha2 按 int8..int64 长度入参各注册一次"], "x": 2736.0, "y": 828, "w": 410, "h": 87}, {"id": "n27", "name": "registerLogicalFunctions(prefix)", "title": "registerLogicalFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["LogicalFunctionsRegistration.cpp:39", "not (复用 prestosql udf_not, :32)", "is_true / is_false / is_not_true / is_not_false"], "x": 3172.0, "y": 828, "w": 367, "h": 87}, {"id": "n28", "name": "registerJsonFunctions / registerConditionalFunctions", "title": "registerJsonFunctions / registerConditionalFunctions", "st": [], "kind": "class", "panel": "D", "lines": ["JsonFunctionsRegistration.cpp:22 /", "    ConditionalFunctionsRegistration.cpp:22", "json_value : 4 种结果类型重载 (:24-55)", "ifnull : 数值 / 字符串 / 日期 / decimal 重载"], "x": 3565.0, "y": 828, "w": 443, "h": 104}, {"id": "n29", "name": "registerStringFunctions(prefix)", "title": "registerStringFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["StringFunctionsRegistration.cpp:35", "regexp_extract / replace / like : 有状态向量函数", "trim 族 / lpad / rpad / right / from_base64"], "x": 4034.0, "y": 828, "w": 355, "h": 87}, {"id": "n30", "name": "registerTemporalFunctions(prefix)", "title": "registerTemporalFunctions(prefix)", "st": [], "kind": "class", "panel": "D", "lines": ["TemporalFunctionsRegistration.cpp:26", "from_unixtime / unix_timestamp / plus / minus /", "multiply / interval_* / current_* / to_date /", "to_timestamp / to_timestamp_ltz / localtime"], "x": 4415.0, "y": 828, "w": 367, "h": 104}, {"id": "n31", "name": "TrimFunctionBase<T,left,right>", "title": "TrimFunctionBase<T,left,right>", "st": [], "kind": "class", "panel": "D", "lines": ["functions/flinksql/StringFunctions.h:182", ": TrimSpaceFunctionBase + TrimCharsFunctionBase", "TrimFunction / LTrimFunction / RTrimFunction (:195-201)", "TrimRuntimeFunction 族 (:251-257)", "+ call(out_type<Varchar>&, arg_type<Varchar>&) (:68)"], "x": 2358.0, "y": 996, "w": 425, "h": 121}, {"id": "n32", "name": "Md5Function", "title": "Md5Function", "st": [], "kind": "class", "panel": "D", "lines": ["functions/flinksql/HashFunctions.h:65", "VELOX_DEFINE_FUNCTION_TYPES(TExec)", "+ call(out_type<Varchar>&,", "      const arg_type<Varchar>&) (:68)", "-> stringImpl::md5_radix  lib/string/StringImpl.h:272"], "x": 2809.0, "y": 996, "w": 410, "h": 121}, {"id": "n33", "name": "IsTrueFunction", "title": "IsTrueFunction", "st": [], "kind": "class", "panel": "D", "lines": ["functions/flinksql/LogicalFunctions.h:32", "+ void callNullable(out_type<bool>&,", "      const arg_type<bool>* x) (:35)", "定义 callNullable => defaultNullBehavior=false"], "x": 3245.0, "y": 996, "w": 354, "h": 104}, {"id": "n34", "name": "FlinkCurrentTimestampFunction", "title": "FlinkCurrentTimestampFunction", "st": [], "kind": "class", "panel": "D", "lines": ["functions/flinksql/TemporalFunctions.h:57", "+ is_deterministic = false (:60)", "+ bool call(out_type<Timestamp>&) (:62)", "-> RecordClock::current()  RecordClock.h"], "x": 3625.0, "y": 996, "w": 323, "h": 104}], "edges": [{"id": "e0", "kind": "dep", "src": "registerFunction<Func,TReturn,Args...>", "dst": "SimpleFunctionRegistry", "label": "registerSimpleFunction"}, {"id": "e1", "kind": "dep", "src": "FunctionRegistry (自由函数)", "dst": "SimpleFunctionRegistry", "label": "resolveSimpleFunction"}, {"id": "e2", "kind": "dep", "src": "FunctionRegistry (自由函数)", "dst": "VectorFunctionEntry", "label": "resolveVectorFunction"}, {"id": "e3", "kind": "dep", "src": "VectorFunctionEntry", "dst": "VectorFunctionMetadata", "label": "metadata"}, {"id": "e4", "kind": "inh", "src": "VectorFunction «abstract»", "dst": "SimpleFunctionAdapter<FUNC>", "label": ""}, {"id": "e5", "kind": "inh", "src": "ISimpleFunctionMetadata «interface»", "dst": "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>", "label": ""}, {"id": "e6", "kind": "inh", "src": "SimpleFunctionAdapterFactory «interface»", "dst": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "label": ""}, {"id": "e7", "kind": "dep", "src": "SimpleFunctionAdapter<FUNC>", "dst": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "label": "fn_"}, {"id": "e8", "kind": "dep", "src": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "dst": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "label": "Metadata"}, {"id": "e9", "kind": "dep", "src": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "dst": "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>", "label": "using Metadata"}, {"id": "e10", "kind": "dep", "src": "UDFHolder<Fun,Exec,TReturn,CC,Args...>", "dst": "VectorExec::resolver<T> (detail::resolver)", "label": "Exec = VectorExec"}, {"id": "e11", "kind": "dep", "src": "VectorExec::resolver<T> (detail::resolver)", "dst": "CppToType<T> / CppToTypeBase<KIND>", "label": "NativeType"}, {"id": "e12", "kind": "dep", "src": "VectorExec::resolver<T> (detail::resolver)", "dst": "UDFOutputString «abstract»", "label": "out_type<Varchar>"}, {"id": "e13", "kind": "dep", "src": "RexCallConverterFactory", "dst": "DefaultRexCallConverter", "label": "build()"}, {"id": "e14", "kind": "dep", "src": "FunctionSignatureBuilder", "dst": "FunctionSignature", "label": "build()"}, {"id": "e15", "kind": "dep", "src": "SignatureBinder", "dst": "FunctionSignature", "label": "tryBind 绑定变量"}, {"id": "e16", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerArithmeticFunctions(prefix)", "label": "prefix"}, {"id": "e17", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerHashFunctions(prefix)", "label": "prefix"}, {"id": "e18", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerLogicalFunctions(prefix)", "label": "prefix"}, {"id": "e19", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerJsonFunctions / registerConditionalFunctions", "label": "prefix"}, {"id": "e20", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerStringFunctions(prefix)", "label": "prefix"}, {"id": "e21", "kind": "dep", "src": "flinksql::registerFunctions(prefix)", "dst": "registerTemporalFunctions(prefix)", "label": "prefix"}, {"id": "e22", "kind": "dep", "src": "registerStringFunctions(prefix)", "dst": "TrimFunctionBase<T,left,right>", "label": "registerFunction<...>"}, {"id": "e23", "kind": "dep", "src": "registerHashFunctions(prefix)", "dst": "Md5Function", "label": "registerFunction<...>"}, {"id": "e24", "kind": "dep", "src": "registerLogicalFunctions(prefix)", "dst": "IsTrueFunction", "label": "registerFunction<...>"}, {"id": "e25", "kind": "dep", "src": "registerTemporalFunctions(prefix)", "dst": "FlinkCurrentTimestampFunction", "label": "registerFunction<...>"}, {"id": "e26", "kind": "assoc", "src": "SimpleFunctionRegistry", "dst": "SimpleFunctionAdapterFactory «interface»", "label": "factory_ 创建"}, {"id": "e27", "kind": "assoc", "src": "VectorFunctionEntry", "dst": "VectorFunction «abstract»", "label": "factory 创建实例"}, {"id": "e28", "kind": "dep", "src": "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>", "dst": "FunctionSignatureBuilder", "label": "buildSignature (:620)"}, {"id": "e29", "kind": "dep", "src": "Md5Function", "dst": "VectorExec::resolver<T> (detail::resolver)", "label": "arg_type / out_type"}, {"id": "e30", "kind": "dep", "src": "DefaultRexCallConverter", "dst": "FunctionRegistry (自由函数)", "label": "函数名进入 CallTypedExpr"}, {"id": "e31", "kind": "dep", "src": "velox4j::initForFlink()", "dst": "flinksql::registerFunctions(prefix)", "label": "registerFunctions()"}], "title": "第6章 函数库与注册机制 类图", "subtitle": "源码锚点：repos/velox  velox/functions/（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

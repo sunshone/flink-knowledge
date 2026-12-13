@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 1 章 公共基础层 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 1 章 公共基础层</h1>
+<p class="lead">本章讲 velox 内核的公共基础层：错误如何被抛出、分类与传播，异步等待如何用 future 表达，配置项如何定义与读取，文件与开关如何抽象。覆盖 <code>common/base/</code>（异常、<code>Status</code>、位运算与 SIMD 工具、运行时指标）、<code>common/future/</code>、<code>common/config/</code>、<code>common/file/</code>、<code>common/io/</code>、<code>common/process/</code> 与 <code>flag_definitions/</code>。在内核中它是 CMake 上最底层的库：<code>velox_exception</code> 只链接 <code>velox_flag_definitions</code>、<code>velox_process</code> 与 folly、fmt、gflags、glog，<code>velox_common_base</code>、<code>velox_file</code>、<code>velox_common_config</code> 都建立在它之上。本章不涉及类型、向量编码、Plan、表达式求值与内存管理，只说明它们与本层的接口。</p>
+
+<h2 id="s1">1.1 定位与范围</h2>
+<ul class="points">
+  <li>基线与锚点格式：<code>repos/velox</code> 分支 <code>gluten-20260829</code>（HEAD <code>5c907ef6b</code>）；锚点格式为 <code>目录/文件.扩展名:行号</code>，路径相对 <code>repos/velox/velox/</code>；其他仓库以 <code>gluten:</code>、<code>velox4j:</code> 前缀区分。</li>
+  <li>本章回答四个问题：错误如何被抛出、分类与传播（<code>common/base/Exceptions.h</code>、<code>VeloxException.h</code>、<code>Status.h</code>）；异步等待如何用 future 表达（<code>common/future/</code>）；配置项如何定义与读取（<code>common/config/</code>）；文件与开关如何抽象（<code>common/file/</code>、<code>common/io/</code>、<code>flag_definitions/</code>）。</li>
+  <li>内核位置：CMake 上是最底层的库。<code>velox_exception</code> 只链接 <code>velox_flag_definitions</code>、<code>velox_process</code>、folly、fmt、gflags、glog，见 <code>common/base/CMakeLists.txt:15-24</code>。</li>
+  <li><code>velox_common_base</code>（BitUtil/SimdUtil/Counters/SpillConfig 等）公开依赖 <code>velox_exception</code>，见 <code>common/base/CMakeLists.txt:26-46</code>；<code>velox_status</code> 独立成库，不依赖异常库，见 <code>common/base/CMakeLists.txt:66-70</code>。</li>
+  <li><code>velox_file</code> 公开依赖 <code>velox_exception</code>，见 <code>common/file/CMakeLists.txt:17-26</code>；<code>velox_common_config</code> 公开依赖 <code>velox_common_base</code> 与 <code>velox_exception</code>，见 <code>common/config/CMakeLists.txt:19-23</code>。</li>
+  <li>边界：不涉及类型（第 2 章）、向量编码（第 3 章）、Plan（第 4 章）、表达式求值（第 5 章）、内存（第 8 章）；<code>core/QueryConfig</code> 只指边界。</li>
+  <li>基线核对：<code>velox/common/base/Common.h</code> 在本基线不存在，仓库内只有 <code>dwio/dwrf/common/Common.h</code> 与 <code>experimental/gpu/Common.h</code>；通用零散宏在 <code>common/base/Macros.h:17-34</code>。</li>
+</ul>
+
+<h2 id="s2">1.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>common/base/Exceptions.h</code></td><td>检查/失败宏家族，统一抛异常</td><td><code>VELOX_CHECK*</code>、<code>VELOX_USER_CHECK*</code>、<code>VELOX_FAIL</code>、<code>VELOX_USER_FAIL</code>、<code>VELOX_NYI</code></td></tr>
+    <tr><td><code>common/base/VeloxException.h</code> <code>.cpp</code></td><td>异常类、错误来源/错误码常量、异常上下文</td><td><code>VeloxException</code>、<code>VeloxUserError</code>、<code>VeloxRuntimeError</code>、<code>ExceptionContext</code></td></tr>
+    <tr><td><code>common/base/Status.h</code> <code>.cpp</code></td><td>不抛异常的错误通道</td><td><code>StatusCode</code>、<code>Status</code>、<code>Expected&lt;T&gt;</code>、<code>VELOX_RETURN_*</code></td></tr>
+    <tr><td><code>common/base/RuntimeMetrics.h</code></td><td>运行时计数器</td><td><code>RuntimeCounter</code>、<code>RuntimeMetric</code>、<code>BaseRuntimeStatWriter</code></td></tr>
+    <tr><td><code>common/base/Counters.h</code></td><td>进程级指标名常量与注册入口</td><td><code>registerVeloxMetrics()</code>（<code>common/base/Counters.h:24</code>）</td></tr>
+    <tr><td><code>common/base/StatsReporter.h</code> <code>PeriodicStatsReporter.h</code> <code>ConcurrentCounter.h</code></td><td>指标上报接口与并发计数器</td><td><code>BaseStatsReporter</code>（<code>common/base/StatsReporter.h:86</code>）、<code>ConcurrentCounter</code>（<code>common/base/ConcurrentCounter.h:33</code>）</td></tr>
+    <tr><td><code>common/base/SimdUtil.h</code></td><td>xsimd 封装：位图取下标、gather/scatter 等</td><td><code>simd::indicesOfSetBits</code>（<code>common/base/SimdUtil.h:50</code>）、<code>simd::kPadding</code>（<code>common/base/SimdUtil.h:38</code>）</td></tr>
+    <tr><td><code>common/base/BitUtil.h</code> <code>BitSet.h</code> <code>Nulls.h</code></td><td>位运算、位集、空值位图</td><td><code>bits::isBitSet</code>（<code>common/base/BitUtil.h:52</code>）、<code>BitSet</code>（<code>common/base/BitSet.h:26</code>）</td></tr>
+    <tr><td><code>common/base/Range.h</code></td><td>只读区间视图</td><td><code>Range&lt;T&gt;</code>（<code>common/base/Range.h:24-55</code>）</td></tr>
+    <tr><td><code>common/base/CheckedArithmetic.h</code></td><td>带溢出检查的四则运算，溢出抛用户算术错误</td><td><code>checkedPlus/Minus/Multiply/Divide</code>（<code>common/base/CheckedArithmetic.h:26-60</code>）</td></tr>
+    <tr><td><code>common/base/SpillConfig.h</code></td><td>溢写配置与两个可重试错误宏</td><td><code>VELOX_SPILL_LIMIT_EXCEEDED</code>（<code>common/base/SpillConfig.h:28-34</code>）</td></tr>
+    <tr><td><code>common/base/AsyncSource.h</code></td><td>可预造、可转移所有权的异步值</td><td><code>AsyncSource&lt;Item&gt;</code>（<code>common/base/AsyncSource.h:41</code>）</td></tr>
+    <tr><td><code>common/future/VeloxPromise.h</code></td><td>folly Promise 的带上下文包装与续接别名</td><td><code>VeloxPromise&lt;T&gt;</code>、<code>ContinueFuture</code>、<code>ContinuePromise</code></td></tr>
+    <tr><td><code>common/config/Config.h</code> <code>.cpp</code></td><td>键值配置容器与容量/时长解析</td><td><code>ConfigBase</code>、<code>ConfigBase::Entry&lt;T&gt;</code>、<code>toCapacity</code>、<code>toDuration</code></td></tr>
+    <tr><td><code>common/file/File.h</code> <code>.cpp</code></td><td>读写文件接口及本地/内存实现</td><td><code>ReadFile</code>、<code>WriteFile</code>、<code>LocalReadFile</code>、<code>LocalWriteFile</code></td></tr>
+    <tr><td><code>common/file/FileSystems.h</code> <code>.cpp</code></td><td>文件系统接口、注册表、本地文件系统</td><td><code>FileSystem</code>、<code>LocalFileSystem</code>、<code>registerFileSystem</code>、<code>getFileSystem</code></td></tr>
+    <tr><td><code>common/file/FileInputStream.h</code> <code>.cpp</code></td><td>带预读的顺序输入流</td><td><code>FileInputStream</code>（<code>common/file/FileInputStream.h:28</code>）</td></tr>
+    <tr><td><code>common/file/Utils.h</code> <code>Region.h</code></td><td>区间合并工具与区间结构</td><td><code>CoalesceRegions</code>（<code>common/file/Utils.h:31</code>）、<code>Region</code>（<code>common/file/Region.h:25-29</code>）</td></tr>
+    <tr><td><code>common/io/IoStatistics.h</code></td><td>IO 统计计数器</td><td><code>IoStatistics</code>（<code>common/io/IoStatistics.h:92</code>）、<code>IoCounter</code>（<code>common/io/IoStatistics.h:44</code>）</td></tr>
+    <tr><td><code>common/io/Options.h</code></td><td>读取器通用选项</td><td><code>ReaderOptions</code>（<code>common/io/Options.h:59</code>）、<code>PrefetchMode</code>（<code>common/io/Options.h:51-57</code>）</td></tr>
+    <tr><td><code>flag_definitions/flags.cpp</code></td><td>全仓唯一集中 <code>DEFINE_</code> gflags 的编译单元</td><td>见 1.6</td></tr>
+    <tr><td><code>common/process/ProcessBase.h</code> <code>.cpp</code></td><td>进程/线程 id、线程 CPU 时间、CPU 特性</td><td><code>threadCpuNanos</code>（<code>common/process/ProcessBase.h:43</code>）、<code>hasAvx2</code>（<code>common/process/ProcessBase.h:47</code>）</td></tr>
+    <tr><td><code>common/process/StackTrace.h</code> <code>Profiler.h</code></td><td>栈回溯与采样剖析器</td><td><code>StackTrace</code>（<code>common/process/StackTrace.h:29</code>）、<code>Profiler</code>（<code>common/process/Profiler.h:29</code>）</td></tr>
+    <tr><td><code>common/process/TraceContext.h</code> <code>TraceHistory.h</code> <code>ThreadDebugInfo.h</code> <code>ThreadLocalRegistry.h</code></td><td>线程级 trace 上下文与注册表</td><td><code>TraceContext</code>（<code>common/process/TraceContext.h:54</code>）、<code>TraceHistory</code>（<code>common/process/TraceHistory.h:50</code>）</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">1.3 核心概念</h2>
+<dl class="terms">
+  <dt>错误来源（error source）</dt><dd>三值字符串常量 <code>USER</code>、<code>RUNTIME</code>、<code>SYSTEM</code>；用户错误指坏输入或不支持的用法，运行时错误指内部状态异常，见 <code>common/base/VeloxException.h:40-56</code>。</dd>
+  <dt>错误码（error code）</dt><dd>不是枚举，而是 <code>folly::fixed_string</code> 常量，分用户错误码与运行时错误码两组，见 <code>common/base/VeloxException.h:58-132</code>。</dd>
+  <dt>异常类型（<code>VeloxException::Type</code>）</dt><dd><code>kUser = 0</code>、<code>kSystem = 1</code>，由 <code>exceptionType()</code> 返回，见 <code>common/base/VeloxException.h:136</code>、<code>common/base/VeloxException.h:209-211</code>。</dd>
+  <dt>可重试（isRetriable）</dt><dd>异常携带的布尔位；本章所有检查宏都传 <code>false</code>，见 <code>common/base/Exceptions.h:195-203</code>，溢写类错误宏传 <code>true</code>，见 <code>common/base/SpillConfig.h:28-44</code>。</dd>
+  <dt>惰性 <code>what()</code></dt><dd><code>what()</code> 返回的完整文本在首次调用时才拼接，并用 <code>folly::call_once</code> 保证只拼一次，见 <code>common/base/VeloxException.cpp:276-283</code>。</dd>
+  <dt>异常上下文（<code>ExceptionContext</code>）</dt><dd>线程局部、可成层级链（<code>parent</code>）的附加说明，用于栈回溯不够用的场景，见 <code>common/base/VeloxException.h:382-424</code>。</dd>
+  <dt><code>Status</code></dt><dd>可值拷贝的错误值对象；<code>state_ == nullptr</code> 即成功，见 <code>common/base/Status.h:192-195</code>、<code>common/base/Status.h:436-438</code>。</dd>
+  <dt><code>ContinueFuture</code></dt><dd><code>folly::SemiFuture&lt;folly::Unit&gt;</code> 的别名，表示“可继续了”的信号，见 <code>common/future/VeloxPromise.h:65</code>。</dd>
+  <dt>续接（continuation）</dt><dd>算子暂时无法前进时返回 <code>BlockingReason</code> 并交出一个 <code>ContinueFuture</code>，Driver 把它完成后的动作挂到 future 上，见 <code>exec/Operator.h:292</code>、<code>exec/Driver.cpp:170-201</code>。</dd>
+  <dt><code>ConfigBase</code></dt><dd>以 <code>unordered_map&lt;string,string&gt;</code> 为存储、带读写锁的配置容器；不可变实例才能返回裸引用，见 <code>common/config/Config.h:50-159</code>、<code>common/config/Config.cpp:127-134</code>。</dd>
+  <dt><code>Entry&lt;T&gt;</code></dt><dd>把“键、默认值、序列化、反序列化”四件事绑在一起的定义，见 <code>common/config/Config.h:52-77</code>。</dd>
+  <dt>文件系统注册表</dt><dd>进程级单例的 <code>(schemeMatcher, generator)</code> 向量，按注册顺序线性匹配，见 <code>common/file/FileSystems.cpp:31-41</code>、<code>common/file/FileSystems.cpp:52-63</code>。</dd>
+  <dt>编译期开关</dt><dd>gflags 的 <code>DEFINE_</code> 集中在 <code>flag_definitions/flags.cpp</code>，使用方在头文件 <code>DECLARE_</code> 后读 <code>FLAGS_xxx</code>，见 <code>common/base/VeloxException.h:31-35</code>、<code>common/base/VeloxException.cpp:137-145</code>。</dd>
+</dl>
+
+<h2 id="s4">1.4 关键类详解</h2>
+<h3>VeloxException</h3>
+<ul class="points">
+  <li>职责：所有 velox 异常的基类，直接继承 <code>std::exception</code>，见 <code>common/base/VeloxException.h:134</code>。</li>
+  <li>三个构造函数：检查宏用（file/line/function/expression/message/source/code/retriable），见 <code>common/base/VeloxException.h:138-148</code>；包装 <code>std::exception_ptr</code> 的两个重载，见 <code>common/base/VeloxException.h:151-158</code>、<code>common/base/VeloxException.h:160-174</code>。</li>
+  <li>访问器：<code>what()</code>、<code>stackTrace()</code>、<code>file()</code>、<code>line()</code>、<code>function()</code>、<code>failingExpression()</code>、<code>message()</code>、<code>errorCode()</code>、<code>errorSource()</code>、<code>exceptionType()</code>、<code>isRetriable()</code>、<code>isUserError()</code>、<code>context()</code>、<code>additionalContext()</code>、<code>wrappedException()</code>，见 <code>common/base/VeloxException.h:177-235</code>。</li>
+  <li><code>isUserError()</code> 的判定依据是 <code>errorSource == USER</code>，而不是 <code>exceptionType</code>，见 <code>common/base/VeloxException.h:221-223</code>。</li>
+  <li>不变量：状态保存在 <code>shared_ptr&lt;const State&gt;</code> 中，异常对象可值拷贝且拷贝廉价，见 <code>common/base/VeloxException.h:275-278</code>。</li>
+  <li>构造时从线程局部 <code>ExceptionContext</code> 取上下文与祖先链上的必要上下文，见 <code>common/base/VeloxException.cpp:99-101</code>。</li>
+  <li><code>toVeloxException</code>：把任意 <code>std::exception</code> 包装成 <code>VeloxUserError</code>（<code>INVALID_ARGUMENT</code>、不可重试）；已是 <code>VeloxException</code> 则原样返回，见 <code>common/base/VeloxException.cpp:25-34</code>。</li>
+</ul>
+<h3>VeloxUserError 与 VeloxRuntimeError</h3>
+<ul class="points">
+  <li><code>VeloxUserError</code>：构造时忽略传入的 errorSource，强制为 <code>USER</code>，类型固定 <code>kUser</code>，见 <code>common/base/VeloxException.h:283-303</code>。</li>
+  <li><code>VeloxUserError</code> 的包装构造把错误码固定为 <code>INVALID_ARGUMENT</code>，见 <code>common/base/VeloxException.h:306-318</code>。</li>
+  <li><code>VeloxRuntimeError</code>（<code>final</code>）：强制来源 <code>RUNTIME</code>、类型 <code>kSystem</code>，见 <code>common/base/VeloxException.h:321-343</code>。</li>
+  <li><code>VeloxRuntimeError</code> 的包装构造不设错误码（空串），见 <code>common/base/VeloxException.h:346-357</code>、<code>common/base/VeloxException.h:160-174</code>。</li>
+  <li>两者均未被本章之外的代码继承；<code>VELOX_CHECK</code> 类宏只实例化这两种类型，见 <code>common/base/Exceptions.cpp:21-22</code>。</li>
+</ul>
+<h3>VeloxException::State</h3>
+<ul class="points">
+  <li>职责：异常的全部状态，<code>VeloxException</code> 只是它的共享指针包装，见 <code>common/base/VeloxException.h:238-273</code>。</li>
+  <li>成员：<code>stackTrace</code>、<code>exceptionType</code>、<code>exceptionName</code>、<code>file</code>、<code>line</code>、<code>function</code>、<code>failingExpression</code>、<code>message</code>、<code>errorSource</code>、<code>errorCode</code>、<code>context</code>、<code>additionalContext</code>、<code>isRetriable</code>、<code>wrappedException</code>，见 <code>common/base/VeloxException.h:239-255</code>。</li>
+  <li><code>State::make</code> 在采集栈开关打开时先创建 <code>process::StackTrace</code> 再填充其余字段，见 <code>common/base/VeloxException.cpp:174-185</code>。</li>
+  <li>栈采集受四个 gflags 控制：用户/系统各一个开关和一个限速（毫秒），限速为 0 表示不限，见 <code>common/base/VeloxException.cpp:134-170</code>。</li>
+  <li><code>finalize()</code> 拼接顺序：Exception、Error Source、Error Code、Reason、Retriable、Expression、Context、Additional Context、Function、File、Line、Stack trace，见 <code>common/base/VeloxException.cpp:191-274</code>。</li>
+  <li>栈被关闭时文本中写明 <code>Stack trace has been disabled.</code> 并提示对应开关名，见 <code>common/base/VeloxException.cpp:264-273</code>。</li>
+</ul>
+<h3>ExceptionContext 与 ExceptionContextSetter</h3>
+<ul class="points">
+  <li><code>ExceptionContext</code> 四个字段：<code>messageFunc</code>（<code>string (*)(Type, void*)</code>）、<code>arg</code>、<code>isEssential</code>、<code>parent</code>，见 <code>common/base/VeloxException.h:384-400</code>。</li>
+  <li><code>message()</code> 在 <code>messageFunc</code> 为空或处于挂起态时返回空串；回调抛异常时返回固定文本 <code>Failed to produce additional context.</code>，见 <code>common/base/VeloxException.h:404-421</code>。</li>
+  <li><code>getExceptionContext()</code> 返回线程局部变量，见 <code>common/base/VeloxException.cpp:46-49</code>。</li>
+  <li><code>ExceptionContextSetter</code> 是 RAII：构造时把新上下文的 <code>parent</code> 指向线程当前上下文并替换，析构时恢复，见 <code>common/base/VeloxException.h:441-455</code>。</li>
+  <li>祖先链上只收集 <code>isEssential == true</code> 的上下文作为 <code>additionalContext</code>，见 <code>common/base/VeloxException.cpp:53-76</code>。</li>
+  <li>使用点：表达式求值入口按是否为顶层表达式选择不同回调，见 <code>expression/Expr.cpp:723-726</code>；Driver 调算子方法前注入“Operator: …”说明，见 <code>exec/Driver.cpp:53-60</code>、<code>exec/Driver.cpp:363-373</code>。</li>
+</ul>
+<h3>Status、StatusCode 与 <code>Expected&lt;T&gt;</code></h3>
+<ul class="points">
+  <li><code>StatusCode</code> 是 <code>int8_t</code> 枚举：<code>kOK = 0</code>，其余 11 个错误类，见 <code>common/base/Status.h:176-189</code>。</li>
+  <li>工厂方法与错误类一一对应：<code>UserError</code>、<code>TypeError</code>、<code>IndexError</code>、<code>KeyError</code>、<code>AlreadyExists</code>、<code>OutOfMemory</code>、<code>IOError</code>、<code>Cancelled</code>、<code>Invalid</code>、<code>UnknownError</code>、<code>NotImplemented</code>，见 <code>common/base/Status.h:242-316</code>。</li>
+  <li>判定方法：<code>ok()</code>、<code>isUserError()</code>、<code>isTypeError()</code> … <code>isNotImplemented()</code>，见 <code>common/base/Status.h:319-376</code>。</li>
+  <li><code>code()</code> 在成功时返回 <code>kOK</code>，<code>message()</code> 在成功时返回空串引用，见 <code>common/base/Status.h:389-397</code>。</li>
+  <li><code>toString()</code> 的格式是 <code>&lt;错误类名&gt;: &lt;消息&gt;</code>，成功时为 <code>OK</code>，见 <code>common/base/Status.cpp:87-95</code>；错误类名表见 <code>common/base/Status.cpp:27-55</code>。</li>
+  <li>不变量：<code>Status(kOK, msg)</code> 抛 <code>std::invalid_argument</code>，见 <code>common/base/Status.cpp:62-65</code>。</li>
+  <li><code>operator&amp;</code> / <code>operator&amp;=</code> 保留第一个错误、丢弃后续错误，见 <code>common/base/Status.h:475-503</code>。</li>
+  <li><code>Expected&lt;T&gt;</code> 即 <code>folly::Expected&lt;T, Status&gt;</code>，供不抛异常的 API 返回值或错误，见 <code>common/base/Status.h:559-560</code>。</li>
+  <li>返回宏：<code>VELOX_RETURN_IF</code>、<code>VELOX_RETURN_NOT_OK</code>，见 <code>common/base/Status.h:516-529</code>；<code>VELOX_RETURN_UNEXPECTED_IF/NOT_OK/RETURN_UNEXPECTED</code>，见 <code>common/base/Status.h:563-583</code>。</li>
+</ul>
+<h3><code>VeloxPromise&lt;T&gt;</code>、ContinueFuture 与 <code>AsyncSource&lt;Item&gt;</code></h3>
+<ul class="points">
+  <li><code>VeloxPromise&lt;T&gt;</code> 继承 <code>folly::Promise&lt;T&gt;</code>，只多一个 <code>context_</code> 字符串，见 <code>common/future/VeloxPromise.h:25-31</code>。</li>
+  <li>析构时若未兑现则 <code>LOG(WARNING)</code> 并打印上下文，用于追踪泄漏的 promise，见 <code>common/future/VeloxPromise.h:38-43</code>。</li>
+  <li>别名：<code>ContinuePromise = VeloxPromise&lt;folly::Unit&gt;</code>，<code>ContinueFuture = folly::SemiFuture&lt;folly::Unit&gt;</code>，见 <code>common/future/VeloxPromise.h:64-65</code>。</li>
+  <li><code>makeVeloxContinuePromiseContract(ctx)</code> 等价于 folly 的 <code>makePromiseContract</code>，但 promise 带上下文，见 <code>common/future/VeloxPromise.h:68-73</code>。</li>
+  <li><code>AsyncSource&lt;Item&gt;</code>：在 executor 上预造 Item；消费者先到则自己造，多个消费者恰好一人得到，异常传给消费者，见 <code>common/base/AsyncSource.h:33-43</code>。</li>
+  <li><code>AsyncSource</code> 内部用 <code>ContinuePromise</code> 挂起等待者，见 <code>common/base/AsyncSource.h:124-125</code>、<code>common/base/AsyncSource.h:181-182</code>。</li>
+  <li>使用点：<code>Split::dataSource</code>，见 <code>connectors/Connector.h:65</code>；SSD 文件同步，见 <code>common/caching/SsdFile.cpp:746</code>；仲裁回收任务，见 <code>common/memory/SharedArbitrator.cpp:1165</code>。</li>
+</ul>
+<h3>ConfigBase、<code>Entry&lt;T&gt;</code> 与 QueryConfig 边界</h3>
+<ul class="points">
+  <li><code>ConfigBase</code> 构造：接收右值 map 与 <code>mutable</code> 标志，默认不可变，见 <code>common/config/Config.h:79-82</code>。</li>
+  <li><code>Entry&lt;T&gt;</code> 四个字段：<code>key</code>、<code>defaultVal</code>、<code>toStr</code>、<code>toT</code>，见 <code>common/config/Config.h:71-76</code>。</li>
+  <li><code>Entry&lt;T&gt;</code> 默认 <code>toT</code> 用 <code>folly::tryTo&lt;T&gt;</code>，失败时 <code>VELOX_CHECK</code>（即运行时错误 <code>INVALID_STATE</code>，而非用户错误），见 <code>common/config/Config.h:59-70</code>。</li>
+  <li><code>set(entry, val)</code> / <code>unset(entry)</code> 在不可变实例上调用会 <code>VELOX_CHECK</code> 失败，见 <code>common/config/Config.h:86-102</code>；<code>set(key, val)</code> 与 <code>reset()</code> 同样检查，见 <code>common/config/Config.cpp:108-120</code>。</li>
+  <li><code>get&lt;T&gt;(entry)</code>：持共享锁查 key，命中则 <code>toT</code>，未命中返回 <code>defaultVal</code>，见 <code>common/config/Config.h:106-112</code>。</li>
+  <li>两种按字符串键的重载：<code>get&lt;T&gt;(key)</code> 返回 <code>folly::Optional&lt;T&gt;</code>，<code>get&lt;T&gt;(key, default)</code> 返回 <code>T</code>，见 <code>common/config/Config.h:114-143</code>。</li>
+  <li><code>rawConfigs()</code> 只允许不可变实例调用，可变实例须用 <code>rawConfigsCopy()</code>，见 <code>common/config/Config.cpp:127-139</code>。</li>
+  <li>容量与时长解析工具：<code>toCapacity</code>、<code>toDuration</code>、<code>valueOfCapacityUnit</code>，见 <code>common/config/Config.h:38-46</code>、<code>common/config/Config.cpp:69-80</code>、<code>common/config/Config.cpp:82-106</code>。</li>
+  <li>基线核对：<code>common/config</code> 下只有 <code>ConfigBase</code>，没有名为 <code>Config</code> 的接口类；<code>ConfigBase</code> 也没有视图/前缀机制（<code>common/config/Config.h:50-159</code> 全部成员已列于上）。</li>
+  <li>与 <code>QueryConfig</code> 的边界：<code>QueryConfig</code> 不是 <code>ConfigBase</code> 子类，而是独占一个不可变 <code>ConfigBase</code> 并提供具名 getter，见 <code>core/QueryConfig.h:24-33</code>、<code>core/QueryConfig.h:1054</code>、<code>core/QueryConfig.cpp:25-35</code>。</li>
+  <li><code>QueryConfig</code> 的 getter 形态：<code>get&lt;T&gt;(key, default)</code> 转发到 <code>config_-&gt;get&lt;T&gt;</code>，见 <code>core/QueryConfig.h:740-746</code>、<code>core/QueryConfig.h:1037</code>。</li>
+</ul>
+<h3>FileSystem 与 LocalFileSystem</h3>
+<ul class="points">
+  <li><code>FileSystem</code> 是抽象类，构造时接收 <code>shared_ptr&lt;const ConfigBase&gt;</code> 并保存在 <code>config_</code>，见 <code>common/file/FileSystems.h:153-157</code>、<code>common/file/FileSystems.h:231</code>。</li>
+  <li>纯虚接口：<code>name</code>、<code>openFileForRead</code>、<code>openFileForWrite</code>、<code>remove</code>、<code>rename</code>、<code>exists</code>、<code>list</code>、<code>mkdir</code>、<code>rmdir</code>，见 <code>common/file/FileSystems.h:160-213</code>。</li>
+  <li>有默认实现的接口：<code>close</code>（空函数体，GFV 相对上游新增）见 <code>common/file/FileSystems.h:178</code>；<code>extractPath</code>（默认 <code>VELOX_NYI</code>）见 <code>common/file/FileSystems.h:164-166</code>；<code>isDirectory</code>、<code>setDirectoryProperty</code>、<code>getDirectoryProperty</code>（默认 <code>VELOX_UNSUPPORTED</code>）见 <code>common/file/FileSystems.h:195-197</code>、<code>common/file/FileSystems.h:216-229</code>。</li>
+  <li><code>registerFileSystem(schemeMatcher, generator)</code>：匹配器返回布尔，生成器接收 <code>(ConfigBase, 路径)</code> 返回 <code>FileSystem</code>，见 <code>common/file/FileSystems.h:247-251</code>。</li>
+  <li><code>getFileSystem(path, config)</code>：按注册顺序逐个调用匹配器，第一个命中者生成；全不命中则 <code>VELOX_FAIL</code>，见 <code>common/file/FileSystems.cpp:52-63</code>。</li>
+  <li><code>isPathSupportedByRegisteredFileSystems</code>：同上遍历，只返回是否命中，见 <code>common/file/FileSystems.cpp:65-73</code>。</li>
+  <li><code>LocalFileSystem</code>：匿名命名空间内实现，见 <code>common/file/FileSystems.cpp:81</code>。</li>
+  <li>本地匹配规则：路径以 <code>/</code> 或 <code>file:</code> 开头，见 <code>common/file/FileSystems.cpp:228-234</code>、<code>common/file/FileSystems.cpp:29</code>。</li>
+  <li>本地生成器用 <code>folly::call_once</code> 保证进程内只有一个实例，但首次调用的 <code>properties</code>/<code>options</code> 被固化，见 <code>common/file/FileSystems.cpp:238-250</code>。</li>
+  <li><code>LocalFileSystem</code> 可选创建名为 <code>LocalReadahead</code> 的 <code>CPUThreadPoolExecutor</code>（线程数为硬件并发数的一半，至少 1），见 <code>common/file/FileSystems.cpp:87-96</code>。</li>
+  <li>本地实现的错误口径：<code>remove</code>/<code>rename</code> 失败用 <code>VELOX_USER_FAIL</code>，见 <code>common/file/FileSystems.cpp:133-164</code>；<code>mkdir</code>/<code>rmdir</code> 失败用 <code>VELOX_CHECK_EQ</code>，见 <code>common/file/FileSystems.cpp:190-224</code>。</li>
+  <li>注册入口 <code>registerLocalFileSystem(options)</code>，见 <code>common/file/FileSystems.cpp:257-261</code>。</li>
+</ul>
+<h3>ReadFile、WriteFile 及本地实现</h3>
+<ul class="points">
+  <li><code>ReadFile</code>：只读文件抽象，所有方法要求线程安全，见 <code>common/file/File.h:48-49</code>。</li>
+  <li>读接口三档：<code>pread(offset, length, buf, stats)</code> 纯虚，见 <code>common/file/File.h:60-64</code>；<code>preadv</code> 两个重载，见 <code>common/file/File.h:82-84</code>、<code>common/file/File.h:101-103</code>；<code>preadvAsync</code> 默认同步执行并包装成 <code>SemiFuture</code>，见 <code>common/file/File.h:114-124</code>。</li>
+  <li><code>preadvAsync</code> 默认实现把异常转成失败的 future（<code>folly::makeSemiFuture&lt;uint64_t&gt;(e)</code>），<code>hasPreadvAsync()</code> 默认 <code>false</code>，见 <code>common/file/File.h:118-129</code>。</li>
+  <li>其余纯虚：<code>shouldCoalesce</code>、<code>size</code>、<code>memoryUsage</code>、<code>getName</code>、<code>getNaturalReadSize</code>，见 <code>common/file/File.h:133-156</code>。</li>
+  <li><code>bytesRead_</code> 是 <code>mutable std::atomic&lt;uint64_t&gt;</code>，统计传入 pread 的请求长度而非实际读到的字节数，见 <code>common/file/File.h:139-150</code>、<code>common/file/File.h:159</code>。</li>
+  <li><code>WriteFile</code>：纯虚 <code>append(std::string_view)</code>、<code>flush</code>、<code>close</code>、<code>size</code>，见 <code>common/file/File.h:169</code>、<code>common/file/File.h:198</code>、<code>common/file/File.h:212</code>、<code>common/file/File.h:217</code>。</li>
+  <li><code>WriteFile</code> 可覆盖项：<code>append(IOBuf)</code>、<code>write(iovecs, offset, length)</code>、<code>truncate</code>、<code>setAttributes</code>、<code>getAttributes</code>、<code>getName</code>，见 <code>common/file/File.h:172-219</code>。</li>
+  <li><code>LocalReadFile</code>：<code>O_RDONLY</code> 打开；<code>bufferIo == false</code> 时在 Linux 上加 <code>O_DIRECT</code>，见 <code>common/file/File.cpp:143-152</code>。</li>
+  <li><code>LocalReadFile</code> 打开失败：<code>ENOENT</code> 抛 <code>VELOX_FILE_NOT_FOUND_ERROR</code>，其他 errno 抛 <code>VELOX_FAIL</code>，见 <code>common/file/File.cpp:155-164</code>。</li>
+  <li><code>LocalReadFile::preadInternal</code> 要求 <code>::pread</code> 读满请求长度，否则 <code>VELOX_CHECK_EQ</code> 失败，见 <code>common/file/File.cpp:188-198</code>。</li>
+  <li><code>LocalReadFile::preadvAsync</code>：无 executor 则走基类同步路径；有 executor 则把同步读投递到 executor 并用 <code>makePromiseContract</code> 兑现，见 <code>common/file/File.cpp:267-284</code>。</li>
+  <li><code>LocalReadFile</code> 的 <code>shouldCoalesce()</code> 恒为 <code>false</code>，<code>getNaturalReadSize()</code> 为 10MB，<code>hasPreadvAsync()</code> 等于 <code>executor_ != nullptr</code>，见 <code>common/file/File.h:327-347</code>。</li>
+  <li><code>LocalWriteFile</code>：<code>O_WRONLY | O_CREAT</code>，<code>shouldThrowOnFileAlreadyExists</code> 时加 <code>O_EXCL</code>，见 <code>common/file/File.cpp:317-319</code>；<code>bufferIo == false</code> 时加 <code>O_DIRECT</code>，见 <code>common/file/File.cpp:323</code>。</li>
+  <li><code>LocalWriteFile::flush</code> 调 <code>::fsync</code>，<code>close</code> 调 <code>::close</code>，见 <code>common/file/File.cpp:436-441</code>、<code>common/file/File.cpp:478-481</code>。</li>
+  <li>内存实现：<code>InMemoryReadFile</code>（<code>common/file/File.h:232</code>）、<code>InMemoryWriteFile</code>（<code>common/file/File.h:280</code>），供测试与内存表使用。</li>
+  <li><code>FileInputStream</code> 继承 <code>ByteInputStream</code>，用 <code>ReadFile</code> + 缓冲区 + 内存池构造，见 <code>common/file/FileInputStream.h:28-32</code>。</li>
+  <li><code>FileOptions</code>：<code>values</code>（自由格式键值）、<code>pool</code>、<code>fileSize</code>、<code>shouldCreateParentDirectories</code>、<code>shouldThrowOnFileAlreadyExists{true}</code>、<code>bufferIo{true}</code>，见 <code>common/file/FileSystems.h:43-68</code>。</li>
+  <li><code>DirectoryOptions : FileOptions</code> 增加 <code>failIfExists{false}</code>，见 <code>common/file/FileSystems.h:90-96</code>。</li>
+  <li><code>FileSystemOptions::readAheadEnabled{false}</code> 仅本地文件系统响应，见 <code>common/file/FileSystems.h:102-107</code>。</li>
+</ul>
+<h3>IoStatistics 与 ReaderOptions</h3>
+<ul class="points">
+  <li><code>io::IoStatistics</code>：七个原子计数器（<code>rawBytesRead</code>、<code>rawBytesWritten</code>、<code>inputBatchSize</code>、<code>outputBatchSize</code>、<code>rawOverreadBytes</code>、<code>totalScanTime</code>、<code>writeIOTimeUs</code>）加若干 <code>IoCounter</code>，见 <code>common/io/IoStatistics.h:92-155</code>。</li>
+  <li><code>IoCounter</code> 四个原子字段：<code>count_</code>、<code>sum_</code>、<code>min_</code>、<code>max_</code>，见 <code>common/io/IoStatistics.h:44-89</code>。</li>
+  <li><code>OperationCounters</code>：按操作名记录节流/重试/延迟等 10 个计数，见 <code>common/io/IoStatistics.h:29-41</code>。</li>
+  <li><code>File::IoStats</code>（文件系统侧的轻量统计）：<code>addCounter</code>、<code>merge</code>、<code>stats</code>，内部是带锁的 <code>F14FastMap&lt;string, RuntimeMetric&gt;</code>，见 <code>common/file/FileSystems.h:113-151</code>。</li>
+  <li><code>ReaderOptions</code> 默认值：<code>loadQuantum</code> 8MB、<code>maxCoalesceDistance</code> 512K、<code>maxCoalesceBytes</code> 128M、<code>prefetchRowGroups</code> 1，见 <code>common/io/Options.h:61-64</code>。</li>
+  <li><code>ReaderOptions</code> 构造默认 <code>prefetchMode = PREFETCH</code>，见 <code>common/io/Options.h:66-69</code>。</li>
+</ul>
+<h3>RuntimeCounter 与 RuntimeMetric</h3>
+<ul class="points">
+  <li><code>RuntimeCounter</code>：<code>value</code> 加单位 <code>Unit{kNone, kNanos, kBytes}</code>，见 <code>common/base/RuntimeMetrics.h:28-35</code>。</li>
+  <li><code>RuntimeMetric</code>：<code>sum</code>/<code>count</code>/<code>min</code>/<code>max</code> 四元组，<code>addValue</code>、<code>merge</code>、<code>aggregate</code>，见 <code>common/base/RuntimeMetrics.h:37-66</code>。</li>
+  <li><code>BaseRuntimeStatWriter</code>：线程局部写入接口 <code>addRuntimeStat(name, RuntimeCounter)</code>，见 <code>common/base/RuntimeMetrics.h:71-77</code>。</li>
+  <li><code>RuntimeStatWriterScopeGuard</code>：RAII 设置/恢复线程局部 writer，Driver 在每次调用算子方法时使用，见 <code>common/base/RuntimeMetrics.h:96-110</code>、<code>exec/Driver.cpp:366</code>。</li>
+</ul>
+<h3>process 工具</h3>
+<ul class="points">
+  <li><code>ProcessBase.h</code> 全部导出：<code>getAppName</code>、<code>getHostName</code>、<code>getProcessId</code>、<code>getThreadId</code>、<code>getCurrentDirectory</code>、<code>threadCpuNanos</code>、<code>hasAvx2</code>、<code>hasBmi2</code>，见 <code>common/process/ProcessBase.h:27-51</code>。</li>
+  <li><code>threadCpuNanos</code> 用 <code>CLOCK_THREAD_CPUTIME_ID</code> 取调用线程的 CPU 纳秒数，见 <code>common/process/ProcessBase.cpp:100-103</code>。</li>
+  <li><code>hasAvx2</code>/<code>hasBmi2</code>：编译期未启用对应指令集（<code>__AVX2__</code>/<code>__BMI2__</code> 宏）时直接返回 <code>false</code>，否则再与 gflag 相与，见 <code>common/process/ProcessBase.cpp:111-125</code>。</li>
+  <li><code>StackTrace</code>：构造时采样，<code>toString</code>/<code>log</code> 延迟格式化，见 <code>common/process/StackTrace.h:29-80</code>。</li>
+  <li><code>Profiler</code>：全静态接口 <code>start/stop/isRunning</code>，采样线程 <code>startSample/stopSample</code>，见 <code>common/process/Profiler.h:29-50</code>。</li>
+</ul>
+
+<h2 id="s5">1.5 关键流程</h2>
+<h3>一次 VELOX_USER_CHECK 失败后的异常传播与转换</h3>
+<figure class="diagram" id="fig-flow-ch01">
+<div class="frame">
+<!--DIAGRAM:flow-ch01-->
+<svg class="diagram-svg" id="svg-flow-ch01" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 369 681" width="369" height="681" role="img" aria-label="svg-flow-ch01"><defs><marker id="svg-flow-ch01-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch01-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch01-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch01-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch01 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch01 .s{font-size:11px;fill:#64748b}#svg-flow-ch01 .b{font-size:14px;font-weight:600}#svg-flow-ch01 .h{font-size:12.5px;font-weight:600}#svg-flow-ch01 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="369" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch01-arrow)" stroke-linejoin="round"/><rect x="180.0" y="29.0" width="160.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="50.5"><tspan x="202.1" class="t">检查宏展开组装参数</tspan></text><rect x="186.0" y="114.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="136.5"><tspan x="202.1" class="t">计数并抛出用户错误</tspan></text><rect x="179.5" y="200.0" width="161.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="222.5"><tspan x="195.6" class="t">构造时采集栈与上下文</tspan></text><rect x="178.0" y="286.0" width="164.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="194.3" y="308.5"><tspan x="194.3" class="t">Driver 原样重抛异常</tspan></text><rect x="192.5" y="372.0" width="135.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="394.5"><tspan x="208.5" class="t">记录静默抛出计数</tspan></text><rect x="186.0" y="458.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="480.5"><tspan x="202.1" class="t">Task 记录首个错误</tspan></text><rect x="168.0" y="544.0" width="184.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="184.0" y="566.5"><tspan x="184.0" class="t">取 what() 生成错误消息</tspan></text><rect x="167.0" y="631.0" width="186.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="189.2" y="652.5"><tspan x="189.2" class="t">JNI 出口转 Java 异常</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch01.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch01-->
+</div>
+<figcaption><b>图 1-1</b> 一次 VELOX_USER_CHECK 失败后的异常传播与转换</figcaption>
+</figure>
+<ol class="steps">
+  <li><code>VELOX_USER_CHECK(expr, ...)</code> 展开为 <code>_VELOX_USER_CHECK_IMPL(expr, #expr, ...)</code>，见 <code>common/base/Exceptions.h:374-375</code>。</li>
+  <li><code>_VELOX_USER_CHECK_IMPL</code> 固定异常类型 <code>VeloxUserError</code>、来源 <code>USER</code>、错误码 <code>INVALID_ARGUMENT</code>、不可重试，见 <code>common/base/Exceptions.h:255-263</code>。</li>
+  <li><code>_VELOX_CHECK_AND_THROW_IMPL</code> 在表达式为假时调用 <code>_VELOX_THROW_IMPL</code>，见 <code>common/base/Exceptions.h:176-188</code>。</li>
+  <li><code>_VELOX_THROW_IMPL</code> 生成静态 <code>VeloxCheckFailArgs{__FILE__, __LINE__, __FUNCTION__, 表达式串, 来源, 错误码, 可重试}</code>，格式化消息，再调用 <code>veloxCheckFail&lt;异常类型, 消息类型&gt;</code>，见 <code>common/base/Exceptions.h:156-174</code>。</li>
+  <li>消息类型由 <code>VeloxCheckFailStringType</code> 决定：无消息传空结构体、字面量传 <code>const char*</code>、<code>std::string</code> 传常量引用，见 <code>common/base/Exceptions.h:87-103</code>。</li>
+  <li><code>veloxCheckFail</code> 对 <code>VeloxUserError</code> 不打 <code>LOG(ERROR)</code>（系统错误才打），然后 <code>++threadNumVeloxThrow()</code> 并 <code>throw</code>，见 <code>common/base/Exceptions.h:60-83</code>。</li>
+  <li><code>veloxCheckFail</code> 被声明为 <code>extern template</code> 并只在 <code>Exceptions.cpp</code> 显式实例化，目的是让错误路径外联、保持调用函数可内联，见 <code>common/base/Exceptions.h:55-59</code>、<code>common/base/Exceptions.h:111-132</code>、<code>common/base/Exceptions.cpp:21-22</code>。</li>
+  <li><code>VeloxUserError</code> 构造把来源强制为 <code>USER</code>、类型为 <code>kUser</code>，再委托 <code>VeloxException</code>，见 <code>common/base/VeloxException.h:293-303</code>。</li>
+  <li><code>VeloxException</code> 构造经 <code>State::make</code> 采集栈（受开关控制），并填充线程局部上下文，见 <code>common/base/VeloxException.cpp:78-103</code>、<code>common/base/VeloxException.cpp:174-185</code>。</li>
+  <li>传播到 Driver：<code>CALL_OPERATOR</code> 宏对 <code>VeloxException</code> 原样重抛，对其他 <code>std::exception</code> 用 <code>VELOX_FAIL</code> 包装成运行时错误，见 <code>exec/Driver.cpp:363-383</code>。</li>
+  <li>Driver 在算子调用结束后把 <code>threadNumVeloxThrow()</code> 记为 <code>numSilentThrow</code> 运行时统计（被上层捕获的“静默抛出”计数），见 <code>exec/Driver.cpp:42-48</code>、<code>exec/Driver.cpp:373</code>。</li>
+  <li>终止任务：<code>Task::setError(exception_ptr)</code> 只记录第一个错误，然后 <code>terminate(kFailed)</code> 并回调 <code>onError_</code>，见 <code>exec/Task.cpp:2978-2994</code>。</li>
+  <li>转成错误消息：<code>errorMessageImpl</code> 重抛 <code>exception_ptr</code> 并取 <code>e.what()</code>；非 <code>std::exception</code> 类型得到 <code>&lt;Unknown exception type&gt;</code>，见 <code>exec/Task.cpp:92-105</code>。</li>
+  <li>通道边界：<code>common/base</code> 没有把 <code>VeloxException</code> 转成 <code>Status</code> 的函数；<code>Status</code> 与异常是两条并行通道，<code>Status</code> 服务不抛异常 API（<code>Expected&lt;T&gt;</code>），见 <code>common/base/Status.h:545-560</code>。</li>
+  <li>反向桥接（Status → 异常）：<code>EvalCtx::setStatus</code> 对用户错误按 <code>throwOnError_</code> 决定 <code>VELOX_USER_FAIL</code> 或写入错误向量，对非用户错误直接 <code>VELOX_FAIL</code>，见 <code>expression/EvalCtx.cpp:169-182</code>。</li>
+  <li>非 velox 异常的归一化：向量函数抛出的 <code>std::exception</code> 被 <code>VELOX_USER_FAIL(e.what())</code> 转成用户错误，见 <code>expression/Expr.cpp:1530-1535</code>。</li>
+  <li>异常转 failed future：<code>ReadFile::preadvAsync</code> 默认实现把同步读的异常转成失败的 <code>SemiFuture</code>，见 <code>common/file/File.h:114-124</code>。</li>
+  <li>GFV 出口：velox4j 的 <code>JNI_METHOD_END</code> 捕获 <code>std::exception</code> 并 <code>env-&gt;ThrowNew(VeloxException 类, e.what())</code>，未类型异常固定文本 <code>Unknown native exception</code>，见 <code>velox4j:src/main/cpp/main/velox4j/jni/JniCommon.h:32-45</code>。</li>
+  <li>Java 侧类型：<code>io.github.zhztheplayer.velox4j.exception.VeloxException extends RuntimeException</code>，见 <code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/exception/VeloxException.java:21</code>；该类引用见 <code>velox4j:src/main/cpp/main/velox4j/jni/JniError.cc:53-54</code>。</li>
+</ol>
+<h3>配置项读取流程</h3>
+<ol class="steps">
+  <li>调用方用键值 map 构造 <code>ConfigBase</code>，默认不可变，见 <code>common/config/Config.h:79-82</code>。</li>
+  <li>定义配置项：声明 <code>ConfigBase::Entry&lt;T&gt;</code> 常量，给出键、默认值，可选自定义 <code>toStr</code>/<code>toT</code>，见 <code>common/config/Config.h:52-77</code>。</li>
+  <li>读取：<code>get&lt;T&gt;(entry)</code> 持共享锁查 <code>configs_</code>，命中则 <code>entry.toT(key, value)</code>，未命中返回 <code>entry.defaultVal</code>，见 <code>common/config/Config.h:106-112</code>。</li>
+  <li>转换失败口径：默认 <code>toT</code> 用 <code>folly::tryTo&lt;T&gt;</code>，失败 <code>VELOX_CHECK</code>（运行时错误 <code>INVALID_STATE</code>），见 <code>common/config/Config.h:59-70</code>。</li>
+  <li>按字符串键读取：<code>get&lt;T&gt;(key)</code> 返回 <code>folly::Optional&lt;T&gt;</code>，未命中为 none，见 <code>common/config/Config.h:114-127</code>、<code>common/config/Config.cpp:141-150</code>。</li>
+  <li>查询键是否存在：<code>valueExists(key)</code>，见 <code>common/config/Config.cpp:122-125</code>。</li>
+  <li>查询层（<code>QueryConfig</code>）：每查询独占一个不可变 <code>ConfigBase</code>，具名 getter 把常量键转发给 <code>config_-&gt;get&lt;T&gt;(key, default)</code>，见 <code>core/QueryConfig.h:1037</code>、<code>core/QueryConfig.h:740-742</code>。</li>
+  <li>会话覆盖示例：Hive 配置优先读 <code>session</code> 的 <code>ConfigBase</code>，再回落到连接器级配置，见 <code>connectors/hive/HiveConfig.cpp:91-94</code>。</li>
+  <li>GFV 入口：velox4j <code>initialize</code> 用 <code>ConfigArray::toMap()</code> 构造 <code>ConfigBase</code>，再读取 <code>VELOX4J_INIT_PRESET</code> 决定初始化预设，见 <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:237-256</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:50-54</code>。</li>
+  <li><code>ConfigArray::toMap</code> 遇重复键 <code>VELOX_FAIL</code>，见 <code>velox4j:src/main/cpp/main/velox4j/config/Config.cc:41-49</code>。</li>
+  <li>文件系统消费配置：<code>getFileSystem</code> 把 <code>shared_ptr&lt;const ConfigBase&gt;</code> 原样传给生成器，<code>FileSystem</code> 保存在 <code>config_</code>，见 <code>common/file/FileSystems.cpp:52-63</code>、<code>common/file/FileSystems.h:155-157</code>。</li>
+</ol>
+<h3>按 scheme 选择文件系统并打开文件</h3>
+<ol class="steps">
+  <li>进程启动后显式注册：本地文件系统 <code>registerLocalFileSystem()</code>，示例见 <code>python/init/PyInit.cpp:36</code>；S3/HDFS/GCS/ABFS 各自 <code>registerFileSystem</code>，示例见 <code>connectors/hive/storage_adapters/hdfs/RegisterHdfsFileSystem.cpp:100</code>。</li>
+  <li>GFV 注册点：velox4j 在 <code>initForSpark</code> 中注册本地与 HDFS 文件系统，<code>initForFlink</code> 复用之，见 <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:174-179</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224-233</code>。</li>
+  <li>打开文件：调用方 <code>getFileSystem(path, config)</code>，注册表按注册顺序线性匹配，见 <code>common/file/FileSystems.cpp:52-63</code>。</li>
+  <li>本地匹配：以 <code>/</code> 或 <code>file:</code> 开头，见 <code>common/file/FileSystems.cpp:228-234</code>。</li>
+  <li>生成本地文件系统：<code>call_once</code> 单例，见 <code>common/file/FileSystems.cpp:238-250</code>。</li>
+  <li><code>LocalFileSystem::openFileForRead</code> 先 <code>extractPath</code> 去掉 <code>file:</code> 前缀，再构造 <code>LocalReadFile(path, executor, options.bufferIo)</code>，见 <code>common/file/FileSystems.cpp:116-121</code>、<code>common/file/FileSystems.cpp:109-114</code>。</li>
+  <li><code>LocalReadFile</code> 以 <code>O_RDONLY</code>（可加 <code>O_DIRECT</code>）打开并取长度，见 <code>common/file/File.cpp:143-175</code>。</li>
+  <li><code>openFileForWrite</code> 构造 <code>LocalWriteFile(path, shouldCreateParentDirectories, shouldThrowOnFileAlreadyExists, bufferIo)</code>，见 <code>common/file/FileSystems.cpp:123-131</code>。</li>
+  <li>顺序读封装：<code>FileInputStream(ReadFile&amp;&amp;, bufferSize, MemoryPool*)</code>，见 <code>common/file/FileInputStream.h:30-32</code>。</li>
+  <li>异步读：<code>LocalReadFile::preadvAsync</code> 在有 executor 时把读投递到 <code>LocalReadahead</code> 线程池，见 <code>common/file/File.cpp:267-284</code>、<code>common/file/FileSystems.cpp:87-96</code>。</li>
+</ol>
+<h3>算子阻塞与续接（ContinueFuture）流程</h3>
+<ol class="steps">
+  <li>Driver 调算子 <code>isBlocked(future)</code>，算子若暂时无数据，把一个有效的 <code>ContinueFuture</code> 写入出参并返回非 <code>kNotBlocked</code> 的原因，接口见 <code>exec/Operator.h:292</code>。</li>
+  <li>生产者示例：<code>Exchange::isBlocked</code> 在数据与 split 都未就绪时用 <code>folly::collectAny(futures).unit()</code> 合并两个 future，见 <code>exec/Exchange.cpp:103-140</code>。</li>
+  <li>生产者示例：<code>HashJoinBridge::tableOrFuture</code> 在构建结果未就绪时往 <code>promises_</code> 追加带上下文的 <code>ContinuePromise</code> 并返回其 <code>SemiFuture</code>，见 <code>exec/HashJoinBridge.cpp:297-315</code>。</li>
+  <li>Driver 收到阻塞后 <code>blockDriver</code> 校验 future 有效，构造 <code>BlockingState(driver, future, op, reason)</code> 并返回 <code>StopReason::kBlock</code>，见 <code>exec/Driver.cpp:1178-1199</code>。</li>
+  <li><code>BlockingState</code> 构造时置 <code>hasBlockingFuture</code> 并增加全局阻塞计数，见 <code>exec/Driver.cpp:152-168</code>。</li>
+  <li><code>BlockingState::setResume</code> 把 future 切到 <code>folly::QueuedImmediateExecutor</code>，挂 <code>thenValue</code>：future 完成后清阻塞标志并重新入队 Driver，见 <code>exec/Driver.cpp:170-191</code>。</li>
+  <li>同一链条挂 <code>thenError</code>：future 以异常完成时 <code>VELOX_FAIL</code> 并把异常交给 <code>task()-&gt;setError</code>，见 <code>exec/Driver.cpp:192-201</code>。</li>
+  <li>解决的问题：Driver 线程不等待，阻塞的 Driver 不占线程；完成回调统一重新入队，避免在完成线程上直接执行算子逻辑。</li>
+</ol>
+
+<h2 id="s6">1.6 配置项与开关</h2>
+<p>本章范围内的进程级开关全部是 gflags，集中定义于 <code>flag_definitions/flags.cpp</code>（编译单元定义见 <code>flag_definitions/CMakeLists.txt:14-15</code>）；<code>common/config</code> 自身不定义任何配置键，键由使用方定义。</p>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>velox_memory_num_shared_leaf_pools</code></td><td><code>32</code></td><td>每进程共享叶内存池数量</td><td><code>flag_definitions/flags.cpp:21-24</code></td></tr>
+    <tr><td><code>velox_time_allocations</code></td><td><code>false</code></td><td>记录大块分配/释放的时间与体积</td><td><code>flag_definitions/flags.cpp:26-29</code></td></tr>
+    <tr><td><code>velox_exception_user_stacktrace_enabled</code></td><td><code>false</code></td><td>用户错误是否采集栈</td><td><code>flag_definitions/flags.cpp:32-35</code></td></tr>
+    <tr><td><code>velox_exception_system_stacktrace_enabled</code></td><td><code>true</code></td><td>系统错误是否采集栈</td><td><code>flag_definitions/flags.cpp:37-40</code></td></tr>
+    <tr><td><code>velox_exception_user_stacktrace_rate_limit_ms</code></td><td><code>0</code></td><td>用户错误栈采集最小间隔毫秒，0 为不限</td><td><code>flag_definitions/flags.cpp:42-46</code></td></tr>
+    <tr><td><code>velox_exception_system_stacktrace_rate_limit_ms</code></td><td><code>0</code></td><td>系统错误栈采集最小间隔毫秒，0 为不限</td><td><code>flag_definitions/flags.cpp:48-52</code></td></tr>
+    <tr><td><code>avx2</code></td><td><code>true</code></td><td>机器支持时启用 AVX2</td><td><code>flag_definitions/flags.cpp:56</code></td></tr>
+    <tr><td><code>bmi2</code></td><td><code>true</code></td><td>机器支持时启用 BMI2</td><td><code>flag_definitions/flags.cpp:58</code></td></tr>
+    <tr><td><code>velox_save_input_on_expression_any_failure_path</code></td><td><code>""</code></td><td>表达式任何失败时保存输入向量与 SQL 的目录</td><td><code>flag_definitions/flags.cpp:62-67</code></td></tr>
+    <tr><td><code>velox_save_input_on_expression_system_failure_path</code></td><td><code>""</code></td><td>仅系统失败时保存；被上一个开关覆盖</td><td><code>flag_definitions/flags.cpp:69-75</code></td></tr>
+    <tr><td><code>force_eval_simplified</code></td><td><code>false</code></td><td>强制走简化表达式求值路径</td><td><code>flag_definitions/flags.cpp:77-81</code></td></tr>
+    <tr><td><code>velox_experimental_save_input_on_fatal_signal</code></td><td><code>false</code></td><td>致命信号时序列化正在执行的输入与 SQL（仅调试）</td><td><code>flag_definitions/flags.cpp:83-94</code></td></tr>
+    <tr><td><code>velox_memory_leak_check_enabled</code></td><td><code>false</code></td><td>内存池/管理器泄漏时 check fail</td><td><code>flag_definitions/flags.cpp:98-101</code></td></tr>
+    <tr><td><code>velox_memory_pool_debug_enabled</code></td><td><code>false</code></td><td>内存池记录分配/释放调用点</td><td><code>flag_definitions/flags.cpp:103-106</code></td></tr>
+    <tr><td><code>velox_enable_memory_usage_track_in_default_memory_pool</code></td><td><code>false</code></td><td>默认内存池启用用量跟踪</td><td><code>flag_definitions/flags.cpp:110-113</code></td></tr>
+    <tr><td><code>velox_suppress_memory_capacity_exceeding_error_message</code></td><td><code>false</code></td><td>压缩超限错误文本（测试用）</td><td><code>flag_definitions/flags.cpp:115-119</code></td></tr>
+    <tr><td><code>velox_memory_use_hugepages</code></td><td><code>true</code></td><td>使用显式大页</td><td><code>flag_definitions/flags.cpp:121</code></td></tr>
+    <tr><td><code>cache_prefetch_min_pct</code></td><td><code>80</code></td><td>列预取的最小使用率百分比，大于 100 不预取</td><td><code>flag_definitions/flags.cpp:123-126</code></td></tr>
+    <tr><td><code>velox_ssd_odirect</code></td><td><code>true</code></td><td>SSD 缓存 IO 使用 <code>O_DIRECT</code></td><td><code>flag_definitions/flags.cpp:128</code></td></tr>
+    <tr><td><code>velox_ssd_verify_write</code></td><td><code>false</code></td><td>写 SSD 后回读校验</td><td><code>flag_definitions/flags.cpp:130-133</code></td></tr>
+    <tr><td><code>velox_tpch_text_pool_size_mb</code></td><td><code>300</code></td><td>TPC-H DBGen 文本池大小（MB）</td><td><code>flag_definitions/flags.cpp:136-139</code></td></tr>
+  </tbody>
+</table>
+<p>非 gflag 的结构性开关/默认值：</p>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>FileOptions::bufferIo</code></td><td><code>true</code></td><td>false 时本地文件走 <code>O_DIRECT</code></td><td><code>common/file/FileSystems.h:65-68</code></td></tr>
+    <tr><td><code>FileOptions::shouldThrowOnFileAlreadyExists</code></td><td><code>true</code></td><td>写打开时文件已存在即报错</td><td><code>common/file/FileSystems.h:60-63</code></td></tr>
+    <tr><td><code>FileOptions::shouldCreateParentDirectories</code></td><td><code>false</code></td><td>写打开时递归创建父目录</td><td><code>common/file/FileSystems.h:56-58</code></td></tr>
+    <tr><td><code>FileOptions::kFileCreateConfig</code></td><td><code>file-create-config</code></td><td>文件创建参数的保留键名</td><td><code>common/file/FileSystems.h:48</code></td></tr>
+    <tr><td><code>DirectoryOptions::failIfExists</code></td><td><code>false</code></td><td><code>mkdir</code> 时目录已存在即报错</td><td><code>common/file/FileSystems.h:90-96</code></td></tr>
+    <tr><td><code>FileSystemOptions::readAheadEnabled</code></td><td><code>false</code></td><td>本地文件系统启用后台预读线程池</td><td><code>common/file/FileSystems.h:102-107</code></td></tr>
+    <tr><td><code>ReaderOptions::loadQuantum</code></td><td><code>8MB</code></td><td>单次装载量</td><td><code>common/io/Options.h:61</code></td></tr>
+    <tr><td><code>ReaderOptions::maxCoalesceDistance</code></td><td><code>512K</code></td><td>相邻区间合并的最大距离</td><td><code>common/io/Options.h:62</code></td></tr>
+    <tr><td><code>ReaderOptions::maxCoalesceBytes</code></td><td><code>128M</code></td><td>合并后最大字节数</td><td><code>common/io/Options.h:63</code></td></tr>
+    <tr><td><code>ReaderOptions::prefetchRowGroups</code></td><td><code>1</code></td><td>预取的行组数</td><td><code>common/io/Options.h:64</code></td></tr>
+    <tr><td><code>ReaderOptions::prefetchMode</code></td><td><code>PREFETCH</code></td><td>预取模式</td><td><code>common/io/Options.h:66-69</code></td></tr>
+    <tr><td><code>session_timezone</code>（查询配置）</td><td><code>""</code></td><td>会话时区</td><td><code>core/QueryConfig.h:41</code>、<code>core/QueryConfig.h:740-742</code></td></tr>
+    <tr><td><code>spill_enabled</code>（查询配置）</td><td><code>false</code></td><td>是否允许溢写</td><td><code>core/QueryConfig.h:198</code>、<code>core/QueryConfig.h:748-750</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>引用方式：使用方在自己的 <code>.cpp</code> 里 <code>DECLARE_bool/DECLARE_int32</code>，再读 <code>FLAGS_xxx</code>，示例见 <code>common/process/ProcessBase.cpp:31-33</code>、<code>common/caching/SsdFile.cpp:37</code>、<code>common/caching/SsdFile.cpp:121</code>。</li>
+  <li>影响面最大的开关（按引用模块数判断）：四个 <code>velox_exception_*</code> 栈开关影响所有异常的构造开销（<code>common/base/VeloxException.cpp:134-170</code>）；<code>velox_memory_use_hugepages</code>、<code>velox_memory_num_shared_leaf_pools</code> 影响全部内存分配（<code>common/memory/MemoryAllocator.cpp:421</code>、<code>common/memory/Memory.cpp:82</code>）；<code>velox_ssd_odirect</code> 影响 SSD 缓存 IO 模式（<code>common/caching/SsdFile.cpp:121</code>）。</li>
+  <li>在 aarch64 上 <code>hasAvx2()</code>/<code>hasBmi2()</code> 因编译期宏未定义恒为 <code>false</code>，<code>avx2</code>/<code>bmi2</code> 两个开关在 ARM 平台不产生效果，见 <code>common/process/ProcessBase.cpp:111-125</code>。</li>
+</ul>
+
+<h2 id="s7">1.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>第 2 章 类型系统</strong>：类型解析/比较失败时使用 <code>VELOX_USER_FAIL</code>/<code>VELOX_FAIL</code>；<code>Status::TypeError</code>。方向：第 2 章调用本章。</li>
+  <li><strong>第 3 章 向量与编码</strong>：<code>bits::*</code>（<code>common/base/BitUtil.h:52</code>）、<code>simd::*</code>（<code>common/base/SimdUtil.h:50</code>）、<code>Range&lt;T&gt;</code>。方向：第 3 章调用本章。</li>
+  <li><strong>第 4 章 Plan 表示与接入</strong>：<code>core/QueryConfig</code> 独占 <code>ConfigBase</code>（<code>core/QueryConfig.h:1054</code>）；序列化错误用本章宏。方向：双向，本章只提供容器。</li>
+  <li><strong>第 5 章 表达式编译与求值</strong>：<code>ExceptionContextSetter</code>（<code>expression/Expr.cpp:723-726</code>）、<code>EvalCtx::setStatus</code>（<code>expression/EvalCtx.cpp:169-182</code>）、<code>VELOX_ARITHMETIC_ERROR</code>（<code>common/base/Exceptions.h:295-301</code>）。方向：第 5 章调用本章。</li>
+  <li><strong>第 6 章 函数库与注册机制</strong>：函数内用 <code>VELOX_USER_CHECK</code>/<code>VELOX_UNSUPPORTED</code>/<code>VELOX_NYI</code> 表达用户错误。方向：第 6 章调用本章。</li>
+  <li><strong>第 7 章 执行引擎</strong>：<code>ContinueFuture</code>/<code>BlockingState</code>（<code>exec/Driver.h:224-262</code>）、<code>CALL_OPERATOR</code>（<code>exec/Driver.cpp:363-383</code>）、<code>RuntimeStatWriterScopeGuard</code>。方向：第 7 章调用本章。</li>
+  <li><strong>第 8 章 内存管理与溢写/仲裁</strong>：<code>kMemCapExceeded</code> 等错误码（<code>common/base/VeloxException.h:89-104</code>）；<code>SpillConfig</code> 与两个可重试宏（<code>common/base/SpillConfig.h:28-44</code>）；<code>AsyncSource</code> 用于回收任务（<code>common/memory/SharedArbitrator.cpp:1165</code>）。方向：第 8 章调用本章。</li>
+  <li><strong>第 9 章 连接器、文件格式与序列化</strong>：<code>FileSystem</code>/<code>ReadFile</code>/<code>WriteFile</code> 接口；<code>io::ReaderOptions</code>、<code>io::IoStatistics</code>；各远程文件系统经 <code>registerFileSystem</code> 接入。方向：双向，第 9 章实现本章接口。</li>
+  <li><strong>第 10 章 上游基线与 GFV 增项边界</strong>：velox4j 经 <code>ConfigBase</code>、<code>registerLocalFileSystem</code>、gflags 赋值接入（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:174-179</code>）。方向：GFV 调用本章。</li>
+</ul>
+
+<h2 id="s8">1.8 GFV 关注点</h2>
+<ul class="points">
+  <li>GFV 依赖的通用基础能力只需指路：错误模型（1.4.1–1.4.5）、配置容器（1.4.7）、文件系统（1.4.8–1.4.9）、续接机制（1.4.6）均由 velox4j/gluten 直接复用。</li>
+  <li>本章范围内的 GFV 增项（相对 <code>origin/main</code>）只有一处产品代码改动：<code>FileSystem</code> 新增虚函数 <code>close()</code>，默认空实现，见 <code>common/file/FileSystems.h:178</code>；三仓内未检到它的 override，用途（待核实）。</li>
+  <li>同范围内的其余 GFV 改动是测试注册：<code>velox_base_test</code> 改为 <code>gtest_add_tests</code> 注册并整体 <code>DISABLED</code>，见 <code>common/base/tests/CMakeLists.txt:40-41</code>；意味着本章单测在 GFV 基线上默认不随 CTest 运行。</li>
+  <li>配置入口：velox4j <code>initialize</code> 把 Java 传来的 <code>ConfigArray</code> 转成 <code>ConfigBase</code>，再按 <code>VELOX4J_INIT_PRESET</code>（<code>velox4j.init.preset</code>，默认 <code>SPARK</code>）选择初始化路径，见 <code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:50-54</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:237-256</code>。</li>
+  <li>FLINK 预设复用 SPARK 初始化并叠加 <code>functions::flinksql::registerFunctions()</code>，见 <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224-233</code>。</li>
+  <li>gflags 在 GFV 中不是命令行解析，而是代码赋值：<code>initForSpark</code> 打开内存泄漏检查与两类栈采集，见 <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:175-178</code>；<code>initialize</code> 设 <code>FLAGS_logtostderr</code>，见 <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:239</code>。</li>
+  <li>C++ 异常到 Java 的映射已核实：只有一种 Java 类型，<code>JNI_METHOD_END</code> 把 <code>std::exception::what()</code>（即 <code>VeloxException::State::finalize</code> 拼出的多行文本）作为 Java <code>VeloxException</code> 的消息，见 <code>velox4j:src/main/cpp/main/velox4j/jni/JniCommon.h:32-37</code>。</li>
+  <li>映射后果：<code>Error Source</code>/<code>Error Code</code>/<code>Retriable</code> 信息只存在于消息文本中（格式见 <code>common/base/VeloxException.cpp:195-221</code>），JNI 层不解析为结构化字段。</li>
+  <li>Flink 侧（gluten-flink）按错误类型映射到 Flink 异常（如 <code>ValidationException</code>/<code>TableException</code>）的代码：未找到依据（待核实）。</li>
+  <li><code>VeloxErrorData</code>：在 velox、velox4j、gluten 三仓检索均无此符号；本基线承担“结构化错误数据”角色的是 <code>VeloxException::State</code>（<code>common/base/VeloxException.h:238-273</code>），跨语言只传 <code>what()</code> 文本。</li>
+  <li>对 GFV 的含义：若 Flink 侧需要区分用户错误与系统错误，需解析 <code>what()</code> 文本中的 <code>Error Source:</code> 行，或扩展 velox4j 的 JNI 错误桥（属第 10 章 GFV 增项）。</li>
+</ul>
+
+<h2 id="s9">1.9 常见陷阱</h2>
+<ol class="steps">
+  <li>误以为 <code>VELOX_CHECK</code> 失败是用户错误。正确：<code>VELOX_CHECK</code>/<code>VELOX_FAIL</code> 抛 <code>VeloxRuntimeError</code>（<code>RUNTIME</code>/<code>INVALID_STATE</code>），会被 <code>TRY</code> 之外的逻辑当作系统故障；面向用户输入用 <code>VELOX_USER_CHECK</code>/<code>VELOX_USER_FAIL</code>，见 <code>common/base/Exceptions.h:195-203</code>、<code>common/base/Exceptions.h:255-263</code>、<code>common/base/Exceptions.h:351-357</code>、<code>common/base/Exceptions.h:422-428</code>。</li>
+  <li>用 <code>VELOX_CHECK</code> 做算术溢出检查。正确：溢出应抛 <code>ARITHMETIC_ERROR</code> 用户错误，用 <code>checkedPlus</code> 等或 <code>VELOX_ARITHMETIC_ERROR</code>，见 <code>common/base/CheckedArithmetic.h:26-34</code>、<code>common/base/Exceptions.h:295-301</code>。</li>
+  <li>在 release 构建里依赖 <code>VELOX_DCHECK</code>/<code>VELOX_USER_DCHECK</code> 的副作用。正确：<code>NDEBUG</code> 下这些宏展开为 <code>VELOX_CHECK(true)</code>，见 <code>common/base/Exceptions.h:339-348</code>、<code>common/base/Exceptions.h:411-419</code>。</li>
+  <li>用 <code>exceptionType()</code> 判断用户错误。正确：<code>isUserError()</code> 以 <code>errorSource == USER</code> 判定，见 <code>common/base/VeloxException.h:221-223</code>。</li>
+  <li>捕获 <code>VeloxException</code> 后用 <code>what()</code> 做逻辑判断。正确：<code>what()</code> 是多行可读文本且惰性拼接，应使用 <code>errorCode()</code>/<code>errorSource()</code>/<code>message()</code>，见 <code>common/base/VeloxException.h:197-207</code>、<code>common/base/VeloxException.cpp:191-274</code>。</li>
+  <li>在不可变 <code>ConfigBase</code> 上调用 <code>set</code>/<code>unset</code>/<code>reset</code>。正确：构造时传 <code>mutable = true</code>，见 <code>common/config/Config.h:79-82</code>、<code>common/config/Config.h:86-102</code>。</li>
+  <li>对可变 <code>ConfigBase</code> 调用 <code>rawConfigs()</code>。正确：可变实例用 <code>rawConfigsCopy()</code>，见 <code>common/config/Config.cpp:127-139</code>。</li>
+  <li>把非法配置值当用户错误处理。正确：<code>Entry&lt;T&gt;</code> 默认转换失败抛运行时错误 <code>INVALID_STATE</code>，需要用户错误语义时自定义 <code>toT</code>，见 <code>common/config/Config.h:59-70</code>。</li>
+  <li>忘记注册文件系统就直接 <code>getFileSystem</code>。正确：先调用 <code>registerLocalFileSystem()</code> 或对应的 <code>registerFileSystem</code>，否则 <code>VELOX_FAIL</code>，见 <code>common/file/FileSystems.cpp:52-63</code>、<code>common/file/FileSystems.cpp:257-261</code>。</li>
+  <li>多次调用 <code>registerLocalFileSystem</code> 期望更换 <code>FileSystemOptions</code>。正确：本地实例由 <code>call_once</code> 固化，首次调用的配置生效，见 <code>common/file/FileSystems.cpp:238-250</code>。</li>
+  <li>在 Driver 线程上阻塞等待 <code>ContinueFuture</code>。正确：把 future 交给 <code>isBlocked</code> 出参，由 <code>BlockingState::setResume</code> 重新入队，见 <code>exec/Driver.cpp:170-191</code>。</li>
+  <li>让 <code>ContinuePromise</code> 未兑现就析构。正确：所有路径都要 <code>setValue</code>/<code>setException</code>，否则析构时打 <code>PROMISE: Unfulfilled promise</code> 警告，见 <code>common/future/VeloxPromise.h:38-43</code>。</li>
+  <li>在 ARM 平台开启 <code>avx2</code>/<code>bmi2</code> 期望生效。正确：两函数在未定义 <code>__AVX2__</code>/<code>__BMI2__</code> 宏时恒返回 <code>false</code>，见 <code>common/process/ProcessBase.cpp:111-125</code>。</li>
+  <li>把用户错误栈当成默认可用。正确：用户错误栈默认关闭，需 <code>velox_exception_user_stacktrace_enabled=true</code>，见 <code>flag_definitions/flags.cpp:32-35</code>、<code>common/base/VeloxException.cpp:137-141</code>。</li>
+</ol>
+
+<h2 id="s10">1.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch01-common-base.html">第 1 章类图（交互式查看页）</a>。类图共 6 个面板、30 个节点、27 条边；实线三角为继承，菱形为组合/持有，虚线箭头为依赖/创建，实线箭头为关联。各面板说明如下。</p>
+<ul class="points">
+  <li>面板 A（错误模型）：<code>VeloxException</code> → <code>VeloxUserError</code>/<code>VeloxRuntimeError</code> 的继承；<code>VeloxException</code> 组合 <code>VeloxException::State</code>（<code>state_ 1</code>）并依赖 <code>ExceptionContext</code>（构造时取线程局部上下文）；<code>State</code> 关联“error_source 常量”“error_code 常量”两个说明节点；“检查宏家族”说明节点以依赖边指向两个具体异常类，表示宏到异常类型的映射。</li>
+  <li>面板 B（Status 通道）：<code>Status</code> 组合 <code>Status::State</code>（<code>state_ 0..1</code>，nullptr 即成功）；<code>Status::State</code> 依赖 <code>enum StatusCode</code>；<code>Expected&lt;T&gt;</code> 依赖 <code>Status</code>（<code>folly::Expected&lt;T, Status&gt;</code>）。</li>
+  <li>面板 C（异步续接）：<code>folly::Promise&lt;T&gt;</code> → <code>VeloxPromise&lt;T&gt;</code> 的继承；<code>VeloxPromise&lt;T&gt;</code> 依赖 <code>ContinueFuture</code> 别名节点（<code>ContinuePromise = VeloxPromise&lt;Unit&gt;</code>）；<code>AsyncSource&lt;Item&gt;</code> 组合 <code>ContinueFuture</code>（<code>promise_ 0..1</code>）；<code>exec::BlockingState</code> 组合 <code>ContinueFuture</code>（<code>future_ 1</code>）。</li>
+  <li>面板 D（配置体系）：<code>core::QueryConfig</code> 组合 <code>ConfigBase</code>（<code>config_ 1</code>）；<code>ConfigBase</code> 关联 <code>ConfigBase::Entry&lt;T&gt;</code>（作为 <code>get&lt;T&gt;(entry)</code>/<code>set(entry, val)</code> 的参数）；面板 E1 的 <code>FileSystem</code> 以依赖边指向 <code>ConfigBase</code>（<code>config_</code> 持有）。</li>
+  <li>面板 E1（文件系统抽象与注册）：<code>FileSystem</code> → <code>LocalFileSystem</code> 的继承；<code>FileSystem</code> 以依赖边指向 E2 的 <code>ReadFile</code>/<code>WriteFile</code>，表示 <code>openFileForRead/Write</code> 创建；<code>FileOptions</code> 为独立说明节点（打开文件的入参结构）。</li>
+  <li>面板 E2（读写文件体系）：<code>ReadFile</code> → <code>LocalReadFile</code>/<code>InMemoryReadFile</code>、<code>WriteFile</code> → <code>LocalWriteFile</code>/<code>InMemoryWriteFile</code> 的继承；<code>FileInputStream</code> 依赖 <code>ReadFile</code>（包装 <code>unique_ptr&lt;ReadFile&gt;</code>）；<code>LocalReadFile</code> 以依赖边指向面板 C 的 <code>ContinueFuture</code>（<code>preadvAsync</code> 返回 <code>SemiFuture</code>）。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch01-common-base.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第1章 公共基础层 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第1章 公共基础层 类图</h1>
+  <div class="sub">源码锚点：repos/velox  common/base、common/future、common/config、common/file、common/io、flag_definitions（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch01-common-base.md">ch01-common-base.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="3390" height="1797" viewBox="0 0 3390 1797" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="3390" height="1797" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="1761" height="680" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 错误模型（common/base/VeloxException.h、Exceptions.h）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="26" y="802" width="1090" height="427" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="826" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. Status 通道（common/base/Status.h）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="26" y="1259" width="1079" height="410" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="1283" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. 异步续接（common/future/VeloxPromise.h、common/base/AsyncSource.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="1827" y="92" width="790" height="461" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="1843" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. 配置体系（common/config/Config.h）</text>
+</g>
+<g id="panel-E" class="panel">
+<rect x="1827" y="583" width="506" height="663" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="1843" y="607" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">E1. 文件系统抽象与注册（common/file/FileSystems.h、.cpp）</text>
+</g>
+<g id="panel-F" class="panel">
+<rect x="1827" y="1276" width="1537" height="495" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="1843" y="1300" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">E2. 读写文件体系（common/file/File.h）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第1章 公共基础层 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  common/base、common/future、common/config、common/file、common/io、flag_definitions（基线分支 gluten-20260829）</text>
+<rect x="2630" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="2650.0" y1="48.0" x2="2710.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="2710,41 2702,54 2718,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="2726" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="2790.0" y1="48.0" x2="2850.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="2790,48 2796,42 2802,48 2796,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="2866" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="2960.0" y1="48.0" x2="3020.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3020.0,48.0 3009.0,53.0 3009.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="3036" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="3100.0" y1="48.0" x2="3160.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3160.0,48.0 3149.0,53.0 3149.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="3176" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="3266" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="3310" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="VeloxException">
+<rect x="527" y="152" width="367" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="527" y="152" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="527" y="172" width="367" height="8" fill="#dbe7f6"/>
+<text x="710" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxException</text>
+<text x="537" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public std::exception  (VeloxException.h:134)</text>
+<text x="537" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ what() : const char*  (VeloxException.h:177)</text>
+<text x="537" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ errorCode() / errorSource() / exceptionType()</text>
+<text x="537" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isUserError()  // errorSource == USER  (:221)</text>
+<text x="537" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isRetriable() / message() / context()</text>
+<text x="537" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- state_ : shared_ptr&lt;const State&gt;  (:278)</text>
+</g>
+<g id="n1" class="node" data-node="VeloxUserError">
+<rect x="70" y="354" width="418" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="354" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="374" width="418" height="8" fill="#dbe7f6"/>
+<text x="279" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxUserError</text>
+<text x="80" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ VeloxUserError(file, line, fn, expr, msg, src, code,</text>
+<text x="80" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    retriable)</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // src 被忽略，强制 USER  (VeloxException.h:299)</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ VeloxUserError(exception_ptr, msg, retriable)</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // 包装：code = INVALID_ARGUMENT  (:315)</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exceptionType = Type::kUser  (:302)</text>
+</g>
+<g id="n2" class="node" data-node="VeloxRuntimeError «final»">
+<rect x="514" y="354" width="396" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="354" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="374" width="396" height="8" fill="#dbe7f6"/>
+<text x="712" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxRuntimeError «final»</text>
+<text x="524" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ VeloxRuntimeError(file, line, fn, expr, msg, src,</text>
+<text x="524" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    code, retriable)</text>
+<text x="524" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // src 被忽略，强制 RUNTIME  (VeloxException.h:339)</text>
+<text x="524" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ VeloxRuntimeError(exception_ptr, msg, retriable)</text>
+<text x="524" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // 包装：errorCode 为空串  (:160-174)</text>
+<text x="524" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exceptionType = Type::kSystem  (:342)</text>
+</g>
+<g id="n3" class="node" data-node="VeloxException::State">
+<rect x="936" y="354" width="407" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="936" y="354" width="407" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="936" y="374" width="407" height="8" fill="#dbe7f6"/>
+<text x="1140" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxException::State</text>
+<text x="946" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- stackTrace : unique_ptr&lt;process::StackTrace&gt;</text>
+<text x="946" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- exceptionType / exceptionName</text>
+<text x="946" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- file / line / function / failingExpression</text>
+<text x="946" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- message / errorSource / errorCode</text>
+<text x="946" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- context / additionalContext</text>
+<text x="946" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isRetriable / wrappedException</text>
+<text x="946" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finalize() 惰性拼接 what()  (VeloxException.cpp:191)</text>
+</g>
+<g id="n4" class="node" data-node="ExceptionContext">
+<rect x="1369" y="354" width="374" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1369" y="354" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1369" y="374" width="374" height="8" fill="#dbe7f6"/>
+<text x="1556" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExceptionContext</text>
+<text x="1379" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- messageFunc : string (*)(Type, void*)</text>
+<text x="1379" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- arg : void*    - isEssential : bool</text>
+<text x="1379" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- parent : ExceptionContext*</text>
+<text x="1379" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ message(type) : string  (VeloxException.h:404)</text>
+<text x="1379" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ExceptionContextSetter RAII 设置/恢复  (:441-455)</text>
+</g>
+<g id="n5" class="node note" data-node="error_source 常量">
+<rect x="70" y="573" width="241" height="121" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="297,573 297,587 311,587" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="82" y="593" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">error_source 常量</text>
+<text x="80" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">USER      坏输入 / 不支持的用法</text>
+<text x="80" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">RUNTIME   内部状态异常</text>
+<text x="80" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">SYSTEM    系统不可靠因素</text>
+<text x="80" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">folly::fixed_string 常量，非枚举</text>
+<text x="80" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(VeloxException.h:40-56)</text>
+<rect x="70" y="573" width="241" height="121" fill="transparent"/>
+</g>
+<g id="n6" class="node note" data-node="error_code 常量">
+<rect x="337" y="573" width="418" height="138" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="741,573 741,587 755,587" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="349" y="593" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">error_code 常量</text>
+<text x="347" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">用户：GENERIC_USER_ERROR INVALID_ARGUMENT</text>
+<text x="347" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  UNSUPPORTED ARITHMETIC_ERROR SCHEMA_MISMATCH</text>
+<text x="347" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">运行时：INVALID_STATE UNREACHABLE_CODE NOT_IMPLEMENTED</text>
+<text x="347" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  MEM_CAP_EXCEEDED MEM_ARBITRATION_FAILURE MEM_ABORTED</text>
+<text x="347" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  SPILL_LIMIT_EXCEEDED FILE_NOT_FOUND …</text>
+<text x="347" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(VeloxException.h:58-132)</text>
+<rect x="337" y="573" width="418" height="138" fill="transparent"/>
+</g>
+<g id="n7" class="node note" data-node="检查宏家族">
+<rect x="781" y="573" width="359" height="155" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="1126,573 1126,587 1140,587" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="793" y="593" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">检查宏家族</text>
+<text x="791" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_CHECK / VELOX_CHECK_OK / VELOX_FAIL</text>
+<text x="791" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → VeloxRuntimeError  RUNTIME / INVALID_STATE</text>
+<text x="791" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_USER_CHECK / VELOX_USER_FAIL</text>
+<text x="791" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → VeloxUserError  USER / INVALID_ARGUMENT</text>
+<text x="791" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_UNSUPPORTED → User / UNSUPPORTED</text>
+<text x="791" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_NYI → Runtime / NOT_IMPLEMENTED</text>
+<text x="791" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(Exceptions.h:195-203, 255-263, 422-436)</text>
+<rect x="781" y="573" width="359" height="155" fill="transparent"/>
+</g>
+<g id="n8" class="node" data-node="Status «nodiscard»">
+<rect x="70" y="862" width="396" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="862" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="882" width="396" height="8" fill="#dbe7f6"/>
+<text x="268" y="881" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Status «nodiscard»</text>
+<text x="80" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ OK()  UserError()  TypeError() … NotImplemented()</text>
+<text x="80" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ok()  isUserError()  code()  message()</text>
+<text x="80" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toString() = &quot;&lt;类名&gt;: &lt;消息&gt;&quot;  (Status.cpp:87)</text>
+<text x="80" y="959" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ withMessage()   operator&amp; 保留首个错误</text>
+<text x="80" y="976" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- state_ : State*  // nullptr 即成功  (Status.h:438)</text>
+</g>
+<g id="n9" class="node" data-node="Status::State">
+<rect x="161" y="1047" width="162" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="161" y="1047" width="162" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="161" y="1067" width="162" height="8" fill="#dbe7f6"/>
+<text x="242" y="1066" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Status::State</text>
+<text x="171" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- code : StatusCode</text>
+<text x="171" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- msg : string</text>
+<text x="171" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(Status.h:431-434)</text>
+</g>
+<g id="n10" class="node" data-node="enum StatusCode">
+<rect x="349" y="1047" width="352" height="138" rx="6" fill="#fdf0e6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="349" y="1047" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="349" y="1067" width="352" height="8" fill="#dbe7f6"/>
+<text x="525" y="1066" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">enum StatusCode</text>
+<text x="359" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kOK = 0</text>
+<text x="359" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kUserError=1  kTypeError=2  kIndexError=3</text>
+<text x="359" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kKeyError=4  kAlreadyExists=5  kOutOfMemory=6</text>
+<text x="359" y="1144" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kIOError=7  kCancelled=8  kInvalid=9</text>
+<text x="359" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kUnknownError=10  kNotImplemented=11</text>
+<text x="359" y="1178" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">int8_t 枚举  (Status.h:176-189)</text>
+</g>
+<g id="n11" class="node" data-node="Expected&lt;T&gt;">
+<rect x="727" y="1047" width="345" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="727" y="1047" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="727" y="1067" width="345" height="8" fill="#dbe7f6"/>
+<text x="900" y="1066" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Expected&lt;T&gt;</text>
+<text x="737" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">= folly::Expected&lt;T, Status&gt;  (Status.h:560)</text>
+<text x="737" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_RETURN_IF / VELOX_RETURN_NOT_OK</text>
+<text x="737" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VELOX_RETURN_UNEXPECTED_IF / NOT_OK</text>
+</g>
+<g id="n12" class="node" data-node="folly::Promise&lt;T&gt; «外部»">
+<rect x="70" y="1319" width="264" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1319" width="264" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1339" width="264" height="8" fill="#dbe7f6"/>
+<text x="202" y="1338" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">folly::Promise&lt;T&gt; «外部»</text>
+<text x="80" y="1365" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ set_value / set_exception</text>
+<text x="80" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getSemiFuture() : SemiFuture&lt;T&gt;</text>
+<text x="80" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isFulfilled()</text>
+</g>
+<g id="n13" class="node" data-node="VeloxPromise&lt;T&gt;">
+<rect x="70" y="1521" width="367" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1521" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1541" width="367" height="8" fill="#dbe7f6"/>
+<text x="254" y="1540" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxPromise&lt;T&gt;</text>
+<text x="80" y="1567" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public folly::Promise&lt;T&gt;  (VeloxPromise.h:26)</text>
+<text x="80" y="1584" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- context_ : string</text>
+<text x="80" y="1601" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">~VeloxPromise() 未兑现则 LOG(WARNING)  (:38-43)</text>
+<text x="80" y="1618" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ makeEmpty(ctx) «static»  (:55)</text>
+</g>
+<g id="n14" class="node" data-node="ContinueFuture «别名»">
+<rect x="513" y="1521" width="381" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="513" y="1521" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="513" y="1541" width="381" height="8" fill="#dbe7f6"/>
+<text x="703" y="1540" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ContinueFuture «别名»</text>
+<text x="523" y="1567" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ContinueFuture = folly::SemiFuture&lt;Unit&gt;  (:65)</text>
+<text x="523" y="1584" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ContinuePromise = VeloxPromise&lt;Unit&gt;  (:64)</text>
+<text x="523" y="1601" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ makeVeloxContinuePromiseContract(ctx)  (:68-73)</text>
+</g>
+<g id="n15" class="node" data-node="AsyncSource&lt;Item&gt;">
+<rect x="360" y="1319" width="323" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="360" y="1319" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="360" y="1339" width="323" height="8" fill="#dbe7f6"/>
+<text x="522" y="1338" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">AsyncSource&lt;Item&gt;</text>
+<text x="370" y="1365" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- make_ : function&lt;unique_ptr&lt;Item&gt;()&gt;</text>
+<text x="370" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- item_ : unique_ptr&lt;Item&gt;</text>
+<text x="370" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- promise_ : unique_ptr&lt;ContinuePromise&gt;</text>
+<text x="370" y="1416" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- exception_ : exception_ptr</text>
+<text x="370" y="1433" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ move() : unique_ptr&lt;Item&gt;   + prepare()</text>
+<text x="370" y="1450" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(AsyncSource.h:41)</text>
+</g>
+<g id="n16" class="node" data-node="exec::BlockingState">
+<rect x="709" y="1319" width="352" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="709" y="1319" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="709" y="1339" width="352" height="8" fill="#dbe7f6"/>
+<text x="885" y="1338" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">exec::BlockingState</text>
+<text x="719" y="1365" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driver_ : shared_ptr&lt;Driver&gt;</text>
+<text x="719" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- future_ : ContinueFuture  (Driver.h:260)</text>
+<text x="719" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- operator_ / reason_ / sinceUs_</text>
+<text x="719" y="1416" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setResume(state) «static»  (Driver.cpp:170)</text>
+<text x="719" y="1433" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ future() : ContinueFuture  (Driver.h:248)</text>
+</g>
+<g id="n17" class="node" data-node="ConfigBase">
+<rect x="1871" y="337" width="374" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="337" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="357" width="374" height="8" fill="#dbe7f6"/>
+<text x="2058" y="356" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConfigBase</text>
+<text x="1881" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- configs_ : unordered_map&lt;string, string&gt;</text>
+<text x="1881" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- mutex_ : shared_mutex    - mutable_ : bool</text>
+<text x="1881" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ get&lt;T&gt;(entry) : T   // 缺省取 defaultVal</text>
+<text x="1881" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (Config.h:106)</text>
+<text x="1881" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ get&lt;T&gt;(key) : Optional&lt;T&gt;   + get&lt;T&gt;(key, def)</text>
+<text x="1881" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ set / unset / reset  // 仅 mutable 实例</text>
+<text x="1881" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ valueExists / rawConfigs / rawConfigsCopy</text>
+<text x="1881" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(Config.h:50-159)</text>
+</g>
+<g id="n18" class="node" data-node="ConfigBase::Entry&lt;T&gt;">
+<rect x="2271" y="337" width="302" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2271" y="337" width="302" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2271" y="357" width="302" height="8" fill="#dbe7f6"/>
+<text x="2422" y="356" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConfigBase::Entry&lt;T&gt;</text>
+<text x="2281" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ key : const string</text>
+<text x="2281" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ defaultVal : const T</text>
+<text x="2281" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toStr : function&lt;string(const T&amp;)&gt;</text>
+<text x="2281" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toT : function&lt;T(key, val)&gt;</text>
+<text x="2281" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // 默认 folly::tryTo，失败 VELOX_CHECK</text>
+<text x="2281" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (Config.h:59-70)</text>
+</g>
+<g id="n19" class="node" data-node="core::QueryConfig">
+<rect x="1871" y="152" width="376" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="152" width="376" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="172" width="376" height="8" fill="#dbe7f6"/>
+<text x="2059" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">core::QueryConfig</text>
+<text x="1881" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- config_ : unique_ptr&lt;ConfigBase&gt;</text>
+<text x="1881" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (QueryConfig.h:1054)</text>
+<text x="1881" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ sessionTimezone()  spillEnabled() …</text>
+<text x="1881" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ get&lt;T&gt;(key, default) 转发  (QueryConfig.h:1037)</text>
+<text x="1881" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 非 ConfigBase 子类  (QueryConfig.h:28)</text>
+</g>
+<g id="n20" class="node" data-node="FileSystem «abstract»">
+<rect x="1874" y="643" width="412" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1874" y="643" width="412" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1874" y="663" width="412" height="8" fill="#dbe7f6"/>
+<text x="2080" y="662" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FileSystem «abstract»</text>
+<text x="1884" y="689" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ name() = 0    + extractPath(path)  // 默认 VELOX_NYI</text>
+<text x="1884" y="706" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ openFileForRead(path, FileOptions) = 0</text>
+<text x="1884" y="723" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (FileSystems.h:169)</text>
+<text x="1884" y="740" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ openFileForWrite(path, FileOptions) = 0  (:174)</text>
+<text x="1884" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ remove / rename / exists / list / mkdir / rmdir = 0</text>
+<text x="1884" y="774" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># config_ : shared_ptr&lt;const ConfigBase&gt;  (:231)</text>
+<text x="1884" y="791" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ close() {}  // GFV 增项  (:178)</text>
+</g>
+<g id="n21" class="node" data-node="LocalFileSystem">
+<rect x="1871" y="862" width="418" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="862" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="882" width="418" height="8" fill="#dbe7f6"/>
+<text x="2080" y="881" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LocalFileSystem</text>
+<text x="1881" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ name() = &quot;Local FS&quot;  (FileSystems.cpp:105)</text>
+<text x="1881" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ schemeMatcher(): '/' 或 'file:' 开头  (:228-234)</text>
+<text x="1881" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ fileSystemGenerator(): call_once 单例  (:238-250)</text>
+<text x="1881" y="959" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- executor_ : CPUThreadPoolExecutor  // LocalReadahead</text>
+<text x="1881" y="976" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(FileSystems.cpp:81)</text>
+</g>
+<g id="n22" class="node" data-node="FileOptions">
+<rect x="1871" y="1047" width="418" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1047" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1067" width="418" height="8" fill="#dbe7f6"/>
+<text x="2080" y="1066" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FileOptions</text>
+<text x="1881" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ values : unordered_map&lt;string, string&gt;</text>
+<text x="1881" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ pool : MemoryPool*    + fileSize : optional&lt;int64_t&gt;</text>
+<text x="1881" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shouldCreateParentDirectories{false}</text>
+<text x="1881" y="1144" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shouldThrowOnFileAlreadyExists{true}</text>
+<text x="1881" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ bufferIo{true}  // false → O_DIRECT</text>
+<text x="1881" y="1178" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// openFileForRead / openFileForWrite 入参</text>
+<text x="1881" y="1195" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (FileSystems.h:43-68)</text>
+</g>
+<g id="n23" class="node" data-node="ReadFile «abstract»">
+<rect x="1871" y="1336" width="410" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1336" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1356" width="410" height="8" fill="#dbe7f6"/>
+<text x="2076" y="1355" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ReadFile «abstract»</text>
+<text x="1881" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ pread(offset, length, buf, stats) = 0  (File.h:60)</text>
+<text x="1881" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ preadv(...)  + preadv(regions, iobufs)</text>
+<text x="1881" y="1416" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ preadvAsync(...) : SemiFuture&lt;uint64_t&gt;  (:114)</text>
+<text x="1881" y="1433" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shouldCoalesce() = 0  + size() = 0  + memoryUsage()</text>
+<text x="1881" y="1450" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    = 0</text>
+<text x="1881" y="1467" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getNaturalReadSize() = 0    # bytesRead_ :</text>
+<text x="1881" y="1484" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    atomic&lt;uint64_t&gt;</text>
+<text x="1881" y="1501" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 所有方法要求线程安全  (File.h:48)</text>
+</g>
+<g id="n24" class="node" data-node="WriteFile «abstract»">
+<rect x="2307" y="1336" width="403" height="121" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2307" y="1336" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2307" y="1356" width="403" height="8" fill="#dbe7f6"/>
+<text x="2508" y="1355" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">WriteFile «abstract»</text>
+<text x="2317" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append(string_view) = 0  (File.h:169)</text>
+<text x="2317" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ flush() = 0    + close() = 0    + size() = 0</text>
+<text x="2317" y="1416" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append(IOBuf)  + write(iovecs, offset, length)</text>
+<text x="2317" y="1433" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ truncate(newSize)  + setAttributes / getAttributes</text>
+<text x="2317" y="1450" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(File.h:164-219)</text>
+</g>
+<g id="n25" class="node" data-node="LocalReadFile «final»">
+<rect x="1871" y="1572" width="425" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1572" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1871" y="1592" width="425" height="8" fill="#dbe7f6"/>
+<text x="2084" y="1591" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LocalReadFile «final»</text>
+<text x="1881" y="1618" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- fd_ : int32_t   - executor_ : Executor*   - size_</text>
+<text x="1881" y="1635" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ 构造：O_RDONLY，bufferIo=false → O_DIRECT</text>
+<text x="1881" y="1652" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (File.cpp:143-152)</text>
+<text x="1881" y="1669" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ preadvAsync：有 executor 则投递线程池</text>
+<text x="1881" y="1686" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    (File.cpp:267-284)</text>
+<text x="1881" y="1703" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ hasPreadvAsync() = executor_ != nullptr  (File.h:328)</text>
+<text x="1881" y="1720" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getNaturalReadSize() = 10MB   shouldCoalesce = false</text>
+</g>
+<g id="n26" class="node" data-node="LocalWriteFile «final»">
+<rect x="2597" y="1572" width="418" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2597" y="1572" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2597" y="1592" width="418" height="8" fill="#dbe7f6"/>
+<text x="2806" y="1591" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LocalWriteFile «final»</text>
+<text x="2607" y="1618" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- fd_ / path_ / size_ / attributes_ / closed_</text>
+<text x="2607" y="1635" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ 构造：O_WRONLY|O_CREAT (+O_EXCL)  (File.cpp:317-319)</text>
+<text x="2607" y="1652" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ truncate / flush(→fsync) / close  (File.cpp:436-481)</text>
+<text x="2607" y="1669" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setAttributes / getAttributes  (File.h:392-395)</text>
+</g>
+<g id="n27" class="node" data-node="InMemoryReadFile">
+<rect x="2322" y="1572" width="249" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2322" y="1572" width="249" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2322" y="1592" width="249" height="8" fill="#dbe7f6"/>
+<text x="2446" y="1591" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">InMemoryReadFile</text>
+<text x="2332" y="1618" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public ReadFile  (File.h:232)</text>
+<text x="2332" y="1635" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ pread / preadv / size</text>
+<text x="2332" y="1652" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shouldCoalesce() = false</text>
+<text x="2332" y="1669" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 测试与内存表用</text>
+</g>
+<g id="n28" class="node" data-node="InMemoryWriteFile «final»">
+<rect x="3041" y="1572" width="279" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3041" y="1572" width="279" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3041" y="1592" width="279" height="8" fill="#dbe7f6"/>
+<text x="3180" y="1591" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">InMemoryWriteFile «final»</text>
+<text x="3051" y="1618" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public WriteFile  (File.h:280)</text>
+<text x="3051" y="1635" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- file_ : string*</text>
+<text x="3051" y="1652" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append / size  (File.cpp:128-141)</text>
+</g>
+<g id="n29" class="node" data-node="FileInputStream">
+<rect x="2736" y="1336" width="381" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2736" y="1336" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2736" y="1356" width="381" height="8" fill="#dbe7f6"/>
+<text x="2926" y="1355" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FileInputStream</text>
+<text x="2746" y="1382" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public ByteInputStream  (FileInputStream.h:28)</text>
+<text x="2746" y="1399" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ (ReadFile&amp;&amp;, bufferSize, MemoryPool*)  (:30-32)</text>
+<text x="2746" y="1416" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 包装 unique_ptr&lt;ReadFile&gt;</text>
+<text x="2746" y="1433" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ readBytes / nextView / skip / seekp</text>
+<text x="2746" y="1450" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ maybeIssueReadahead  (:84)</text>
+</g>
+<g id="e0" class="edge inh" data-src="VeloxException" data-dst="VeloxUserError">
+<polygon points="710.2,290.0 702.2,303.0 718.2,303.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="710.2" y1="303.0" x2="710.2" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="710.2" y1="330.0" x2="279.0" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="330.0" x2="279.0" y2="354.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e1" class="edge inh" data-src="VeloxException" data-dst="VeloxRuntimeError «final»">
+<polygon points="710.2,290.0 702.2,303.0 718.2,303.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="710.2" y1="303.0" x2="710.2" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="710.2" y1="330.0" x2="712.0" y2="330.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="712.0" y1="330.0" x2="712.0" y2="354.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e2" class="edge comp" data-src="VeloxException" data-dst="VeloxException::State" data-label="state_ 1">
+<polygon points="710.2,290.0 704.2,300.0 710.2,310.0 716.2,300.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="710.2" y1="310.0" x2="710.2" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="710.2" y1="330.0" x2="1139.5" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="1139.5" y1="330.0" x2="1139.5" y2="354.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="1139.5,354.0 1134.5,343.0 1144.5,343.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="931" y="312" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="935" y="325" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">state_ 1</text>
+</g>
+<g id="e3" class="edge dep" data-src="VeloxException" data-dst="ExceptionContext" data-label="构造时取线程局部 context">
+<polyline points="636.8,290.0 636.8,322.0 1556.0,322.0 1556.0,354.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1556.0,354.0 1551.0,343.0 1561.0,343.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1018" y="302" width="158" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1022" y="315" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">构造时取线程局部 context</text>
+</g>
+<g id="e4" class="edge assoc" data-src="VeloxException::State" data-dst="error_source 常量">
+<line x1="1139.5" y1="509.0" x2="1139.5" y2="549.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="1139.5" y1="549.0" x2="190.5" y2="549.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="190.5" y1="549.0" x2="190.5" y2="573.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="190.5,573.0 185.6,562.0 195.4,562.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e5" class="edge assoc" data-src="VeloxException::State" data-dst="error_code 常量" data-label="errorCode 取值">
+<line x1="1139.5" y1="509.0" x2="1139.5" y2="549.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="1139.5" y1="549.0" x2="546.0" y2="549.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="546.0" y1="549.0" x2="546.0" y2="573.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="546.0,573.0 541.0,562.0 551.0,562.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="849" y="531" width="99" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="853" y="544" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">errorCode 取值</text>
+</g>
+<g id="e6" class="edge dep" data-src="检查宏家族" data-dst="VeloxUserError" data-label="用户检查宏">
+<polyline points="960.5,573.0 960.5,532.5 279.0,532.5 279.0,492.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="279.0,492.0 283.9,503.0 274.1,503.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="586" y="512" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="590" y="526" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">用户检查宏</text>
+</g>
+<g id="e7" class="edge dep" data-src="检查宏家族" data-dst="VeloxRuntimeError «final»">
+<polyline points="781.0,650.5 845.5,650.5 845.5,423.0 910.0,423.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="910.0,423.0 899.0,427.9 899.0,418.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge comp" data-src="Status «nodiscard»" data-dst="Status::State" data-label="state_ 0..1">
+<polygon points="268.0,983.0 262.0,993.0 268.0,1003.0 274.0,993.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="268.0" y1="1003.0" x2="268.0" y2="1023.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="268.0" y1="1023.0" x2="242.0" y2="1023.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="242.0" y1="1023.0" x2="242.0" y2="1047.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="242.0,1047.0 237.1,1036.0 246.9,1036.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="261" y="1005" width="82" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="265" y="1018" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">state_ 0..1</text>
+</g>
+<g id="e9" class="edge dep" data-src="Status::State" data-dst="enum StatusCode">
+<polyline points="323.0,1090.5 336.0,1090.5 336.0,1116.0 349.0,1116.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="349.0,1116.0 338.0,1121.0 338.0,1111.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e10" class="edge dep" data-src="Expected&lt;T&gt;" data-dst="Status «nodiscard»" data-label="错误类型">
+<polyline points="899.5,1047.0 899.5,1015.0 188.8,1015.0 188.8,983.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="188.8,983.0 193.8,994.0 183.9,994.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="516" y="995" width="56" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="520" y="1008" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">错误类型</text>
+</g>
+<g id="e11" class="edge inh" data-src="folly::Promise&lt;T&gt; «外部»" data-dst="VeloxPromise&lt;T&gt;">
+<polygon points="202.0,1406.0 194.0,1419.0 210.0,1419.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="202.0" y1="1419.0" x2="202.0" y2="1497.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="202.0" y1="1497.0" x2="253.5" y2="1497.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="253.5" y1="1497.0" x2="253.5" y2="1521.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e12" class="edge dep" data-src="VeloxPromise&lt;T&gt;" data-dst="ContinueFuture «别名»">
+<polyline points="437.0,1573.0 474.9,1573.0 474.9,1564.5 512.8,1564.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="512.8,1564.5 501.8,1569.5 501.8,1559.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e13" class="edge comp" data-src="AsyncSource&lt;Item&gt;" data-dst="ContinueFuture «别名»" data-label="promise_ 0..1">
+<polygon points="521.5,1457.0 515.5,1467.0 521.5,1477.0 527.5,1467.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="521.5" y1="1477.0" x2="521.5" y2="1497.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="521.5" y1="1497.0" x2="703.2" y2="1497.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="703.2" y1="1497.0" x2="703.2" y2="1521.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="703.2,1521.0 698.3,1510.0 708.2,1510.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="618" y="1479" width="95" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="622" y="1492" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">promise_ 0..1</text>
+</g>
+<g id="e14" class="edge comp" data-src="exec::BlockingState" data-dst="ContinueFuture «别名»" data-label="future_ 1">
+<polygon points="885.0,1440.0 879.0,1450.0 885.0,1460.0 891.0,1450.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="885.0" y1="1460.0" x2="885.0" y2="1483.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="885.0" y1="1483.0" x2="703.2" y2="1483.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="703.2" y1="1483.0" x2="703.2" y2="1521.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="703.2,1521.0 698.3,1510.0 708.2,1510.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="800" y="1465" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="804" y="1478" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">future_ 1</text>
+</g>
+<g id="e15" class="edge assoc" data-src="ConfigBase" data-dst="ConfigBase::Entry&lt;T&gt;">
+<polyline points="2245.0,423.0 2258.0,423.0 2258.0,406.0 2271.0,406.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="2271.0,406.0 2260.0,410.9 2260.0,401.1" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge comp" data-src="core::QueryConfig" data-dst="ConfigBase" data-label="config_ 1">
+<polygon points="2059.0,273.0 2053.0,283.0 2059.0,293.0 2065.0,283.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="2059.0" y1="293.0" x2="2059.0" y2="313.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="2059.0" y1="313.0" x2="2058.0" y2="313.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="2058.0" y1="313.0" x2="2058.0" y2="337.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="2058.0,337.0 2053.1,326.0 2062.9,326.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="2064" y="295" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2068" y="308" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">config_ 1</text>
+</g>
+<g id="e17" class="edge inh" data-src="FileSystem «abstract»" data-dst="LocalFileSystem">
+<polygon points="2080.0,798.0 2072.0,811.0 2088.0,811.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2080.0" y1="811.0" x2="2080.0" y2="838.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2080.0" y1="838.0" x2="2080.0" y2="838.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2080.0" y1="838.0" x2="2080.0" y2="862.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e18" class="edge dep" data-src="FileSystem «abstract»" data-dst="ConfigBase">
+<polyline points="2080.0,643.0 2080.0,576.0 2058.0,576.0 2058.0,509.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2058.0,509.0 2062.9,520.0 2053.1,520.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e19" class="edge inh" data-src="ReadFile «abstract»" data-dst="LocalReadFile «final»">
+<polygon points="2076.0,1508.0 2068.0,1521.0 2084.0,1521.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2076.0" y1="1521.0" x2="2076.0" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2076.0" y1="1548.0" x2="2083.5" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2083.5" y1="1548.0" x2="2083.5" y2="1572.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge inh" data-src="ReadFile «abstract»" data-dst="InMemoryReadFile">
+<polygon points="2076.0,1508.0 2068.0,1521.0 2084.0,1521.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2076.0" y1="1521.0" x2="2076.0" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2076.0" y1="1548.0" x2="2446.5" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2446.5" y1="1548.0" x2="2446.5" y2="1572.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e21" class="edge inh" data-src="WriteFile «abstract»" data-dst="LocalWriteFile «final»">
+<polygon points="2508.5,1457.0 2500.5,1470.0 2516.5,1470.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2508.5" y1="1470.0" x2="2508.5" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2508.5" y1="1548.0" x2="2806.0" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2806.0" y1="1548.0" x2="2806.0" y2="1572.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e22" class="edge inh" data-src="WriteFile «abstract»" data-dst="InMemoryWriteFile «final»">
+<polygon points="2508.5,1457.0 2500.5,1470.0 2516.5,1470.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2508.5" y1="1470.0" x2="2508.5" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2508.5" y1="1548.0" x2="3180.5" y2="1548.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3180.5" y1="1548.0" x2="3180.5" y2="1572.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e23" class="edge dep" data-src="FileInputStream" data-dst="ReadFile «abstract»">
+<polyline points="2926.5,1336.0 2926.5,1324.0 2076.0,1324.0 2076.0,1336.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2076.0,1336.0 2071.1,1325.0 2080.9,1325.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e24" class="edge dep" data-src="FileSystem «abstract»" data-dst="ReadFile «abstract»">
+<polyline points="1874.0,720.5 1813.0,720.5 1813.0,1422.0 1871.0,1422.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1871.0,1422.0 1860.0,1427.0 1860.0,1417.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e25" class="edge dep" data-src="FileSystem «abstract»" data-dst="WriteFile «abstract»">
+<polyline points="2286.0,720.5 2296.5,720.5 2296.5,1396.5 2307.0,1396.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2307.0,1396.5 2296.0,1401.5 2296.0,1391.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e26" class="edge dep" data-src="LocalReadFile «final»" data-dst="ContinueFuture «别名»" data-label="preadvAsync 返回 SemiFuture">
+<polyline points="1871.0,1649.5 1382.4,1649.5 1382.4,1564.5 893.8,1564.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="893.8,1564.5 904.8,1559.5 904.8,1569.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1533" y="1630" width="187" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1537" y="1642" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">preadvAsync 返回 SemiFuture</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第1章 公共基础层 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  common/base、common/future、common/config、common/file、common/io、flag_definitions（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>6 个面板，27 个类/接口/结构/枚举，3 个说明便签，27 条关系</td></tr><tr><th>画布</th><td>3390 × 1797 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 错误模型（common/base/VeloxException.h、Exceptions.h）</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="VeloxException">VeloxException</a>
+<a class="chip" href="#c-n1" data-node="VeloxUserError">VeloxUserError</a>
+<a class="chip" href="#c-n2" data-node="VeloxRuntimeError «final»">VeloxRuntimeError</a>
+<a class="chip" href="#c-n3" data-node="VeloxException::State">VeloxException::State</a>
+<a class="chip" href="#c-n4" data-node="ExceptionContext">ExceptionContext</a>
+<a class="chip note" href="#c-n5" data-node="error_source 常量">error_source 常量</a>
+<a class="chip note" href="#c-n6" data-node="error_code 常量">error_code 常量</a>
+<a class="chip note" href="#c-n7" data-node="检查宏家族">检查宏家族</a>
+</p></div>
+<div class="panel"><h4>B. Status 通道（common/base/Status.h）</h4><p class="chips">
+<a class="chip" href="#c-n8" data-node="Status «nodiscard»">Status</a>
+<a class="chip" href="#c-n9" data-node="Status::State">Status::State</a>
+<a class="chip" href="#c-n10" data-node="enum StatusCode">enum StatusCode</a>
+<a class="chip" href="#c-n11" data-node="Expected&lt;T&gt;">Expected&lt;T&gt;</a>
+</p></div>
+<div class="panel"><h4>C. 异步续接（common/future/VeloxPromise.h、common/base/AsyncSource.h）</h4><p class="chips">
+<a class="chip" href="#c-n12" data-node="folly::Promise&lt;T&gt; «外部»">folly::Promise&lt;T&gt;</a>
+<a class="chip" href="#c-n15" data-node="AsyncSource&lt;Item&gt;">AsyncSource&lt;Item&gt;</a>
+<a class="chip" href="#c-n16" data-node="exec::BlockingState">exec::BlockingState</a>
+<a class="chip" href="#c-n13" data-node="VeloxPromise&lt;T&gt;">VeloxPromise&lt;T&gt;</a>
+<a class="chip" href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture</a>
+</p></div>
+<div class="panel"><h4>D. 配置体系（common/config/Config.h）</h4><p class="chips">
+<a class="chip" href="#c-n19" data-node="core::QueryConfig">core::QueryConfig</a>
+<a class="chip" href="#c-n17" data-node="ConfigBase">ConfigBase</a>
+<a class="chip" href="#c-n18" data-node="ConfigBase::Entry&lt;T&gt;">ConfigBase::Entry&lt;T&gt;</a>
+</p></div>
+<div class="panel"><h4>E. E1. 文件系统抽象与注册（common/file/FileSystems.h、.cpp）</h4><p class="chips">
+<a class="chip" href="#c-n20" data-node="FileSystem «abstract»">FileSystem</a>
+<a class="chip" href="#c-n21" data-node="LocalFileSystem">LocalFileSystem</a>
+<a class="chip" href="#c-n22" data-node="FileOptions">FileOptions</a>
+</p></div>
+<div class="panel"><h4>F. E2. 读写文件体系（common/file/File.h）</h4><p class="chips">
+<a class="chip" href="#c-n23" data-node="ReadFile «abstract»">ReadFile</a>
+<a class="chip" href="#c-n24" data-node="WriteFile «abstract»">WriteFile</a>
+<a class="chip" href="#c-n29" data-node="FileInputStream">FileInputStream</a>
+<a class="chip" href="#c-n25" data-node="LocalReadFile «final»">LocalReadFile</a>
+<a class="chip" href="#c-n27" data-node="InMemoryReadFile">InMemoryReadFile</a>
+<a class="chip" href="#c-n26" data-node="LocalWriteFile «final»">LocalWriteFile</a>
+<a class="chip" href="#c-n28" data-node="InMemoryWriteFile «final»">InMemoryWriteFile</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">30 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 错误模型（common/base/VeloxException.h、Exceptions.h）</h3>
+<article class="cls" id="c-n0" data-node="VeloxException">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>VeloxException</h4>
+<pre>: public std::exception  (VeloxException.h:134)
++ what() : const char*  (VeloxException.h:177)
++ errorCode() / errorSource() / exceptionType()
++ isUserError()  // errorSource == USER  (:221)
++ isRetriable() / message() / context()
+- state_ : shared_ptr&lt;const State&gt;  (:278)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n1" data-node="VeloxUserError">VeloxUserError</a></dd>
+<dd data-edge="e1">子类 <a href="#c-n2" data-node="VeloxRuntimeError «final»">VeloxRuntimeError «final»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e2">持有 <a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a> <span class="lbl">“state_ 1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e3">依赖/创建 <a href="#c-n4" data-node="ExceptionContext">ExceptionContext</a> <span class="lbl">“构造时取线程局部 context”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="VeloxUserError">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>VeloxUserError</h4>
+<pre>+ VeloxUserError(file, line, fn, expr, msg, src, code,
+    retriable)
+  // src 被忽略，强制 USER  (VeloxException.h:299)
++ VeloxUserError(exception_ptr, msg, retriable)
+  // 包装：code = INVALID_ARGUMENT  (:315)
+exceptionType = Type::kUser  (:302)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n0" data-node="VeloxException">VeloxException</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e6">被依赖/创建于 <a href="#c-n7" data-node="检查宏家族">检查宏家族</a> <span class="lbl">“用户检查宏”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="VeloxRuntimeError «final»">
+<header><span class="tag">类 «final»</span><span class="where">面板 A</span></header>
+<h4>VeloxRuntimeError</h4>
+<pre>+ VeloxRuntimeError(file, line, fn, expr, msg, src,
+    code, retriable)
+  // src 被忽略，强制 RUNTIME  (VeloxException.h:339)
++ VeloxRuntimeError(exception_ptr, msg, retriable)
+  // 包装：errorCode 为空串  (:160-174)
+exceptionType = Type::kSystem  (:342)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">父类 <a href="#c-n0" data-node="VeloxException">VeloxException</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e7">被依赖/创建于 <a href="#c-n7" data-node="检查宏家族">检查宏家族</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="VeloxException::State">
+<header><span class="tag">结构体</span><span class="where">面板 A</span></header>
+<h4>VeloxException::State</h4>
+<pre>- stackTrace : unique_ptr&lt;process::StackTrace&gt;
+- exceptionType / exceptionName
+- file / line / function / failingExpression
+- message / errorSource / errorCode
+- context / additionalContext
+- isRetriable / wrappedException
++ finalize() 惰性拼接 what()  (VeloxException.cpp:191)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e2">被持有于 <a href="#c-n0" data-node="VeloxException">VeloxException</a> <span class="lbl">“state_ 1”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e4">关联到 <a href="#c-n5" data-node="error_source 常量">error_source 常量</a></dd>
+<dd data-edge="e5">关联到 <a href="#c-n6" data-node="error_code 常量">error_code 常量</a> <span class="lbl">“errorCode 取值”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="ExceptionContext">
+<header><span class="tag">结构体</span><span class="where">面板 A</span></header>
+<h4>ExceptionContext</h4>
+<pre>- messageFunc : string (*)(Type, void*)
+- arg : void*    - isEssential : bool
+- parent : ExceptionContext*
++ message(type) : string  (VeloxException.h:404)
+ExceptionContextSetter RAII 设置/恢复  (:441-455)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e3">被依赖/创建于 <a href="#c-n0" data-node="VeloxException">VeloxException</a> <span class="lbl">“构造时取线程局部 context”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n5" data-node="error_source 常量">
+<header><span class="tag">说明</span><span class="where">面板 A</span></header>
+<h4>error_source 常量</h4>
+<pre>USER      坏输入 / 不支持的用法
+RUNTIME   内部状态异常
+SYSTEM    系统不可靠因素
+folly::fixed_string 常量，非枚举
+(VeloxException.h:40-56)</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e4">被关联于 <a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n6" data-node="error_code 常量">
+<header><span class="tag">说明</span><span class="where">面板 A</span></header>
+<h4>error_code 常量</h4>
+<pre>用户：GENERIC_USER_ERROR INVALID_ARGUMENT
+  UNSUPPORTED ARITHMETIC_ERROR SCHEMA_MISMATCH
+运行时：INVALID_STATE UNREACHABLE_CODE NOT_IMPLEMENTED
+  MEM_CAP_EXCEEDED MEM_ARBITRATION_FAILURE MEM_ABORTED
+  SPILL_LIMIT_EXCEEDED FILE_NOT_FOUND …
+(VeloxException.h:58-132)</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e5">被关联于 <a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a> <span class="lbl">“errorCode 取值”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n7" data-node="检查宏家族">
+<header><span class="tag">说明</span><span class="where">面板 A</span></header>
+<h4>检查宏家族</h4>
+<pre>VELOX_CHECK / VELOX_CHECK_OK / VELOX_FAIL
+  → VeloxRuntimeError  RUNTIME / INVALID_STATE
+VELOX_USER_CHECK / VELOX_USER_FAIL
+  → VeloxUserError  USER / INVALID_ARGUMENT
+VELOX_UNSUPPORTED → User / UNSUPPORTED
+VELOX_NYI → Runtime / NOT_IMPLEMENTED
+(Exceptions.h:195-203, 255-263, 422-436)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e6">依赖/创建 <a href="#c-n1" data-node="VeloxUserError">VeloxUserError</a> <span class="lbl">“用户检查宏”</span></dd>
+<dd data-edge="e7">依赖/创建 <a href="#c-n2" data-node="VeloxRuntimeError «final»">VeloxRuntimeError «final»</a></dd>
+</dl>
+</article>
+<h3 class="group">B. Status 通道（common/base/Status.h）</h3>
+<article class="cls" id="c-n8" data-node="Status «nodiscard»">
+<header><span class="tag">类 «nodiscard»</span><span class="where">面板 B</span></header>
+<h4>Status</h4>
+<pre>+ OK()  UserError()  TypeError() … NotImplemented()
++ ok()  isUserError()  code()  message()
++ toString() = &quot;&lt;类名&gt;: &lt;消息&gt;&quot;  (Status.cpp:87)
++ withMessage()   operator&amp; 保留首个错误
+- state_ : State*  // nullptr 即成功  (Status.h:438)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e8">持有 <a href="#c-n9" data-node="Status::State">Status::State</a> <span class="lbl">“state_ 0..1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e10">被依赖/创建于 <a href="#c-n11" data-node="Expected&lt;T&gt;">Expected&lt;T&gt;</a> <span class="lbl">“错误类型”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="Status::State">
+<header><span class="tag">结构体</span><span class="where">面板 B</span></header>
+<h4>Status::State</h4>
+<pre>- code : StatusCode
+- msg : string
+(Status.h:431-434)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e8">被持有于 <a href="#c-n8" data-node="Status «nodiscard»">Status «nodiscard»</a> <span class="lbl">“state_ 0..1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e9">依赖/创建 <a href="#c-n10" data-node="enum StatusCode">enum StatusCode</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="enum StatusCode">
+<header><span class="tag">枚举</span><span class="where">面板 B</span></header>
+<h4>enum StatusCode</h4>
+<pre>kOK = 0
+kUserError=1  kTypeError=2  kIndexError=3
+kKeyError=4  kAlreadyExists=5  kOutOfMemory=6
+kIOError=7  kCancelled=8  kInvalid=9
+kUnknownError=10  kNotImplemented=11
+int8_t 枚举  (Status.h:176-189)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e9">被依赖/创建于 <a href="#c-n9" data-node="Status::State">Status::State</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="Expected&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>Expected&lt;T&gt;</h4>
+<pre>= folly::Expected&lt;T, Status&gt;  (Status.h:560)
+VELOX_RETURN_IF / VELOX_RETURN_NOT_OK
+VELOX_RETURN_UNEXPECTED_IF / NOT_OK</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e10">依赖/创建 <a href="#c-n8" data-node="Status «nodiscard»">Status «nodiscard»</a> <span class="lbl">“错误类型”</span></dd>
+</dl>
+</article>
+<h3 class="group">C. 异步续接（common/future/VeloxPromise.h、common/base/AsyncSource.h）</h3>
+<article class="cls" id="c-n12" data-node="folly::Promise&lt;T&gt; «外部»">
+<header><span class="tag">类 «外部»</span><span class="where">面板 C</span></header>
+<h4>folly::Promise&lt;T&gt;</h4>
+<pre>+ set_value / set_exception
++ getSemiFuture() : SemiFuture&lt;T&gt;
++ isFulfilled()</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">子类 <a href="#c-n13" data-node="VeloxPromise&lt;T&gt;">VeloxPromise&lt;T&gt;</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="AsyncSource&lt;Item&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>AsyncSource&lt;Item&gt;</h4>
+<pre>- make_ : function&lt;unique_ptr&lt;Item&gt;()&gt;
+- item_ : unique_ptr&lt;Item&gt;
+- promise_ : unique_ptr&lt;ContinuePromise&gt;
+- exception_ : exception_ptr
++ move() : unique_ptr&lt;Item&gt;   + prepare()
+(AsyncSource.h:41)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e13">持有 <a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a> <span class="lbl">“promise_ 0..1”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n16" data-node="exec::BlockingState">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>exec::BlockingState</h4>
+<pre>- driver_ : shared_ptr&lt;Driver&gt;
+- future_ : ContinueFuture  (Driver.h:260)
+- operator_ / reason_ / sinceUs_
++ setResume(state) «static»  (Driver.cpp:170)
++ future() : ContinueFuture  (Driver.h:248)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e14">持有 <a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a> <span class="lbl">“future_ 1”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n13" data-node="VeloxPromise&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>VeloxPromise&lt;T&gt;</h4>
+<pre>: public folly::Promise&lt;T&gt;  (VeloxPromise.h:26)
+- context_ : string
+~VeloxPromise() 未兑现则 LOG(WARNING)  (:38-43)
++ makeEmpty(ctx) «static»  (:55)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">父类 <a href="#c-n12" data-node="folly::Promise&lt;T&gt; «外部»">folly::Promise&lt;T&gt; «外部»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e12">依赖/创建 <a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="ContinueFuture «别名»">
+<header><span class="tag">类 «别名»</span><span class="where">面板 C</span></header>
+<h4>ContinueFuture</h4>
+<pre>ContinueFuture = folly::SemiFuture&lt;Unit&gt;  (:65)
+ContinuePromise = VeloxPromise&lt;Unit&gt;  (:64)
++ makeVeloxContinuePromiseContract(ctx)  (:68-73)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e13">被持有于 <a href="#c-n15" data-node="AsyncSource&lt;Item&gt;">AsyncSource&lt;Item&gt;</a> <span class="lbl">“promise_ 0..1”</span></dd>
+<dd data-edge="e14">被持有于 <a href="#c-n16" data-node="exec::BlockingState">exec::BlockingState</a> <span class="lbl">“future_ 1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e12">被依赖/创建于 <a href="#c-n13" data-node="VeloxPromise&lt;T&gt;">VeloxPromise&lt;T&gt;</a></dd>
+<dd data-edge="e26">被依赖/创建于 <a href="#c-n25" data-node="LocalReadFile «final»">LocalReadFile «final»</a> <span class="lbl">“preadvAsync 返回 SemiFuture”</span></dd>
+</dl>
+</article>
+<h3 class="group">D. 配置体系（common/config/Config.h）</h3>
+<article class="cls" id="c-n19" data-node="core::QueryConfig">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>core::QueryConfig</h4>
+<pre>- config_ : unique_ptr&lt;ConfigBase&gt;
+    (QueryConfig.h:1054)
++ sessionTimezone()  spillEnabled() …
++ get&lt;T&gt;(key, default) 转发  (QueryConfig.h:1037)
+// 非 ConfigBase 子类  (QueryConfig.h:28)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e16">持有 <a href="#c-n17" data-node="ConfigBase">ConfigBase</a> <span class="lbl">“config_ 1”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="ConfigBase">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ConfigBase</h4>
+<pre>- configs_ : unordered_map&lt;string, string&gt;
+- mutex_ : shared_mutex    - mutable_ : bool
++ get&lt;T&gt;(entry) : T   // 缺省取 defaultVal
+    (Config.h:106)
++ get&lt;T&gt;(key) : Optional&lt;T&gt;   + get&lt;T&gt;(key, def)
++ set / unset / reset  // 仅 mutable 实例
++ valueExists / rawConfigs / rawConfigsCopy
+(Config.h:50-159)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e16">被持有于 <a href="#c-n19" data-node="core::QueryConfig">core::QueryConfig</a> <span class="lbl">“config_ 1”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e15">关联到 <a href="#c-n18" data-node="ConfigBase::Entry&lt;T&gt;">ConfigBase::Entry&lt;T&gt;</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e18">被依赖/创建于 <a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n18" data-node="ConfigBase::Entry&lt;T&gt;">
+<header><span class="tag">结构体</span><span class="where">面板 D</span></header>
+<h4>ConfigBase::Entry&lt;T&gt;</h4>
+<pre>+ key : const string
++ defaultVal : const T
++ toStr : function&lt;string(const T&amp;)&gt;
++ toT : function&lt;T(key, val)&gt;
+  // 默认 folly::tryTo，失败 VELOX_CHECK
+    (Config.h:59-70)</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e15">被关联于 <a href="#c-n17" data-node="ConfigBase">ConfigBase</a></dd>
+</dl>
+</article>
+<h3 class="group">E. E1. 文件系统抽象与注册（common/file/FileSystems.h、.cpp）</h3>
+<article class="cls" id="c-n20" data-node="FileSystem «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 E</span></header>
+<h4>FileSystem</h4>
+<pre>+ name() = 0    + extractPath(path)  // 默认 VELOX_NYI
++ openFileForRead(path, FileOptions) = 0
+    (FileSystems.h:169)
++ openFileForWrite(path, FileOptions) = 0  (:174)
++ remove / rename / exists / list / mkdir / rmdir = 0
+# config_ : shared_ptr&lt;const ConfigBase&gt;  (:231)
++ close() {}  // GFV 增项  (:178)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e17">子类 <a href="#c-n21" data-node="LocalFileSystem">LocalFileSystem</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e18">依赖/创建 <a href="#c-n17" data-node="ConfigBase">ConfigBase</a></dd>
+<dd data-edge="e24">依赖/创建 <a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></dd>
+<dd data-edge="e25">依赖/创建 <a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n21" data-node="LocalFileSystem">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>LocalFileSystem</h4>
+<pre>+ name() = &quot;Local FS&quot;  (FileSystems.cpp:105)
++ schemeMatcher(): &#x27;/&#x27; 或 &#x27;file:&#x27; 开头  (:228-234)
++ fileSystemGenerator(): call_once 单例  (:238-250)
+- executor_ : CPUThreadPoolExecutor  // LocalReadahead
+(FileSystems.cpp:81)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e17">父类 <a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="FileOptions">
+<header><span class="tag">结构体</span><span class="where">面板 E</span></header>
+<h4>FileOptions</h4>
+<pre>+ values : unordered_map&lt;string, string&gt;
++ pool : MemoryPool*    + fileSize : optional&lt;int64_t&gt;
++ shouldCreateParentDirectories{false}
++ shouldThrowOnFileAlreadyExists{true}
++ bufferIo{true}  // false → O_DIRECT
+// openFileForRead / openFileForWrite 入参
+    (FileSystems.h:43-68)</pre>
+</article>
+<h3 class="group">F. E2. 读写文件体系（common/file/File.h）</h3>
+<article class="cls" id="c-n23" data-node="ReadFile «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 F</span></header>
+<h4>ReadFile</h4>
+<pre>+ pread(offset, length, buf, stats) = 0  (File.h:60)
++ preadv(...)  + preadv(regions, iobufs)
++ preadvAsync(...) : SemiFuture&lt;uint64_t&gt;  (:114)
++ shouldCoalesce() = 0  + size() = 0  + memoryUsage()
+    = 0
++ getNaturalReadSize() = 0    # bytesRead_ :
+    atomic&lt;uint64_t&gt;
+// 所有方法要求线程安全  (File.h:48)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e19">子类 <a href="#c-n25" data-node="LocalReadFile «final»">LocalReadFile «final»</a></dd>
+<dd data-edge="e20">子类 <a href="#c-n27" data-node="InMemoryReadFile">InMemoryReadFile</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e23">被依赖/创建于 <a href="#c-n29" data-node="FileInputStream">FileInputStream</a></dd>
+<dd data-edge="e24">被依赖/创建于 <a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="WriteFile «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 F</span></header>
+<h4>WriteFile</h4>
+<pre>+ append(string_view) = 0  (File.h:169)
++ flush() = 0    + close() = 0    + size() = 0
++ append(IOBuf)  + write(iovecs, offset, length)
++ truncate(newSize)  + setAttributes / getAttributes
+(File.h:164-219)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e21">子类 <a href="#c-n26" data-node="LocalWriteFile «final»">LocalWriteFile «final»</a></dd>
+<dd data-edge="e22">子类 <a href="#c-n28" data-node="InMemoryWriteFile «final»">InMemoryWriteFile «final»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e25">被依赖/创建于 <a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="FileInputStream">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>FileInputStream</h4>
+<pre>: public ByteInputStream  (FileInputStream.h:28)
++ (ReadFile&amp;&amp;, bufferSize, MemoryPool*)  (:30-32)
+// 包装 unique_ptr&lt;ReadFile&gt;
++ readBytes / nextView / skip / seekp
++ maybeIssueReadahead  (:84)</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">依赖/创建 <a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="LocalReadFile «final»">
+<header><span class="tag">类 «final»</span><span class="where">面板 F</span></header>
+<h4>LocalReadFile</h4>
+<pre>- fd_ : int32_t   - executor_ : Executor*   - size_
++ 构造：O_RDONLY，bufferIo=false → O_DIRECT
+    (File.cpp:143-152)
++ preadvAsync：有 executor 则投递线程池
+    (File.cpp:267-284)
++ hasPreadvAsync() = executor_ != nullptr  (File.h:328)
++ getNaturalReadSize() = 10MB   shouldCoalesce = false</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e19">父类 <a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">依赖/创建 <a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a> <span class="lbl">“preadvAsync 返回 SemiFuture”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="InMemoryReadFile">
+<header><span class="tag">类</span><span class="where">面板 F</span></header>
+<h4>InMemoryReadFile</h4>
+<pre>: public ReadFile  (File.h:232)
++ pread / preadv / size
++ shouldCoalesce() = false
+// 测试与内存表用</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">父类 <a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="LocalWriteFile «final»">
+<header><span class="tag">类 «final»</span><span class="where">面板 F</span></header>
+<h4>LocalWriteFile</h4>
+<pre>- fd_ / path_ / size_ / attributes_ / closed_
++ 构造：O_WRONLY|O_CREAT (+O_EXCL)  (File.cpp:317-319)
++ truncate / flush(→fsync) / close  (File.cpp:436-481)
++ setAttributes / getAttributes  (File.h:392-395)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e21">父类 <a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="InMemoryWriteFile «final»">
+<header><span class="tag">类 «final»</span><span class="where">面板 F</span></header>
+<h4>InMemoryWriteFile</h4>
+<pre>: public WriteFile  (File.h:280)
+- file_ : string*
++ append / size  (File.cpp:128-141)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e22">父类 <a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">27 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="VeloxException">VeloxException</a></td><td><a href="#c-n1" data-node="VeloxUserError">VeloxUserError</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="VeloxException">VeloxException</a></td><td><a href="#c-n2" data-node="VeloxRuntimeError «final»">VeloxRuntimeError «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n0" data-node="VeloxException">VeloxException</a></td><td><a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a></td><td>state_ 1</td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="VeloxException">VeloxException</a></td><td><a href="#c-n4" data-node="ExceptionContext">ExceptionContext</a></td><td>构造时取线程局部 context</td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a></td><td><a href="#c-n5" data-node="error_source 常量">error_source 常量</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n3" data-node="VeloxException::State">VeloxException::State</a></td><td><a href="#c-n6" data-node="error_code 常量">error_code 常量</a></td><td>errorCode 取值</td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n7" data-node="检查宏家族">检查宏家族</a></td><td><a href="#c-n1" data-node="VeloxUserError">VeloxUserError</a></td><td>用户检查宏</td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n7" data-node="检查宏家族">检查宏家族</a></td><td><a href="#c-n2" data-node="VeloxRuntimeError «final»">VeloxRuntimeError «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n8" data-node="Status «nodiscard»">Status «nodiscard»</a></td><td><a href="#c-n9" data-node="Status::State">Status::State</a></td><td>state_ 0..1</td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n9" data-node="Status::State">Status::State</a></td><td><a href="#c-n10" data-node="enum StatusCode">enum StatusCode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n11" data-node="Expected&lt;T&gt;">Expected&lt;T&gt;</a></td><td><a href="#c-n8" data-node="Status «nodiscard»">Status «nodiscard»</a></td><td>错误类型</td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n12" data-node="folly::Promise&lt;T&gt; «外部»">folly::Promise&lt;T&gt; «外部»</a></td><td><a href="#c-n13" data-node="VeloxPromise&lt;T&gt;">VeloxPromise&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n13" data-node="VeloxPromise&lt;T&gt;">VeloxPromise&lt;T&gt;</a></td><td><a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n15" data-node="AsyncSource&lt;Item&gt;">AsyncSource&lt;Item&gt;</a></td><td><a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a></td><td>promise_ 0..1</td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n16" data-node="exec::BlockingState">exec::BlockingState</a></td><td><a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a></td><td>future_ 1</td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n17" data-node="ConfigBase">ConfigBase</a></td><td><a href="#c-n18" data-node="ConfigBase::Entry&lt;T&gt;">ConfigBase::Entry&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n19" data-node="core::QueryConfig">core::QueryConfig</a></td><td><a href="#c-n17" data-node="ConfigBase">ConfigBase</a></td><td>config_ 1</td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></td><td><a href="#c-n21" data-node="LocalFileSystem">LocalFileSystem</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></td><td><a href="#c-n17" data-node="ConfigBase">ConfigBase</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></td><td><a href="#c-n25" data-node="LocalReadFile «final»">LocalReadFile «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></td><td><a href="#c-n27" data-node="InMemoryReadFile">InMemoryReadFile</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></td><td><a href="#c-n26" data-node="LocalWriteFile «final»">LocalWriteFile «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></td><td><a href="#c-n28" data-node="InMemoryWriteFile «final»">InMemoryWriteFile «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n29" data-node="FileInputStream">FileInputStream</a></td><td><a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></td><td><a href="#c-n23" data-node="ReadFile «abstract»">ReadFile «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="FileSystem «abstract»">FileSystem «abstract»</a></td><td><a href="#c-n24" data-node="WriteFile «abstract»">WriteFile «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n25" data-node="LocalReadFile «final»">LocalReadFile «final»</a></td><td><a href="#c-n14" data-node="ContinueFuture «别名»">ContinueFuture «别名»</a></td><td>preadvAsync 返回 SemiFuture</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 3390, "H": 1797, "panels": [{"name": "A", "letter": "A", "title": "A. 错误模型（common/base/VeloxException.h、Exceptions.h）", "rect": [26, 92, 1761, 680]}, {"name": "B", "letter": "B", "title": "B. Status 通道（common/base/Status.h）", "rect": [26, 802, 1090.0, 427]}, {"name": "C", "letter": "C", "title": "C. 异步续接（common/future/VeloxPromise.h、common/base/AsyncSource.h）", "rect": [26, 1259, 1079, 410]}, {"name": "D", "letter": "D", "title": "D. 配置体系（common/config/Config.h）", "rect": [1827, 92, 790, 461]}, {"name": "E", "letter": "E", "title": "E1. 文件系统抽象与注册（common/file/FileSystems.h、.cpp）", "rect": [1827, 583, 506.0, 663]}, {"name": "F", "letter": "F", "title": "E2. 读写文件体系（common/file/File.h）", "rect": [1827, 1276, 1537, 495]}], "nodes": [{"id": "n0", "name": "VeloxException", "title": "VeloxException", "st": [], "kind": "class", "panel": "A", "lines": [": public std::exception  (VeloxException.h:134)", "+ what() : const char*  (VeloxException.h:177)", "+ errorCode() / errorSource() / exceptionType()", "+ isUserError()  // errorSource == USER  (:221)", "+ isRetriable() / message() / context()", "- state_ : shared_ptr<const State>  (:278)"], "x": 526.6666666666666, "y": 152, "w": 367, "h": 138}, {"id": "n1", "name": "VeloxUserError", "title": "VeloxUserError", "st": [], "kind": "class", "panel": "A", "lines": ["+ VeloxUserError(file, line, fn, expr, msg, src, code,", "    retriable)", "  // src 被忽略，强制 USER  (VeloxException.h:299)", "+ VeloxUserError(exception_ptr, msg, retriable)", "  // 包装：code = INVALID_ARGUMENT  (:315)", "exceptionType = Type::kUser  (:302)"], "x": 70, "y": 354, "w": 418, "h": 138}, {"id": "n2", "name": "VeloxRuntimeError «final»", "title": "VeloxRuntimeError", "st": ["final"], "kind": "class", "panel": "A", "lines": ["+ VeloxRuntimeError(file, line, fn, expr, msg, src,", "    code, retriable)", "  // src 被忽略，强制 RUNTIME  (VeloxException.h:339)", "+ VeloxRuntimeError(exception_ptr, msg, retriable)", "  // 包装：errorCode 为空串  (:160-174)", "exceptionType = Type::kSystem  (:342)"], "x": 514, "y": 354, "w": 396, "h": 138}, {"id": "n3", "name": "VeloxException::State", "title": "VeloxException::State", "st": [], "kind": "struct", "panel": "A", "lines": ["- stackTrace : unique_ptr<process::StackTrace>", "- exceptionType / exceptionName", "- file / line / function / failingExpression", "- message / errorSource / errorCode", "- context / additionalContext", "- isRetriable / wrappedException", "+ finalize() 惰性拼接 what()  (VeloxException.cpp:191)"], "x": 936, "y": 354, "w": 407, "h": 155}, {"id": "n4", "name": "ExceptionContext", "title": "ExceptionContext", "st": [], "kind": "struct", "panel": "A", "lines": ["- messageFunc : string (*)(Type, void*)", "- arg : void*    - isEssential : bool", "- parent : ExceptionContext*", "+ message(type) : string  (VeloxException.h:404)", "ExceptionContextSetter RAII 设置/恢复  (:441-455)"], "x": 1369, "y": 354, "w": 374, "h": 121}, {"id": "n5", "name": "error_source 常量", "title": "error_source 常量", "st": [], "kind": "note", "panel": "A", "lines": ["USER      坏输入 / 不支持的用法", "RUNTIME   内部状态异常", "SYSTEM    系统不可靠因素", "folly::fixed_string 常量，非枚举", "(VeloxException.h:40-56)"], "x": 70, "y": 573, "w": 241, "h": 121}, {"id": "n6", "name": "error_code 常量", "title": "error_code 常量", "st": [], "kind": "note", "panel": "A", "lines": ["用户：GENERIC_USER_ERROR INVALID_ARGUMENT", "  UNSUPPORTED ARITHMETIC_ERROR SCHEMA_MISMATCH", "运行时：INVALID_STATE UNREACHABLE_CODE NOT_IMPLEMENTED", "  MEM_CAP_EXCEEDED MEM_ARBITRATION_FAILURE MEM_ABORTED", "  SPILL_LIMIT_EXCEEDED FILE_NOT_FOUND …", "(VeloxException.h:58-132)"], "x": 337, "y": 573, "w": 418, "h": 138}, {"id": "n7", "name": "检查宏家族", "title": "检查宏家族", "st": [], "kind": "note", "panel": "A", "lines": ["VELOX_CHECK / VELOX_CHECK_OK / VELOX_FAIL", "  → VeloxRuntimeError  RUNTIME / INVALID_STATE", "VELOX_USER_CHECK / VELOX_USER_FAIL", "  → VeloxUserError  USER / INVALID_ARGUMENT", "VELOX_UNSUPPORTED → User / UNSUPPORTED", "VELOX_NYI → Runtime / NOT_IMPLEMENTED", "(Exceptions.h:195-203, 255-263, 422-436)"], "x": 781, "y": 573, "w": 359, "h": 155}, {"id": "n8", "name": "Status «nodiscard»", "title": "Status", "st": ["nodiscard"], "kind": "class", "panel": "B", "lines": ["+ OK()  UserError()  TypeError() … NotImplemented()", "+ ok()  isUserError()  code()  message()", "+ toString() = \"<类名>: <消息>\"  (Status.cpp:87)", "+ withMessage()   operator& 保留首个错误", "- state_ : State*  // nullptr 即成功  (Status.h:438)"], "x": 70, "y": 862, "w": 396, "h": 121}, {"id": "n9", "name": "Status::State", "title": "Status::State", "st": [], "kind": "struct", "panel": "B", "lines": ["- code : StatusCode", "- msg : string", "(Status.h:431-434)"], "x": 161.0, "y": 1047, "w": 162, "h": 87}, {"id": "n10", "name": "enum StatusCode", "title": "enum StatusCode", "st": [], "kind": "enum", "panel": "B", "lines": ["kOK = 0", "kUserError=1  kTypeError=2  kIndexError=3", "kKeyError=4  kAlreadyExists=5  kOutOfMemory=6", "kIOError=7  kCancelled=8  kInvalid=9", "kUnknownError=10  kNotImplemented=11", "int8_t 枚举  (Status.h:176-189)"], "x": 349.0, "y": 1047, "w": 352, "h": 138}, {"id": "n11", "name": "Expected<T>", "title": "Expected<T>", "st": [], "kind": "class", "panel": "B", "lines": ["= folly::Expected<T, Status>  (Status.h:560)", "VELOX_RETURN_IF / VELOX_RETURN_NOT_OK", "VELOX_RETURN_UNEXPECTED_IF / NOT_OK"], "x": 727.0, "y": 1047, "w": 345, "h": 87}, {"id": "n12", "name": "folly::Promise<T> «外部»", "title": "folly::Promise<T>", "st": ["外部"], "kind": "class", "panel": "C", "lines": ["+ set_value / set_exception", "+ getSemiFuture() : SemiFuture<T>", "+ isFulfilled()"], "x": 70, "y": 1319, "w": 264, "h": 87}, {"id": "n13", "name": "VeloxPromise<T>", "title": "VeloxPromise<T>", "st": [], "kind": "class", "panel": "C", "lines": [": public folly::Promise<T>  (VeloxPromise.h:26)", "- context_ : string", "~VeloxPromise() 未兑现则 LOG(WARNING)  (:38-43)", "+ makeEmpty(ctx) «static»  (:55)"], "x": 70, "y": 1521, "w": 367, "h": 104}, {"id": "n14", "name": "ContinueFuture «别名»", "title": "ContinueFuture", "st": ["别名"], "kind": "class", "panel": "C", "lines": ["ContinueFuture = folly::SemiFuture<Unit>  (:65)", "ContinuePromise = VeloxPromise<Unit>  (:64)", "+ makeVeloxContinuePromiseContract(ctx)  (:68-73)"], "x": 512.75, "y": 1521, "w": 381, "h": 87}, {"id": "n15", "name": "AsyncSource<Item>", "title": "AsyncSource<Item>", "st": [], "kind": "class", "panel": "C", "lines": ["- make_ : function<unique_ptr<Item>()>", "- item_ : unique_ptr<Item>", "- promise_ : unique_ptr<ContinuePromise>", "- exception_ : exception_ptr", "+ move() : unique_ptr<Item>   + prepare()", "(AsyncSource.h:41)"], "x": 360, "y": 1319, "w": 323, "h": 138}, {"id": "n16", "name": "exec::BlockingState", "title": "exec::BlockingState", "st": [], "kind": "class", "panel": "C", "lines": ["- driver_ : shared_ptr<Driver>", "- future_ : ContinueFuture  (Driver.h:260)", "- operator_ / reason_ / sinceUs_", "+ setResume(state) «static»  (Driver.cpp:170)", "+ future() : ContinueFuture  (Driver.h:248)"], "x": 709, "y": 1319, "w": 352, "h": 121}, {"id": "n17", "name": "ConfigBase", "title": "ConfigBase", "st": [], "kind": "class", "panel": "D", "lines": ["- configs_ : unordered_map<string, string>", "- mutex_ : shared_mutex    - mutable_ : bool", "+ get<T>(entry) : T   // 缺省取 defaultVal", "    (Config.h:106)", "+ get<T>(key) : Optional<T>   + get<T>(key, def)", "+ set / unset / reset  // 仅 mutable 实例", "+ valueExists / rawConfigs / rawConfigsCopy", "(Config.h:50-159)"], "x": 1871, "y": 337, "w": 374, "h": 172}, {"id": "n18", "name": "ConfigBase::Entry<T>", "title": "ConfigBase::Entry<T>", "st": [], "kind": "struct", "panel": "D", "lines": ["+ key : const string", "+ defaultVal : const T", "+ toStr : function<string(const T&)>", "+ toT : function<T(key, val)>", "  // 默认 folly::tryTo，失败 VELOX_CHECK", "    (Config.h:59-70)"], "x": 2271, "y": 337, "w": 302, "h": 138}, {"id": "n19", "name": "core::QueryConfig", "title": "core::QueryConfig", "st": [], "kind": "class", "panel": "D", "lines": ["- config_ : unique_ptr<ConfigBase>", "    (QueryConfig.h:1054)", "+ sessionTimezone()  spillEnabled() …", "+ get<T>(key, default) 转发  (QueryConfig.h:1037)", "// 非 ConfigBase 子类  (QueryConfig.h:28)"], "x": 1871, "y": 152, "w": 376, "h": 121}, {"id": "n20", "name": "FileSystem «abstract»", "title": "FileSystem", "st": ["abstract"], "kind": "abstract", "panel": "E", "lines": ["+ name() = 0    + extractPath(path)  // 默认 VELOX_NYI", "+ openFileForRead(path, FileOptions) = 0", "    (FileSystems.h:169)", "+ openFileForWrite(path, FileOptions) = 0  (:174)", "+ remove / rename / exists / list / mkdir / rmdir = 0", "# config_ : shared_ptr<const ConfigBase>  (:231)", "+ close() {}  // GFV 增项  (:178)"], "x": 1874.0, "y": 643, "w": 412, "h": 155}, {"id": "n21", "name": "LocalFileSystem", "title": "LocalFileSystem", "st": [], "kind": "class", "panel": "E", "lines": ["+ name() = \"Local FS\"  (FileSystems.cpp:105)", "+ schemeMatcher(): '/' 或 'file:' 开头  (:228-234)", "+ fileSystemGenerator(): call_once 单例  (:238-250)", "- executor_ : CPUThreadPoolExecutor  // LocalReadahead", "(FileSystems.cpp:81)"], "x": 1871.0, "y": 862, "w": 418, "h": 121}, {"id": "n22", "name": "FileOptions", "title": "FileOptions", "st": [], "kind": "struct", "panel": "E", "lines": ["+ values : unordered_map<string, string>", "+ pool : MemoryPool*    + fileSize : optional<int64_t>", "+ shouldCreateParentDirectories{false}", "+ shouldThrowOnFileAlreadyExists{true}", "+ bufferIo{true}  // false → O_DIRECT", "// openFileForRead / openFileForWrite 入参", "    (FileSystems.h:43-68)"], "x": 1871, "y": 1047, "w": 418, "h": 155}, {"id": "n23", "name": "ReadFile «abstract»", "title": "ReadFile", "st": ["abstract"], "kind": "abstract", "panel": "F", "lines": ["+ pread(offset, length, buf, stats) = 0  (File.h:60)", "+ preadv(...)  + preadv(regions, iobufs)", "+ preadvAsync(...) : SemiFuture<uint64_t>  (:114)", "+ shouldCoalesce() = 0  + size() = 0  + memoryUsage()", "    = 0", "+ getNaturalReadSize() = 0    # bytesRead_ :", "    atomic<uint64_t>", "// 所有方法要求线程安全  (File.h:48)"], "x": 1871, "y": 1336, "w": 410, "h": 172}, {"id": "n24", "name": "WriteFile «abstract»", "title": "WriteFile", "st": ["abstract"], "kind": "abstract", "panel": "F", "lines": ["+ append(string_view) = 0  (File.h:169)", "+ flush() = 0    + close() = 0    + size() = 0", "+ append(IOBuf)  + write(iovecs, offset, length)", "+ truncate(newSize)  + setAttributes / getAttributes", "(File.h:164-219)"], "x": 2307, "y": 1336, "w": 403, "h": 121}, {"id": "n25", "name": "LocalReadFile «final»", "title": "LocalReadFile", "st": ["final"], "kind": "class", "panel": "F", "lines": ["- fd_ : int32_t   - executor_ : Executor*   - size_", "+ 构造：O_RDONLY，bufferIo=false → O_DIRECT", "    (File.cpp:143-152)", "+ preadvAsync：有 executor 则投递线程池", "    (File.cpp:267-284)", "+ hasPreadvAsync() = executor_ != nullptr  (File.h:328)", "+ getNaturalReadSize() = 10MB   shouldCoalesce = false"], "x": 1871, "y": 1572, "w": 425, "h": 155}, {"id": "n26", "name": "LocalWriteFile «final»", "title": "LocalWriteFile", "st": ["final"], "kind": "class", "panel": "F", "lines": ["- fd_ / path_ / size_ / attributes_ / closed_", "+ 构造：O_WRONLY|O_CREAT (+O_EXCL)  (File.cpp:317-319)", "+ truncate / flush(→fsync) / close  (File.cpp:436-481)", "+ setAttributes / getAttributes  (File.h:392-395)"], "x": 2597, "y": 1572, "w": 418, "h": 104}, {"id": "n27", "name": "InMemoryReadFile", "title": "InMemoryReadFile", "st": [], "kind": "class", "panel": "F", "lines": [": public ReadFile  (File.h:232)", "+ pread / preadv / size", "+ shouldCoalesce() = false", "// 测试与内存表用"], "x": 2322, "y": 1572, "w": 249, "h": 104}, {"id": "n28", "name": "InMemoryWriteFile «final»", "title": "InMemoryWriteFile", "st": ["final"], "kind": "class", "panel": "F", "lines": [": public WriteFile  (File.h:280)", "- file_ : string*", "+ append / size  (File.cpp:128-141)"], "x": 3041, "y": 1572, "w": 279, "h": 87}, {"id": "n29", "name": "FileInputStream", "title": "FileInputStream", "st": [], "kind": "class", "panel": "F", "lines": [": public ByteInputStream  (FileInputStream.h:28)", "+ (ReadFile&&, bufferSize, MemoryPool*)  (:30-32)", "// 包装 unique_ptr<ReadFile>", "+ readBytes / nextView / skip / seekp", "+ maybeIssueReadahead  (:84)"], "x": 2736, "y": 1336, "w": 381, "h": 121}], "edges": [{"id": "e0", "kind": "inh", "src": "VeloxException", "dst": "VeloxUserError", "label": ""}, {"id": "e1", "kind": "inh", "src": "VeloxException", "dst": "VeloxRuntimeError «final»", "label": ""}, {"id": "e2", "kind": "comp", "src": "VeloxException", "dst": "VeloxException::State", "label": "state_ 1"}, {"id": "e3", "kind": "dep", "src": "VeloxException", "dst": "ExceptionContext", "label": "构造时取线程局部 context"}, {"id": "e4", "kind": "assoc", "src": "VeloxException::State", "dst": "error_source 常量", "label": ""}, {"id": "e5", "kind": "assoc", "src": "VeloxException::State", "dst": "error_code 常量", "label": "errorCode 取值"}, {"id": "e6", "kind": "dep", "src": "检查宏家族", "dst": "VeloxUserError", "label": "用户检查宏"}, {"id": "e7", "kind": "dep", "src": "检查宏家族", "dst": "VeloxRuntimeError «final»", "label": ""}, {"id": "e8", "kind": "comp", "src": "Status «nodiscard»", "dst": "Status::State", "label": "state_ 0..1"}, {"id": "e9", "kind": "dep", "src": "Status::State", "dst": "enum StatusCode", "label": ""}, {"id": "e10", "kind": "dep", "src": "Expected<T>", "dst": "Status «nodiscard»", "label": "错误类型"}, {"id": "e11", "kind": "inh", "src": "folly::Promise<T> «外部»", "dst": "VeloxPromise<T>", "label": ""}, {"id": "e12", "kind": "dep", "src": "VeloxPromise<T>", "dst": "ContinueFuture «别名»", "label": ""}, {"id": "e13", "kind": "comp", "src": "AsyncSource<Item>", "dst": "ContinueFuture «别名»", "label": "promise_ 0..1"}, {"id": "e14", "kind": "comp", "src": "exec::BlockingState", "dst": "ContinueFuture «别名»", "label": "future_ 1"}, {"id": "e15", "kind": "assoc", "src": "ConfigBase", "dst": "ConfigBase::Entry<T>", "label": ""}, {"id": "e16", "kind": "comp", "src": "core::QueryConfig", "dst": "ConfigBase", "label": "config_ 1"}, {"id": "e17", "kind": "inh", "src": "FileSystem «abstract»", "dst": "LocalFileSystem", "label": ""}, {"id": "e18", "kind": "dep", "src": "FileSystem «abstract»", "dst": "ConfigBase", "label": ""}, {"id": "e19", "kind": "inh", "src": "ReadFile «abstract»", "dst": "LocalReadFile «final»", "label": ""}, {"id": "e20", "kind": "inh", "src": "ReadFile «abstract»", "dst": "InMemoryReadFile", "label": ""}, {"id": "e21", "kind": "inh", "src": "WriteFile «abstract»", "dst": "LocalWriteFile «final»", "label": ""}, {"id": "e22", "kind": "inh", "src": "WriteFile «abstract»", "dst": "InMemoryWriteFile «final»", "label": ""}, {"id": "e23", "kind": "dep", "src": "FileInputStream", "dst": "ReadFile «abstract»", "label": ""}, {"id": "e24", "kind": "dep", "src": "FileSystem «abstract»", "dst": "ReadFile «abstract»", "label": ""}, {"id": "e25", "kind": "dep", "src": "FileSystem «abstract»", "dst": "WriteFile «abstract»", "label": ""}, {"id": "e26", "kind": "dep", "src": "LocalReadFile «final»", "dst": "ContinueFuture «别名»", "label": "preadvAsync 返回 SemiFuture"}], "title": "第1章 公共基础层 类图", "subtitle": "源码锚点：repos/velox  common/base、common/future、common/config、common/file、common/io、flag_definitions（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

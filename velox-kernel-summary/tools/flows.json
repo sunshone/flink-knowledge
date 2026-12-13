@@ -1,0 +1,139 @@
+{
+  "flow-ch01": {
+    "title": "一次 VELOX_USER_CHECK 失败后的异常传播与转换",
+    "source_section": "1.5.1",
+    "steps": [
+      "检查宏展开组装参数",
+      "计数并抛出用户错误",
+      "构造时采集栈与上下文",
+      "Driver 原样重抛异常",
+      "记录静默抛出计数",
+      "Task 记录首个错误",
+      "取 what() 生成错误消息",
+      "JNI 出口转 Java 异常"
+    ]
+  },
+  "flow-ch02": {
+    "title": "类型构造",
+    "source_section": "2.5.1",
+    "steps": [
+      "标量访问函数返回静态单例",
+      "DECIMAL 按精度选类型",
+      "复合类型各自新建实例",
+      "按 kind 经分派宏构造",
+      "模板构造入口的限制",
+      "模板后端转发类型工厂"
+    ]
+  },
+  "flow-ch03": {
+    "title": "BaseVector::create 按 type 创建向量",
+    "source_section": "3.5.1",
+    "steps": [
+      "转入私有 createInternal",
+      "断言 type 非空并取 kind",
+      "复合类型递归创建子向量",
+      "UNKNOWN 建全 null 向量",
+      "其余 kind 走标量分派宏",
+      "createEmpty 返回 FlatVector",
+      "常量走 createConstant 旁路"
+    ]
+  },
+  "flow-ch04": {
+    "title": "流程 A：Substrait Plan → Velox PlanNode",
+    "source_section": "4.5",
+    "steps": [
+      "调用 toVeloxPlan",
+      "校验类型扩展",
+      "构造函数映射",
+      "创建表达式转换器",
+      "转换根 Rel",
+      "按类型分派 Rel",
+      "递归转换子输入",
+      "生成 ITypedExpr"
+    ]
+  },
+  "flow-ch05": {
+    "title": "编译流程（ExprSet 构造 → compileExpressions）",
+    "source_section": "5.5.1",
+    "steps": [
+      "构造 ExprSet 触发编译",
+      "创建作用域应用重写",
+      "复用已编译子表达式",
+      "递归编译并展平输入",
+      "转换行构造与 cast 节点",
+      "三级顺序解析函数调用",
+      "转换字段引用常量与 lambda",
+      "计算元数据并常量折叠"
+    ]
+  },
+  "flow-ch06": {
+    "title": "一次函数调用：从按名解析到绑定具体函数",
+    "source_section": "6.5.1",
+    "steps": [
+      "计划侧带入函数名与返回类型",
+      "编译器查特殊形式表",
+      "查向量函数表逐签名绑定",
+      "失败后转查简单函数表",
+      "按物理类型与优先级选实现",
+      "校验计划返回类型",
+      "经工厂创建适配器包装为节点",
+      "两路失败汇总签名报错"
+    ]
+  },
+  "flow-ch07": {
+    "title": "A. Task 生命周期（并行模式）",
+    "source_section": "7.5",
+    "steps": [
+      "构造 Task 并挂入任务表",
+      "添加 split 与 noMoreSplits",
+      "start 规划各条 pipeline",
+      "创建 Driver 并全部入队",
+      "Driver 结束时 removeDriver",
+      "全部完成后转 kFinished",
+      "出错时转 kFailed",
+      "terminate 清理资源"
+    ]
+  },
+  "flow-ch08": {
+    "title": "分配路径：allocate → reserve → allocator",
+    "source_section": "8.5.1",
+    "steps": [
+      "对齐取整后调预留",
+      "调用分配器分配字节",
+      "按线程安全路径记账",
+      "计算预留增量",
+      "增量逐层传播到父池",
+      "根池判定容量",
+      "仲裁区内申请增长",
+      "非连续分配记入预留"
+    ]
+  },
+  "flow-ch09": {
+    "title": "读取主流程（split → RowVector）",
+    "source_section": "9.5.1",
+    "steps": [
+      "创建 DataSource",
+      "添加 split",
+      "创建 SplitReader",
+      "打开文件建 Reader",
+      "统计判断空 split",
+      "逐批读列并过滤",
+      "评估剩余过滤",
+      "组装输出行向量"
+    ]
+  },
+  "flow-ch10": {
+    "title": "一个 Flink 标量表达式从 Flink 计划到 velox 函数",
+    "source_section": "10.5",
+    "steps": [
+      "替换 Calc 物理节点",
+      "镜像输入行类型",
+      "选转换器翻译参数",
+      "包装有状态计划节点",
+      "运行时组装并提交查询",
+      "反序列化还原计划树",
+      "编译期按名解析函数",
+      "命中 flinksql 实现"
+    ]
+  }
+}

@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 7 章 执行引擎 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 7 章 执行引擎</h1>
+<p class="lead">本章讲 velox 执行引擎如何把一个 <code>PlanFragment</code> 变成可运行的 Task：LocalPlanner 把 PlanNode 实例化为算子链，Driver 按拉模型（pull）逐批驱动算子。内容覆盖 <code>velox/exec/</code> 下的 Task/Driver/Operator 骨架、LocalPlanner 拼装、代表算子、Exchange 与 OutputBuffer、统计与 Trace。执行引擎的输入是 PlanFragment/PlanNode，过滤与投影经 ExprSet 求值，扫描与写入向 connector 要 DataSource 与 DataSink；内存池与溢写的内部机制归第 8 章，聚合函数接口与注册归第 6 章，本章只写它们在算子接口上的露出点。</p>
+
+<h2 id="s1">7.1 定位与范围</h2>
+<ul class="points">
+  <li>执行引擎把一个 <code>PlanFragment</code> 变成可运行的 Task，并把 PlanNode 实例化为算子链，按拉模型（pull）逐批驱动：<code>exec/Task.h:56-57</code>、<code>exec/Operator.h:107-108</code>。</li>
+  <li>本章覆盖 <code>velox/exec/</code> 下 Task/Driver/Operator 骨架、LocalPlanner 拼装、代表算子、Exchange/OutputBuffer、统计与 Trace，文件清单见 7.2。</li>
+  <li>边界：内存池、溢写（Spill*）、RowContainer 内部机制归第 8 章，本章只写它们在算子接口上的露出点：<code>exec/Operator.h:394-418</code>、<code>exec/Driver.h:305</code>。</li>
+  <li>边界：聚合函数接口与注册（Aggregate.h、AggregateFunctionRegistry.h 等）归第 6 章，本章只写聚合算子如何调用它们：<code>exec/HashAggregation.h:101</code>。</li>
+  <li>边界：GFV 在 <code>velox/experimental/stateful/</code> 的扩展（StatefulTask/StatefulOperator）归第 10 章，本章仅在 7.8 列出与执行引擎的衔接点：<code>experimental/stateful/StatefulTask.h:33</code>。</li>
+</ul>
+
+<h2 id="s2">7.2 目录与文件地图</h2>
+<p>下表文件均在 <code>velox/exec/</code> 下。</p>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>Task.h</code> / <code>Task.cpp</code></td><td>Task 生命周期、split 分发、线程计数、终止、统计汇总、Trace 初始化</td><td><code>exec/Task.h:43</code></td></tr>
+    <tr><td><code>TaskStats.h</code> / <code>TaskStructs.h</code></td><td>任务级统计结构；TaskState、split 组状态</td><td><code>exec/TaskStats.h:51</code>、<code>exec/TaskStructs.h:31</code></td></tr>
+    <tr><td><code>Driver.h</code> / <code>Driver.cpp</code></td><td>Driver 运行循环、阻塞/恢复、DriverFactory、上下文</td><td><code>exec/Driver.h:366</code>、<code>exec/Driver.h:695</code></td></tr>
+    <tr><td><code>Operator.h</code> / <code>Operator.cpp</code></td><td>算子基类契约、OperatorCtx、扩展注册入口、算子级回收器</td><td><code>exec/Operator.h:108</code>、<code>exec/Operator.h:40</code>、<code>exec/Operator.h:112</code></td></tr>
+    <tr><td><code>LocalPlanner.h</code> / <code>LocalPlanner.cpp</code></td><td>PlanFragment → DriverFactory；PlanNode → 算子</td><td><code>exec/LocalPlanner.h:26</code>、<code>exec/LocalPlanner.cpp:462</code></td></tr>
+    <tr><td><code>FilterProject.h/.cpp</code></td><td>Filter 与 Project 的融合算子</td><td><code>exec/FilterProject.h:24</code></td></tr>
+    <tr><td><code>HashBuild.*</code> / <code>HashProbe.*</code> / <code>HashJoinBridge.*</code> / <code>JoinBridge.*</code></td><td>Hash Join 的 build/probe 两侧与桥接</td><td><code>exec/HashBuild.h:39</code>、<code>exec/HashProbe.h:28</code>、<code>exec/HashJoinBridge.h:42</code>、<code>exec/JoinBridge.h:22</code></td></tr>
+    <tr><td><code>HashTable.h</code> / <code>VectorHasher.h</code> / <code>HashBitRange.h</code></td><td>哈希表、key 哈希、分区位域</td><td><code>exec/HashTable.h:120</code>、<code>exec/VectorHasher.h:118</code>、<code>exec/HashBitRange.h:24</code></td></tr>
+    <tr><td><code>NestedLoopJoinBuild.*</code> / <code>NestedLoopJoinProbe.*</code></td><td>Nested Loop Join 两侧</td><td><code>exec/NestedLoopJoinBuild.h:33</code>、<code>exec/NestedLoopJoinProbe.h:68</code></td></tr>
+    <tr><td><code>MergeJoin.*</code> / <code>MergeSource.*</code> / <code>Merge.*</code></td><td>归并连接、归并源、归并读取（LocalMerge/MergeExchange）</td><td><code>exec/MergeJoin.h:45</code>、<code>exec/MergeSource.h:24</code>、<code>exec/Merge.h:29</code></td></tr>
+    <tr><td><code>IndexLookupJoin.*</code></td><td>索引回表连接</td><td><code>exec/IndexLookupJoin.h:21</code></td></tr>
+    <tr><td><code>HashAggregation.*</code> / <code>StreamingAggregation.*</code> / <code>GroupingSet.*</code></td><td>哈希聚合、预分组流式聚合、分组状态</td><td><code>exec/HashAggregation.h:23</code>、<code>exec/StreamingAggregation.h:29</code>、<code>exec/GroupingSet.h:31</code></td></tr>
+    <tr><td><code>SortedAggregations.*</code> / <code>PrefixSort.*</code></td><td>有序输入聚合、前缀排序加速</td><td><code>exec/SortedAggregations.h:27</code>、<code>exec/PrefixSort.h:100</code></td></tr>
+    <tr><td><code>DistinctAggregations.*</code> / <code>Expand.*</code> / <code>GroupId.*</code> / <code>MarkDistinct.*</code></td><td>distinct 聚合改写相关算子</td><td><code>exec/DistinctAggregations.h:28</code>、<code>exec/Expand.h:23</code>、<code>exec/GroupId.h:22</code>、<code>exec/MarkDistinct.h:24</code></td></tr>
+    <tr><td><code>OrderBy.*</code> / <code>TopN.*</code> / <code>TopNRowNumber.*</code> / <code>RowNumber.*</code> / <code>SortBuffer.*</code></td><td>排序与 TopN 家族</td><td><code>exec/OrderBy.h:34</code>、<code>exec/TopN.h:23</code>、<code>exec/TopNRowNumber.h:39</code>、<code>exec/RowNumber.h:27</code>、<code>exec/SortBuffer.h:33</code></td></tr>
+    <tr><td><code>Window.*</code> / <code>WindowBuild.*</code> / <code>SortWindowBuild.*</code> 等</td><td>窗口算子与三种构建策略</td><td><code>exec/Window.h:38</code>、<code>exec/WindowBuild.h:29</code>、<code>exec/SortWindowBuild.h:27</code></td></tr>
+    <tr><td><code>TableScan.*</code> / <code>TableWriter.*</code> / <code>TableWriteMerge.*</code></td><td>扫描源、写入汇、多写入合并</td><td><code>exec/TableScan.h:24</code>、<code>exec/TableWriter.h:100</code>、<code>exec/TableWriteMerge.h:26</code></td></tr>
+    <tr><td><code>Values.*</code> / <code>ArrowStream.*</code> / <code>Limit.*</code> / <code>Unnest.*</code> / <code>EnforceSingleRow.*</code> / <code>AssignUniqueId.*</code></td><td>小型源/变换算子</td><td><code>exec/Values.h:21</code>、<code>exec/Limit.h:20</code>、<code>exec/Unnest.h:20</code>、<code>exec/EnforceSingleRow.h:21</code></td></tr>
+    <tr><td><code>LocalPartition.h/.cpp</code></td><td>本地交换：LocalExchange（消费）与 LocalPartition（生产）</td><td><code>exec/LocalPartition.h:169</code>、<code>exec/LocalPartition.h:205</code></td></tr>
+    <tr><td><code>Exchange.*</code> / <code>ExchangeClient.*</code> / <code>ExchangeQueue.*</code> / <code>ExchangeSource.*</code></td><td>远程交换的消费侧</td><td><code>exec/Exchange.h:39</code>、<code>exec/ExchangeClient.h:25</code>、<code>exec/ExchangeQueue.h:82</code>、<code>exec/ExchangeSource.h:23</code></td></tr>
+    <tr><td><code>PartitionedOutput.*</code> / <code>OutputBuffer.*</code> / <code>OutputBufferManager.*</code></td><td>远程交换的生产侧与输出缓冲</td><td><code>exec/PartitionedOutput.h:150</code>、<code>exec/OutputBuffer.h:203</code>、<code>exec/OutputBufferManager.h:22</code></td></tr>
+    <tr><td><code>PartitionFunction.h</code> / <code>HashPartitionFunction.*</code> / <code>RoundRobinPartitionFunction.h</code></td><td>分区函数及 serde 注册</td><td><code>exec/HashPartitionFunction.h:30</code>、<code>exec/RoundRobinPartitionFunction.h:24</code></td></tr>
+    <tr><td><code>OperatorStats.h</code> / <code>PlanNodeStats.h/.cpp</code></td><td>算子统计结构；按计划节点聚合与 JSON 导出</td><td><code>exec/OperatorStats.h:88</code>、<code>exec/PlanNodeStats.h:38</code></td></tr>
+    <tr><td><code>Trace.h</code> / <code>TraceUtil.*</code></td><td>Trace 常量、目录/可追踪判定</td><td><code>exec/Trace.h:25</code>、<code>exec/TraceUtil.h:137</code></td></tr>
+    <tr><td><code>OperatorTraceWriter.*</code> / <code>TaskTraceWriter.*</code></td><td>Trace 写入</td><td><code>exec/OperatorTraceWriter.h:35</code>、<code>exec/TaskTraceWriter.h:24</code></td></tr>
+    <tr><td><code>OperatorTraceReader.*</code> / <code>TaskTraceReader.*</code> / <code>OperatorTraceScan.*</code></td><td>Trace 读取与回放扫描</td><td><code>exec/OperatorTraceReader.h:27</code>、<code>exec/OperatorTraceScan.h:41</code></td></tr>
+    <tr><td><code>MemoryReclaimer.h/.cpp</code></td><td>任务执行侧的内存回收器实现</td><td><code>exec/MemoryReclaimer.h:24</code></td></tr>
+    <tr><td><code>Cursor.h</code> / <code>CallbackSink.h</code></td><td>便捷游标执行；回调汇</td><td><code>exec/Cursor.h:142</code>、<code>exec/CallbackSink.h:23</code></td></tr>
+    <tr><td><code>AddOperatorChecklist.md</code> / <code>TaskDriverOperatorLifecycle.md</code></td><td>新增算子步骤；Task/Driver/Operator 生命周期说明</td><td><code>exec/AddOperatorChecklist.md:1</code>、<code>exec/TaskDriverOperatorLifecycle.md:1</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>不在本章范围：<code>Spill*.h</code>、<code>Spiller.h</code>、<code>SpillFile.h</code>、<code>RowContainer.h</code>、<code>ContainerRowSerde.h</code> 属于第 8 章：<code>exec/Spill.h:39</code>、<code>exec/RowContainer.h:35</code>。</li>
+  <li>不在本章范围：<code>Aggregate*.h</code>、<code>AggregationHook.h</code>、<code>AggregationMasks.h</code> 属于第 6 章：<code>exec/Aggregate.h:47</code>。</li>
+</ul>
+
+<h2 id="s3">7.3 核心概念</h2>
+<dl class="terms">
+  <dt>Task</dt><dd>执行一个 PlanFragment 的单元，持有 DriverFactory、Driver、内存池、split 状态与统计：<code>exec/Task.h:43</code>、<code>exec/Task.h:1142</code>、<code>exec/Task.h:1200-1201</code>。</dd>
+  <dt>执行模式</dt><dd><code>kSerial</code>（调用线程经 <code>Task::next()</code> 同步执行）与 <code>kParallel</code>（经 executor 多线程执行）：<code>exec/Task.h:46-54</code>。</dd>
+  <dt>TaskState</dt><dd>kRunning / kFinished / kCanceled / kAborted / kFailed：<code>exec/TaskStructs.h:31-37</code>。</dd>
+  <dt>Pipeline</dt><dd>一组首尾相接的 PlanNode 加一个末端消费者，由一个 DriverFactory 描述：<code>exec/Driver.h:695-699</code>。</dd>
+  <dt>DriverFactory</dt><dd>pipeline 的模板，记录 planNodes、consumerSupplier、最大/实际 driver 数：<code>exec/Driver.h:695-720</code>。</dd>
+  <dt>Driver</dt><dd>pipeline 的一个并行实例，独占一条算子链，是调度、阻塞、取消的基本单位：<code>exec/Driver.h:366</code>、<code>exec/TaskDriverOperatorLifecycle.md:31-33</code>。</dd>
+  <dt>Operator</dt><dd>算子，按 <code>needsInput/addInput/getOutput</code> 拉模型逐批处理：<code>exec/Operator.h:224-231</code>、<code>exec/Operator.h:279-285</code>。</dd>
+  <dt>SourceOperator</dt><dd>pipeline 首个算子的基类，不接受输入：<code>exec/Operator.h:708-735</code>。</dd>
+  <dt>Sink</dt><dd>pipeline 末尾算子，<code>getOutput()</code> 必须返回 nullptr，结果经自定义机制交给消费者：<code>exec/Operator.h:281-284</code>。</dd>
+  <dt>DriverCtx / OperatorCtx</dt><dd>Driver 级与算子级的上下文，提供 task、driver、pool、planNodeId 等：<code>exec/Driver.h:271-313</code>、<code>exec/Operator.h:40-105</code>。</dd>
+  <dt>BlockingReason</dt><dd>阻塞原因枚举，如 kWaitForSplit、kWaitForJoinBuild、kWaitForMemory、kYield：<code>exec/Driver.h:185-220</code>。</dd>
+  <dt>StopReason</dt><dd>一次 Driver 运行的停止原因：kNone/kPause/kTerminate/kYield/kBlock/kAtEnd 等：<code>exec/Driver.h:40-58</code>。</dd>
+  <dt>BlockingState</dt><dd>Driver 阻塞时保存 future 与算子指针的对象，future 完成后重新入队 Driver：<code>exec/Driver.h:224-266</code>、<code>exec/Driver.cpp:170-203</code>。</dd>
+  <dt>ContinueFuture / ContinuePromise</dt><dd>驱动线程异步等待的基本类型：<code>common/future/VeloxPromise.h:64-65</code>。</dd>
+  <dt>JoinBridge</dt><dd>build pipeline 向 probe pipeline 交付哈希表的桥接对象：<code>exec/JoinBridge.h:22</code>、<code>exec/HashJoinBridge.h:38-42</code>。</dd>
+  <dt>Split</dt><dd>源算子的一次工作单元；远程 split 只携带上游 taskId：<code>exec/Split.h:22</code>、<code>exec/Exchange.h:28-37</code>。</dd>
+  <dt>OperatorStats / TaskStats / PlanNodeStats</dt><dd>算子级、任务级、计划节点级统计：<code>exec/OperatorStats.h:88</code>、<code>exec/TaskStats.h:51</code>、<code>exec/PlanNodeStats.h:38</code>。</dd>
+  <dt>Trace</dt><dd>按计划节点录制算子输入以便回放：<code>exec/Operator.h:601-603</code>、<code>exec/Task.cpp:3293-3356</code>。</dd>
+</dl>
+
+<h2 id="s4">7.4 关键类详解</h2>
+<h3>Task</h3>
+<ul class="points">
+  <li>职责：创建并管理 DriverFactory/Driver，分发 split，汇总统计，处理暂停/取消/错误：<code>exec/Task.h:56-85</code>。</li>
+  <li>创建入口 <code>Task::create(taskId, planFragment, destination, queryCtx, mode, consumer, ...)</code>，内部 new Task → initTaskPool → addToTaskList：<code>exec/Task.cpp:243-288</code>。</li>
+  <li>关键成员：<code>driverFactories_</code>、<code>drivers_</code>、<code>exchangeClients_</code>、<code>pool_</code>、<code>taskStats_</code>、<code>splitGroupStates_</code>、<code>state_</code>、<code>mutex_</code>：<code>exec/Task.h:1187</code>、<code>exec/Task.h:1200-1201</code>、<code>exec/Task.h:1329-1333</code>、<code>exec/Task.h:1311</code>、<code>exec/Task.h:1178</code>。</li>
+  <li>关键接口：<code>start()</code> <code>exec/Task.h:202</code>；<code>next()</code> <code>exec/Task.h:233</code>；<code>addSplit()</code>/<code>noMoreSplits()</code> <code>exec/Task.h:263</code>、<code>exec/Task.h:272</code>；<code>taskStats()</code> <code>exec/Task.h:330</code>；<code>requestCancel()</code>/<code>requestAbort()</code> <code>exec/Task.h:686-694</code>。</li>
+  <li>不变量：一个 Task 只能以一种执行模式运行：<code>exec/Task.h:1132-1134</code>、<code>exec/Task.cpp:863-865</code>。</li>
+  <li>不变量：并行模式下 executor 不得是 InlineLikeExecutor：<code>exec/Task.cpp:314-319</code>。</li>
+</ul>
+<h3>DriverFactory 与 LocalPlanner</h3>
+<ul class="points">
+  <li>职责：描述一条 pipeline 并按模板创建 Driver：<code>exec/Driver.h:685-699</code>。</li>
+  <li>关键成员：<code>planNodes</code>（源在前、汇在后）、<code>consumerSupplier</code>、<code>maxDrivers</code>、<code>numDrivers</code>、<code>numTotalDrivers</code>、<code>inputDriver</code>、<code>outputDriver</code>：<code>exec/Driver.h:696-720</code>、<code>exec/Driver.h:749-757</code>。</li>
+  <li><code>LocalPlanner::plan()</code> 递归切分 pipeline，再计算每条 pipeline 的 driver 数：<code>exec/LocalPlanner.cpp:320-361</code>。</li>
+  <li>切分规则：LocalMergeNode、LocalPartitionNode 以及非首个 source 必须另起 pipeline：<code>exec/LocalPlanner.cpp:58-73</code>。</li>
+  <li><code>DriverFactory::createDriver()</code> 按 planNodes 顺序逐个实例化算子，再追加 consumerSupplier 生成的末端算子：<code>exec/LocalPlanner.cpp:462-673</code>。</li>
+  <li>不变量：一个 Driver 内最多一个算子持有 ExchangeClient：<code>exec/LocalPlanner.cpp:529-530</code>。</li>
+  <li>扩展点：<code>registerAdapter()</code> 允许在 createDriver 末尾替换算子并重排 operatorId：<code>exec/LocalPlanner.cpp:674-679</code>、<code>exec/LocalPlanner.cpp:683-714</code>。</li>
+</ul>
+<h3>Driver</h3>
+<ul class="points">
+  <li>职责：在 executor 线程上跑算子链，处理阻塞、让出、终止：<code>exec/Driver.h:366-384</code>。</li>
+  <li>关键成员：<code>ctx_</code>（独占 DriverCtx）、<code>operators_</code>、<code>state_</code>（线程状态）、<code>opCallStatus_</code>、<code>blockingReason_</code>：<code>exec/Driver.h:632-658</code>。</li>
+  <li>关键接口：<code>enqueue()</code>（投递到 executor）、<code>runInternal()</code>（运行循环）、<code>next()</code>（串行执行入口）、<code>close()</code>：<code>exec/Driver.h:368</code>、<code>exec/Driver.h:381</code>、<code>exec/Driver.h:573</code>、<code>exec/Driver.h:601</code>。</li>
+  <li>不变量：Driver 持有 Task 的 shared_ptr（经 DriverCtx），Task 持有 Driver 的 shared_ptr，环在 Task 丢弃 Driver 引用时解除；Task 的生命周期覆盖 Driver 与 Operator：<code>exec/TaskDriverOperatorLifecycle.md:64-70</code>。</li>
+  <li>不变量：<code>close()</code> 只允许在 Driver 自己的线程上调用：<code>exec/Driver.cpp:939-941</code>。</li>
+</ul>
+<h3>Operator</h3>
+<ul class="points">
+  <li>职责：定义算子契约与公共设施（统计、Trace、回收、动态过滤）：<code>exec/Operator.h:107-108</code>。</li>
+  <li>纯虚接口：<code>needsInput()</code>、<code>addInput()</code>、<code>getOutput()</code>、<code>isBlocked()</code>、<code>isFinished()</code>：<code>exec/Operator.h:226</code>、<code>exec/Operator.h:231</code>、<code>exec/Operator.h:285</code>、<code>exec/Operator.h:292</code>、<code>exec/Operator.h:299</code>。</li>
+  <li>结束语义：<code>noMoreInput()</code> 通知不再有输入，算子应在之后的 <code>getOutput()</code> 中吐出残余结果：<code>exec/Operator.h:248-254</code>。</li>
+  <li>提前完成：Limit、HashProbe 等可在收到全部输入前 <code>isFinished()</code> 返回 true：<code>exec/Operator.h:294-299</code>。</li>
+  <li>内存回收接口：<code>canReclaim()</code>（默认等于 canSpill）、<code>reclaimableBytes()</code>、<code>reclaim()</code>：<code>exec/Operator.h:394-418</code>。</li>
+  <li><code>close()</code> 释放资源，之后不得再调用其他方法：<code>exec/Operator.h:349-351</code>、<code>exec/Operator.cpp:338-346</code>。</li>
+  <li>不变量：构造函数不得从内存池分配（可能与回收器争 task 锁而死锁）：<code>exec/Operator.h:197-200</code>；<code>initialize()</code> 开头校验池占用为 0：<code>exec/Operator.cpp:221-231</code>。</li>
+  <li>扩展点：<code>registerOperator(PlanNodeTranslator)</code> 注册自定义 PlanNode → Operator 映射：<code>exec/Operator.h:447-449</code>、<code>exec/Operator.cpp:188-207</code>。</li>
+  <li>命名事实：本基线中不存在 <code>finish()</code> 与 <code>isBlocking()</code>，对应的是 <code>noMoreInput()/isFinished()</code> 与 <code>isBlocked()</code>：<code>exec/Operator.h:248-299</code>。</li>
+</ul>
+<h3>SourceOperator</h3>
+<ul class="points">
+  <li>职责：pipeline 首算子基类，固定 <code>needsInput()=false</code>：<code>exec/Operator.h:708-726</code>。</li>
+  <li>不变量：调用 <code>addInput()</code> 或 <code>noMoreInput()</code> 直接 VELOX_FAIL：<code>exec/Operator.h:728-734</code>。</li>
+  <li>代表实现：TableScan、Exchange、LocalExchange、Values、Merge 系：<code>exec/TableScan.h:24</code>、<code>exec/Exchange.h:39</code>、<code>exec/LocalPartition.h:169</code>、<code>exec/Values.h:21</code>、<code>exec/Merge.h:29</code>。</li>
+</ul>
+<h3>DriverCtx 与 OperatorCtx</h3>
+<ul class="points">
+  <li>DriverCtx 关键字段：driverId、pipelineId、splitGroupId、partitionId、task、driver：<code>exec/Driver.h:271-283</code>。</li>
+  <li><code>DriverCtx::addOperatorPool()</code> 为每个算子在 Task 的节点池下建叶子池：<code>exec/Driver.h:300-302</code>、<code>exec/Driver.cpp:102-106</code>、<code>exec/Task.cpp:570-585</code>。</li>
+  <li><code>DriverCtx::makeSpillConfig()</code> 在 spill 开启且目录可得时返回 SpillConfig：<code>exec/Driver.cpp:109-116</code>。</li>
+  <li>OperatorCtx 关键成员：driverCtx_、planNodeId_、operatorId_、operatorType_、pool_：<code>exec/Operator.h:96-101</code>。</li>
+  <li>Operator 不直接持有 Task，而是经 DriverCtx 访问：<code>exec/TaskDriverOperatorLifecycle.md:26-27</code>。</li>
+</ul>
+<h3>FilterProject</h3>
+<ul class="points">
+  <li>职责：FilterNode 与紧邻 ProjectNode 的融合实现；单独的 Filter 或 Project 也用它：<code>exec/LocalPlanner.cpp:476-494</code>。</li>
+  <li>关键成员：<code>hasFilter_</code>（exprs_[0] 是否过滤条件）、<code>exprs_</code>（ExprSet）：<code>exec/FilterProject.h:100-110</code>。</li>
+  <li>行为：<code>isFilter()</code> 与 <code>preservesOrder()</code> 均返回 true，<code>isBlocked()</code> 恒为 kNotBlocked：<code>exec/FilterProject.h:32-50</code>。</li>
+  <li>统计：融合算子的统计挂在主节点（Project），可经 StatsSplitter 拆分回两个节点：<code>exec/OperatorStats.h:94-105</code>。</li>
+</ul>
+<h3>HashAggregation</h3>
+<ul class="points">
+  <li>职责：哈希聚合，内部持有 GroupingSet：<code>exec/HashAggregation.h:23</code>、<code>exec/HashAggregation.h:101</code>。</li>
+  <li>选择规则：<code>AggregationNode::isPreGrouped()</code> 为真时用 StreamingAggregation，否则 HashAggregation：<code>exec/LocalPlanner.cpp:556-564</code>。</li>
+  <li><code>needsInput()</code> 在 noMoreInput 或 partial 满后为 false：<code>exec/HashAggregation.h:36-38</code>。</li>
+  <li>支持回收：<code>reclaim()</code> 调用 <code>groupingSet_-&gt;spill()</code> 把聚合状态溢写：<code>exec/HashAggregation.h:48-49</code>、<code>exec/HashAggregation.cpp:479</code>。</li>
+  <li>前缀排序仅用于溢写路径：<code>exec/HashAggregation.cpp:140-148</code>。</li>
+</ul>
+<h3>HashBuild / HashProbe / HashJoinBridge</h3>
+<ul class="points">
+  <li>HashBuild 是 build 侧 sink，<code>getOutput()</code> 恒为 nullptr：<code>exec/HashBuild.h:68-70</code>。</li>
+  <li>HashBuild 状态机：kRunning / kYield / kWaitForBuild / kWaitForProbe / kFinish：<code>exec/HashBuild.h:42-53</code>。</li>
+  <li>阻塞原因映射：kYield→kYield、kWaitForBuild→kWaitForJoinBuild、kWaitForProbe→kWaitForJoinProbe：<code>exec/HashBuild.cpp:30-42</code>。</li>
+  <li>HashProbe 在拿到哈希表前以 kWaitForJoinBuild 阻塞：<code>exec/HashProbe.cpp:91-95</code>。</li>
+  <li>两者都通过 <code>joinBridge_</code> 共享 HashJoinBridge：<code>exec/HashProbe.h:378</code>、<code>exec/HashBuild.h:222</code>。</li>
+  <li>HashJoinBridge 负责把 build 侧哈希表交给 probe 侧：<code>exec/HashJoinBridge.h:38-42</code>、<code>exec/HashJoinBridge.h:56</code>。</li>
+  <li>多 driver 的 build 完成同步用 <code>Task::allPeersFinished()</code>：<code>exec/Task.h:541-546</code>。</li>
+</ul>
+<h3>OrderBy / TopN</h3>
+<ul class="points">
+  <li>OrderBy 全量排序：输入暂存 RowContainer，直到全部到齐才排序输出：<code>exec/OrderBy.h:25-33</code>。</li>
+  <li>OrderBy 不阻塞（kNotBlocked），结束由 <code>finished_</code> 决定：<code>exec/OrderBy.h:47-53</code>。</li>
+  <li>最终（非 partial）的 OrderBy、TopN、Limit 必须单线程运行：<code>exec/LocalPlanner.cpp:231-257</code>。</li>
+</ul>
+<h3>Window 与 WindowBuild</h3>
+<ul class="points">
+  <li>Window 需要看到全部输入，按 partition key 划分分区后计算；行保存与分区方式交给 WindowBuild：<code>exec/Window.h:26-37</code>、<code>exec/WindowBuild.h:23-28</code>。</li>
+  <li>构建策略选择：输入已排序时按条件选 RowsStreamingWindowBuild 或 PartitionStreamingWindowBuild，否则 SortWindowBuild：<code>exec/Window.cpp:49-60</code>。</li>
+  <li>WindowBuild 接口：needsInput、addInput、spill、noMoreInput、hasNextPartition、nextPartition：<code>exec/WindowBuild.h:42-69</code>。</li>
+  <li>Window 持有 <code>windowBuild_</code>，<code>needsInput()</code> 委托给它：<code>exec/Window.h:53-55</code>、<code>exec/Window.h:169</code>。</li>
+  <li>Window 的 <code>isFinished()</code> 在输入结束且全部行处理完时为真，并实现了 <code>reclaim()</code>：<code>exec/Window.h:63-65</code>、<code>exec/Window.h:67-68</code>。</li>
+</ul>
+<h3>PartitionedOutput</h3>
+<ul class="points">
+  <li>职责：把未分区的数据流切分并序列化为发往各下游的数据：<code>exec/PartitionedOutput.h:146-150</code>。</li>
+  <li><code>needsInput()</code> 恒为 true；背压经 <code>isBlocked()</code> 返回 kWaitForConsumer 表达：<code>exec/PartitionedOutput.h:169-182</code>。</li>
+  <li>关键成员：<code>partitionFunction_</code>、<code>destinations_</code>、<code>bufferManager_</code>（弱引用）：<code>exec/PartitionedOutput.h:215-233</code>。</li>
+  <li>每个目标是一个 <code>Destination</code>，按目标大小分批序列化并 flush：<code>exec/PartitionedOutput.h:28-89</code>。</li>
+</ul>
+<h3>OutputBuffer / OutputBufferManager</h3>
+<ul class="points">
+  <li>OutputBufferManager 是进程级单例（函数内静态实例），按 taskId 持有 OutputBuffer：<code>exec/OutputBufferManager.cpp:28-33</code>、<code>exec/OutputBufferManager.cpp:114-131</code>。</li>
+  <li>Task 启动时经 <code>initializeTask()</code> 注册：<code>exec/Task.cpp:1016-1024</code>。</li>
+  <li>OutputBuffer 接口：enqueue、acknowledge、deleteResults、getData、terminate、stats：<code>exec/OutputBuffer.h:281-325</code>。</li>
+  <li>三种模式：partitioned（按目标 DestinationBuffer）、broadcast、arbitrary（共享 ArbitraryBuffer）：<code>exec/OutputBuffer.h:55-60</code>、<code>exec/OutputBuffer.h:370-380</code>。</li>
+  <li>不变量：OutputBuffer 持有 Task 引用，全部输出被消费后调用 <code>task-&gt;setAllOutputConsumed()</code>：<code>exec/TaskDriverOperatorLifecycle.md:10-16</code>。</li>
+</ul>
+<h3>Exchange / ExchangeClient / ExchangeQueue / ExchangeSource</h3>
+<ul class="points">
+  <li>Exchange 是消费侧源算子，只有 driverId==0 的实例负责拉取远程 split：<code>exec/Exchange.cpp:55</code>、<code>exec/Exchange.h:100-102</code>。</li>
+  <li>ExchangeClient 是一组上游生产者的句柄，可被同一 pipeline 的多个 Exchange 共享：<code>exec/ExchangeClient.h:23-25</code>。</li>
+  <li>ExchangeClient 接口：addRemoteTaskId、noMoreRemoteTasks、next、close、stats：<code>exec/ExchangeClient.h:81-106</code>。</li>
+  <li>ExchangeQueue 缓冲 SerializedPage，并管理等待数据的 promise：<code>exec/ExchangeQueue.h:80-90</code>、<code>exec/ExchangeQueue.h:110-135</code>。</li>
+  <li>ExchangeSource 是单个上游的数据源抽象，由注册的工厂创建：<code>exec/ExchangeSource.h:38-42</code>、<code>exec/ExchangeSource.h:139-150</code>。</li>
+  <li>Task 为每条需要 Exchange 的 pipeline 创建一个 ExchangeClient：<code>exec/Task.cpp:1009-1012</code>、<code>exec/Task.cpp:3251-3275</code>。</li>
+</ul>
+<h3>OperatorStats / TaskStats / PlanNodeStats</h3>
+<ul class="points">
+  <li>OperatorStats 字段分组：身份、计时（isBlocked/addInput/getOutput/finish）、输入输出字节与行数、阻塞时长、内存、溢写、runtimeStats：<code>exec/OperatorStats.h:88-184</code>。</li>
+  <li>PipelineStats 按 operatorId 累加已完成 Driver 的算子统计：<code>exec/TaskStats.h:31-48</code>。</li>
+  <li>TaskStats 另含 split 统计、driver 状态计数、输出缓冲统计与各时间戳：<code>exec/TaskStats.h:51-127</code>。</li>
+  <li>PlanNodeStats 把属于同一计划节点的多种算子统计相加：<code>exec/PlanNodeStats.h:30-37</code>。</li>
+</ul>
+<h3>Trace 相关类</h3>
+<ul class="points">
+  <li><code>trace::OperatorTraceInputWriter</code> 序列化算子输入并写摘要：<code>exec/OperatorTraceWriter.h:32-49</code>。</li>
+  <li><code>trace::OperatorTraceSplitWriter</code> 为 TableScan 记录 split：<code>exec/OperatorTraceWriter.h:80-89</code>。</li>
+  <li><code>trace::TaskTraceMetadataWriter</code> 写任务元数据：<code>exec/TaskTraceWriter.h:24-31</code>。</li>
+  <li>回放由 <code>trace::OperatorTraceScan</code> 充当源算子：<code>exec/OperatorTraceScan.h:41</code>。</li>
+</ul>
+<h3>内存回收器</h3>
+<ul class="points">
+  <li><code>exec::MemoryReclaimer</code> 是任务执行的默认叶子池回收器：<code>exec/MemoryReclaimer.h:22-24</code>。</li>
+  <li><code>Operator::MemoryReclaimer</code> 在进入仲裁时让当前 Driver 进入 suspended 状态：<code>exec/Operator.cpp:664-695</code>。</li>
+  <li>回收时若算子处于非可回收区则放弃本次回收：<code>exec/Operator.cpp:754-765</code>。</li>
+</ul>
+
+<h2 id="s5">7.5 关键流程</h2>
+<h3>A. Task 生命周期（并行模式）</h3>
+<figure class="diagram" id="fig-flow-ch07">
+<div class="frame">
+<!--DIAGRAM:flow-ch07-->
+<svg class="diagram-svg" id="svg-flow-ch07" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 389 681" width="389" height="681" role="img" aria-label="svg-flow-ch07"><defs><marker id="svg-flow-ch07-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch07-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch07-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch07-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch07 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch07 .s{font-size:11px;fill:#64748b}#svg-flow-ch07 .b{font-size:14px;font-weight:600}#svg-flow-ch07 .h{font-size:12.5px;font-weight:600}#svg-flow-ch07 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="389" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch07-arrow)" stroke-linejoin="round"/><rect x="163.0" y="29.0" width="194.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="185.3" y="50.5"><tspan x="185.3" class="t">构造 Task 并挂入任务表</tspan></text><rect x="147.0" y="114.0" width="226.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="163.4" y="136.5"><tspan x="163.4" class="t">添加 split 与 noMoreSplits</tspan></text><rect x="160.0" y="200.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="176.3" y="222.5"><tspan x="176.3" class="t">start 规划各条 pipeline</tspan></text><rect x="168.0" y="286.0" width="184.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="184.0" y="308.5"><tspan x="184.0" class="t">创建 Driver 并全部入队</tspan></text><rect x="147.0" y="372.0" width="226.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="163.4" y="394.5"><tspan x="163.4" class="t">Driver 结束时 removeDriver</tspan></text><rect x="166.5" y="458.0" width="187.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="182.8" y="480.5"><tspan x="182.8" class="t">全部完成后转 kFinished</tspan></text><rect x="187.0" y="544.0" width="146.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="203.4" y="566.5"><tspan x="203.4" class="t">出错时转 kFailed</tspan></text><rect x="173.5" y="631.0" width="173.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="652.5"><tspan x="195.6" class="t">terminate 清理资源</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch07.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch07-->
+</div>
+<figcaption><b>图 7-1</b> A. Task 生命周期（并行模式）</figcaption>
+</figure>
+<ol class="steps">
+  <li><code>Task::create()</code> 构造 Task、建任务根池并挂入进程任务表：<code>exec/Task.cpp:276-287</code>。</li>
+  <li>调用方添加 split 并在结束时发 noMoreSplits：<code>exec/Task.h:247-272</code>。</li>
+  <li><code>Task::start(maxDrivers)</code> 依次执行 createDriverFactoriesLocked、initializePartitionOutput、createAndStartDrivers：<code>exec/Task.cpp:809-837</code>。</li>
+  <li>createDriverFactoriesLocked 调用 <code>LocalPlanner::plan</code> 并为每条 pipeline 建 PipelineStats：<code>exec/Task.cpp:867-892</code>。</li>
+  <li>createAndStartDrivers 为非分组 pipeline 创建 Driver 并全部入队：<code>exec/Task.cpp:894-962</code>。</li>
+  <li>每个 Driver 结束时调用 <code>Task::removeDriver()</code>，把 drivers_ 槽位置空并判断是否全部完成：<code>exec/Driver.cpp:945</code>、<code>exec/Task.cpp:1247-1274</code>。</li>
+  <li>全部 Driver 完成且输出已被消费时进入 terminate(kFinished)：<code>exec/Task.cpp:2041-2071</code>、<code>exec/Task.cpp:1305-1307</code>、<code>exec/Task.cpp:2021-2032</code>。</li>
+  <li>任一环节出错：<code>setError()</code> 记录首个异常后 terminate(kFailed)：<code>exec/Task.cpp:2978-2994</code>。</li>
+  <li><code>terminate()</code> 置终止标志、关闭不在线程上的 Driver、关闭 ExchangeClient、清理桥接与 split promise：<code>exec/Task.cpp:2273-2449</code>。</li>
+</ol>
+<h3>B. 串行模式：<code>Task::next()</code></h3>
+<ol class="steps">
+  <li>首次调用时以 maxDrivers=1 规划，并要求每条 pipeline 支持串行执行：<code>exec/Task.cpp:670-689</code>。</li>
+  <li>支持 Serial 的条件：不需要 PartitionedOutput 也不需要 ExchangeClient：<code>exec/Driver.h:745-747</code>。</li>
+  <li>逐个 Driver 调用 <code>Driver::next()</code>，阻塞的 Driver 记录 future 后跳过：<code>exec/Task.cpp:713-764</code>。</li>
+  <li>无可运行 Driver 时把未就绪的 future 合并返回给调用方：<code>exec/Task.cpp:771-791</code>。</li>
+</ol>
+<h3>C. 从 PlanFragment 到 Driver</h3>
+<ol class="steps">
+  <li><code>detail::plan()</code> 先递归处理 sources，再把当前节点追加到当前 pipeline：<code>exec/LocalPlanner.cpp:181-211</code>。</li>
+  <li>需要另起 pipeline 的 source 传入空 currentPlanNodes，从而新建 DriverFactory：<code>exec/LocalPlanner.cpp:187-192</code>、<code>exec/LocalPlanner.cpp:200-206</code>。</li>
+  <li>末端消费者（HashBuild、NestedLoopJoinBuild、CallbackSink 等）由 consumerSupplier 生成：<code>exec/LocalPlanner.cpp:90-179</code>。</li>
+  <li>每条 pipeline 的 driver 数由 <code>detail::maxDrivers()</code> 与传入上限共同决定：<code>exec/LocalPlanner.cpp:223-316</code>、<code>exec/LocalPlanner.cpp:346-348</code>。</li>
+  <li><code>createDriver()</code> 逐个节点实例化算子；Filter 后紧跟 Project 时合并为一个 FilterProject：<code>exec/LocalPlanner.cpp:471-489</code>。</li>
+  <li>末尾追加 consumerSupplier 产出的算子，然后 <code>driver-&gt;init(ctx, operators)</code>：<code>exec/LocalPlanner.cpp:669-673</code>。</li>
+</ol>
+<h3>D. Driver 一次运行循环（runInternal）</h3>
+<ol class="steps">
+  <li><code>Task::enter()</code> 登记线程；若需终止则置错误并返回：<code>exec/Task.cpp:3015-3039</code>、<code>exec/Driver.cpp:500-511</code>。</li>
+  <li>建立 CancelGuard，退出时负责 <code>Task::leave()</code> 与异常清理：<code>exec/Driver.cpp:523-530</code>、<code>exec/Driver.cpp:1096-1105</code>。</li>
+  <li>首次运行先 <code>initializeOperators()</code>：<code>exec/Driver.cpp:257-265</code>、<code>exec/Driver.cpp:534</code>。</li>
+  <li>循环从 sink 到 source 逐个算子：先检查 shouldStop 与 CPU 时间片让出：<code>exec/Driver.cpp:541-553</code>。</li>
+  <li>若查询正处于内存仲裁，则以 kWaitForArbitration 阻塞：<code>exec/Driver.cpp:561-572</code>。</li>
+  <li>调用 <code>op-&gt;isBlocked()</code>，阻塞则 blockDriver 返回 kBlock：<code>exec/Driver.cpp:574-585</code>、<code>exec/Driver.cpp:1178-1198</code>。</li>
+  <li>非末尾算子：检查下游 isBlocked、needsInput，再取本算子输出喂给下游：<code>exec/Driver.cpp:587-652</code>。</li>
+  <li>本算子无输出：再次检查阻塞，若已结束则向下游发 noMoreInput：<code>exec/Driver.cpp:653-698</code>。</li>
+  <li>末尾算子：getOutput 必须为空；结束时 close 并返回 kAtEnd：<code>exec/Driver.cpp:701-742</code>。</li>
+  <li>异常统一交给 <code>task()-&gt;setError()</code>：<code>exec/Driver.cpp:745-753</code>。</li>
+</ol>
+<h3>E. 一个算子从 addInput 到 getOutput 的数据流</h3>
+<ol class="steps">
+  <li>Driver 先问下游 <code>nextOp-&gt;needsInput()</code>：<code>exec/Driver.cpp:602-607</code>。</li>
+  <li>为真时调用上游 <code>op-&gt;getOutput()</code> 并校验输出：<code>exec/Driver.cpp:611-620</code>。</li>
+  <li>输出计入上游的 outputBytes/outputPositions：<code>exec/Driver.cpp:621-626</code>。</li>
+  <li>推送动态过滤到上游：<code>exec/Driver.cpp:629</code>。</li>
+  <li>先写 Trace，再把输出交给 <code>nextOp-&gt;addInput()</code>，并计入下游 input 统计：<code>exec/Driver.cpp:631-648</code>。</li>
+  <li>每个算子方法调用都被 CALL_OPERATOR 宏包裹：非可回收区守卫、运行时统计写入器、调用状态记录、异常加上下文：<code>exec/Driver.cpp:363-383</code>。</li>
+</ol>
+<h3>F. 阻塞与恢复</h3>
+<ol class="steps">
+  <li><code>isBlocked()</code> 返回非 kNotBlocked 时必须给出有效的 future：<code>exec/Operator.h:287-292</code>、<code>exec/Driver.cpp:1185-1188</code>。</li>
+  <li>blockDriver 创建 BlockingState（持有 Driver shared_ptr、future、算子指针、原因）：<code>exec/Driver.cpp:1193-1197</code>。</li>
+  <li><code>Driver::run()</code> 对 kBlock 调用 <code>BlockingState::setResume()</code>，对 kYield 重新入队：<code>exec/Driver.cpp:796-816</code>。</li>
+  <li>future 完成后在 Task 锁内记录阻塞时长并重新 <code>Driver::enqueue()</code>：<code>exec/Driver.cpp:170-191</code>。</li>
+  <li>风险：future 永不完成会泄漏 Driver 与 Task：<code>exec/TaskDriverOperatorLifecycle.md:72-76</code>。</li>
+</ol>
+<h3>G. Driver 关闭与统计汇总</h3>
+<ol class="steps">
+  <li><code>Driver::close()</code> 依次 closeOperators、updateStats、从 Task 移除：<code>exec/Driver.cpp:934-946</code>。</li>
+  <li>closeOperators 先 close 每个算子，再取 <code>stats(true)</code> 累加进 Task：<code>exec/Driver.cpp:833-845</code>。</li>
+  <li><code>Task::addOperatorStats()</code> 按 pipelineId/operatorId 累加：<code>exec/Task.cpp:2477-2491</code>。</li>
+  <li><code>Task::taskStats()</code> 返回已完成 Driver 的统计加上仍在运行的 Driver 的即时统计：<code>exec/Task.cpp:2499-2519</code>。</li>
+  <li>查询结束时 <code>toPlanStats()</code>/<code>toPlanStatsJson()</code> 导出按计划节点的统计：<code>exec/PlanNodeStats.h:161-163</code>。</li>
+</ol>
+<h3>H. 远程 Exchange 拉取</h3>
+<ol class="steps">
+  <li>Exchange 在 isBlocked 中先取 split（RemoteConnectorSplit 含上游 taskId）：<code>exec/Exchange.cpp:67-101</code>。</li>
+  <li>远程 taskId 交给 ExchangeClient，后者为每个上游创建 ExchangeSource：<code>exec/Exchange.cpp:59-65</code>、<code>exec/ExchangeClient.h:77-81</code>。</li>
+  <li>数据获取调用 <code>exchangeClient_-&gt;next()</code> 取页：<code>exec/Exchange.cpp:115-116</code>。</li>
+  <li>无数据时按是否有 split future 返回 kWaitForSplit 或 kWaitForProducer：<code>exec/Exchange.cpp:128-139</code>。</li>
+</ol>
+<h3>I. PartitionedOutput 输出</h3>
+<ol class="steps">
+  <li>addInput 先估算行大小、收集 null key 行：<code>exec/PartitionedOutput.h:197-206</code>。</li>
+  <li>用分区函数为每行选目标：<code>exec/PartitionedOutput.cpp:321</code>。</li>
+  <li>每个目标序列化到一定大小后 flush 到 OutputBufferManager：<code>exec/PartitionedOutput.cpp:412-422</code>。</li>
+  <li>结束时对每个目标 flush 并发送 noMoreData：<code>exec/PartitionedOutput.cpp:446-463</code>。</li>
+</ol>
+<h3>J. Hash Join 的 build → probe 同步</h3>
+<ol class="steps">
+  <li>Task 为含 HashJoinNode 的 pipeline 创建 HashJoinBridge 并在 Driver 启动前 start：<code>exec/LocalPlanner.cpp:716-736</code>、<code>exec/Task.cpp:1235-1241</code>。</li>
+  <li>build 侧全部 Driver 完成后由最后一个调用 <code>setHashTable()</code>：<code>exec/HashJoinBridge.h:56</code>、<code>exec/Task.h:520-546</code>。</li>
+  <li>probe 侧通过桥取表，未就绪时阻塞在 kWaitForJoinBuild：<code>exec/HashProbe.cpp:91-95</code>。</li>
+</ol>
+<h3>K. Trace 采集与回放</h3>
+<ol class="steps">
+  <li>Task 构造时若开启 trace 且 taskId 匹配正则，则生成 TraceConfig 并写任务元数据：<code>exec/Task.cpp:3293-3367</code>。</li>
+  <li>算子 initialize 时若其节点在追踪集合内，则创建输入或 split 写入器：<code>exec/Operator.cpp:107-149</code>。</li>
+  <li>Driver 在 addInput 前调用 <code>traceInput()</code>：<code>exec/Operator.cpp:151-155</code>、<code>exec/Driver.cpp:638</code>。</li>
+  <li>算子 close 时 <code>finishTrace()</code>：<code>exec/Operator.cpp:338-343</code>。</li>
+  <li>仅 8 种算子类型可追踪，其余报不支持：<code>exec/TraceUtil.cpp:232-241</code>。</li>
+  <li>回放：TraceScanNode 被映射为 OperatorTraceScan 源算子：<code>exec/LocalPlanner.cpp:650-653</code>。</li>
+</ol>
+
+<h2 id="s6">7.6 配置项与开关</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>driver_cpu_time_slice_limit_ms</code></td><td>0（不让出）</td><td>Driver 连续运行超过该毫秒数即 kYield 让出；串行模式恒为 0</td><td><code>core/QueryConfig.h:398</code>、<code>core/QueryConfig.h:965</code>、<code>exec/Driver.cpp:473-478</code>、<code>exec/Task.cpp:493-497</code></td></tr>
+    <tr><td><code>preferred_output_batch_rows</code></td><td>1024</td><td>未提供平均行大小时的输出批行数</td><td><code>core/QueryConfig.h:173</code>、<code>core/QueryConfig.h:686</code>、<code>exec/Operator.cpp:351-353</code></td></tr>
+    <tr><td><code>preferred_output_batch_bytes</code></td><td>10 MB</td><td>按平均行大小换算输出批行数的字节数预算；Exchange 以此为单次取页上限</td><td><code>core/QueryConfig.h:166</code>、<code>core/QueryConfig.h:682</code>、<code>exec/Exchange.cpp:49-50</code></td></tr>
+    <tr><td><code>max_output_batch_rows</code></td><td>10000</td><td>输出批行数上限</td><td><code>core/QueryConfig.h:179</code>、<code>core/QueryConfig.h:692</code>、<code>exec/Operator.cpp:361-364</code></td></tr>
+    <tr><td><code>max_local_exchange_partition_count</code></td><td>无上限</td><td>本地重分区 pipeline 的最大 driver 数</td><td><code>core/QueryConfig.h:103-104</code>、<code>core/QueryConfig.h:659-663</code>、<code>exec/LocalPlanner.cpp:265-267</code></td></tr>
+    <tr><td><code>exchange.max_buffer_size</code></td><td>32 MB</td><td>每个 ExchangeClient 的最大排队字节</td><td><code>core/QueryConfig.h:108-109</code>、<code>core/QueryConfig.h:665-668</code>、<code>exec/Task.cpp:3266-3269</code></td></tr>
+    <tr><td><code>request_data_sizes_max_wait_sec</code></td><td>10</td><td>Exchange 请求数据尺寸的最大等待秒数</td><td><code>core/QueryConfig.h:547-548</code>、<code>core/QueryConfig.h:1015</code>、<code>exec/Task.cpp:3274</code></td></tr>
+    <tr><td><code>query_trace_enabled</code></td><td>false</td><td>开启查询 trace</td><td><code>core/QueryConfig.h:415</code>、<code>core/QueryConfig.h:842</code>、<code>exec/Task.cpp:3294-3297</code></td></tr>
+    <tr><td><code>query_trace_dir</code></td><td>""</td><td>trace 根目录；开启后不得为空</td><td><code>core/QueryConfig.h:418</code>、<code>core/QueryConfig.h:847</code>、<code>exec/Task.cpp:3299-3301</code></td></tr>
+    <tr><td><code>query_trace_task_regexp</code></td><td>""</td><td>仅 taskId 匹配的 Task 被追踪</td><td><code>core/QueryConfig.h:429</code>、<code>core/QueryConfig.h:861</code>、<code>exec/Task.cpp:3303-3309</code></td></tr>
+    <tr><td><code>query_trace_node_ids</code></td><td>""</td><td>被追踪的计划节点 id 列表</td><td><code>core/QueryConfig.h:422</code>、<code>core/QueryConfig.h:852</code>、<code>exec/Task.cpp:3311-3312</code></td></tr>
+    <tr><td><code>query_trace_max_bytes</code></td><td>0</td><td>单查询本地 trace 字节上限；累计值达到上限即抛出 kTraceLimitExceeded（默认 0 时按比较逻辑首次写入即触发；0 是否另有「不限」约定待核实）</td><td><code>core/QueryConfig.h:425</code>、<code>core/QueryConfig.h:856</code>、<code>core/QueryCtx.cpp:91-98</code>、<code>common/base/TraceConfig.h:26-32</code></td></tr>
+    <tr><td><code>operator_track_cpu_usage</code></td><td>true</td><td>是否跟踪算子 CPU 时间</td><td><code>core/QueryConfig.h:69</code>、<code>core/QueryConfig.h:916</code>、<code>exec/Driver.cpp:254</code></td></tr>
+    <tr><td><code>window_spill_enabled</code></td><td>true</td><td>窗口算子是否允许溢写</td><td><code>core/QueryConfig.h:215</code>、<code>core/QueryConfig.h:769</code>、<code>exec/Window.cpp:44-48</code></td></tr>
+    <tr><td><code>task_writer_count</code></td><td>4</td><td>非分区写入时 TableWrite 的 driver 数</td><td><code>core/QueryConfig.h:350</code>、<code>core/QueryConfig.h:920</code>、<code>exec/LocalPlanner.cpp:296-298</code></td></tr>
+    <tr><td><code>task_partitioned_writer_count</code></td><td>同 <code>task_writer_count</code></td><td>分区写入时 TableWrite 的 driver 数</td><td><code>core/QueryConfig.h:355</code>、<code>core/QueryConfig.h:923-926</code>、<code>exec/LocalPlanner.cpp:294-295</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s7">7.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>第1章 公共基础层 → 本章</strong>：ContinueFuture/ContinuePromise 驱动异步等待；QueryCtx 提供 executor、QueryConfig 与根内存池。锚点：<code>common/future/VeloxPromise.h:64-65</code>、<code>exec/Task.h:21</code>。</li>
+  <li><strong>第2章 类型系统 → 本章</strong>：每个算子持有输出 RowType；输出按 outputType 校验。锚点：<code>exec/Operator.h:645</code>、<code>exec/Driver.cpp:620</code>。</li>
+  <li><strong>第3章 向量与编码 ↔ 本章（双向）</strong>：addInput/getOutput 以 RowVector 交换；Exchange/OutputBuffer 以 VectorSerde 序列化页。锚点：<code>exec/Operator.h:231</code>、<code>exec/Exchange.h:61</code>、<code>exec/OutputBuffer.h:281-284</code>。</li>
+  <li><strong>第4章 Plan 表示与接入 → 本章</strong>：PlanFragment/PlanNode 是 LocalPlanner 的输入；自定义节点经 PlanNodeTranslator 接入。锚点：<code>exec/LocalPlanner.cpp:320-336</code>、<code>exec/Operator.h:112-153</code>。</li>
+  <li><strong>第5章 表达式编译与求值 → 本章</strong>：FilterProject 用 ExprSet 求值过滤与投影。锚点：<code>exec/FilterProject.h:109</code>。</li>
+  <li><strong>第6章 函数库与注册机制 → 本章</strong>：聚合算子通过 AggregateInfo/Aggregate 调用聚合函数；窗口算子调用 WindowFunction。锚点：<code>exec/HashAggregation.cpp:102-113</code>、<code>exec/WindowFunction.h:34</code>。</li>
+  <li><strong>第8章 内存管理与溢写/仲裁 ↔ 本章（双向）</strong>：每算子一个叶子内存池；SpillConfig、RowContainer、回收器。锚点：<code>exec/Task.cpp:570-585</code>、<code>exec/Driver.h:305</code>、<code>exec/Operator.h:394-418</code>。</li>
+  <li><strong>本章 → 第9章 连接器、文件格式与序列化</strong>：TableScan 向 connector 要 DataSource；TableWriter 向 connector 要 DataSink。锚点：<code>exec/TableScan.cpp:316</code>、<code>exec/TableWriter.h:264</code>。</li>
+  <li><strong>第10章 上游基线与 GFV 增项边界 → 本章</strong>：StatefulTask 继承 Task；StatefulOperator 包装 <code>exec::Operator</code>。锚点：<code>experimental/stateful/StatefulTask.h:33</code>、<code>experimental/stateful/StatefulOperator.h:40-46</code>。</li>
+</ul>
+
+<h2 id="s8">7.8 GFV 关注点</h2>
+<h3>运行模式、线程与内存上下文（velox4j）</h3>
+<ul class="points">
+  <li>velox4j 以 <code>kSerial</code> 模式创建 Task：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:64-69</code>。</li>
+  <li>流式路径使用 <code>stateful::StatefulTask</code>，其构造同样以 <code>kSerial</code> 调用 Task 构造函数：<code>experimental/stateful/StatefulTask.cpp:46-53</code>。</li>
+  <li>velox4j 的 JNI 包装把 <code>stateful</code> 固定为 true，因而创建 StatefulQueryExecutor：<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:42</code>、<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:128-131</code>。</li>
+  <li>线程：velox4j 在 <code>advance0()</code> 中直接调用 <code>task_-&gt;next()</code>，不向 velox 提供 executor：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:137-140</code>、<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:216-220</code>。</li>
+  <li>线程：调用方是 Flink 算子线程，<code>GlutenOneInputOperator</code> 在 <code>drainTaskOutput()</code> 中循环 <code>task.advance()</code>：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:220</code>。</li>
+  <li>内存：QueryCtx 的根池来自 velox4j <code>MemoryManager::getVeloxPool(..., kAggregate)</code>：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:51-62</code>、<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:48-59</code>。</li>
+  <li>线程/执行器：<code>QueryCtx::create</code> 的首个参数 executor 与 spillExecutor 均传 nullptr（签名的 executor 是首个参数）：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code>、<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:61</code>、<code>core/QueryCtx.h:46-54</code>。</li>
+  <li>内存：velox4j 的 velox 根池容量为 kMaxMemory 并挂默认回收器：<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:256-259</code>。</li>
+  <li>推论：GFV 的 Task 不经 <code>Driver::enqueue()</code>/executor 调度（该路径依赖 <code>queryCtx()-&gt;executor()</code>）：<code>exec/Driver.cpp:233-243</code>。</li>
+  <li>（待核实）GFV 是否存在任何以 kParallel 模式创建 Task 的调用路径。</li>
+</ul>
+<h3>Exchange / 远程 shuffle</h3>
+<ul class="points">
+  <li>Flink HASH 分布：当输入已是 Gluten 算子时，planner 生成 velox4j <code>StreamPartitionNode</code>（包裹 REPARTITION 型 LocalPartitionNode 与 KeyGroupPartitionFunctionSpec）：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:175-184</code>。</li>
+  <li>同一路径的通道选择由 Flink 的 <code>GlutenKeyGroupStreamPartitioner</code> 完成：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:202</code>。</li>
+  <li>该 partitioner 在 <code>selectChannel()</code> 中按 key 选择目标通道：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/streaming/runtime/partitioner/GlutenKeyGroupStreamPartitioner.java:59-62</code>。</li>
+  <li>key 值来自 <code>StatefulRecord.getKey()</code>（TODO 注明计划改由 velox 计算哈希）：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/keyselector/GlutenKeySelector.java:31-33</code>。</li>
+  <li>Flink SINGLETON 分布走 Flink 的 GlobalPartitioner：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:129-131</code>。</li>
+  <li>velox 侧 StreamPartitionNode 的注释是"为按键交换生成哈希"，由 StatefulPlanner 转成 StreamPartition 算子：<code>experimental/stateful/StatefulPlanNode.h:296-297</code>、<code>experimental/stateful/StatefulPlanner.cpp:230-246</code>。</li>
+  <li>velox4j 的 plan 包中没有 PartitionedOutputNode/ExchangeNode 类；与交换相关的类只有 StreamPartitionNode、LocalPartitionNode 及若干 PartitionFunctionSpec：<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/StreamPartitionNode.java:25</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/LocalPartitionNode.java:1</code>。</li>
+  <li>velox4j 自有源码（src/main/java 与 src/main/cpp/main）中无 PartitionedOutput/ExchangeNode/ExchangeClient/OutputBufferManager 的引用（grep -rI 无匹配，已排除 src/main/cpp/build 构建目录）。</li>
+  <li>结论：keyed 交换的跨算子数据传输由 Flink 的 StreamPartitioner 机制承担，velox 的 Exchange/PartitionedOutput/OutputBuffer 未出现在该路径。</li>
+  <li>（待核实）是否存在其他分布类型或算子（如广播、窗口 Join 的第二输入）直接使用 velox 的 Exchange 体系。</li>
+</ul>
+<h3>GFV 使用的 velox 算子（planner 侧证据）</h3>
+<ul class="points">
+  <li>投影/过滤：StreamExecCalc 生成 FilterNode 与 ProjectNode：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:132</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:139</code>。</li>
+  <li>连接：StreamExecJoin 按情况生成 NestedLoopJoinNode 或 StreamJoinNode：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecJoin.java:295</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecJoin.java:303</code>。</li>
+  <li>排名：StreamExecRank 生成 TopNRowNumberNode、TopNNode、StreamTopNNode 或 StreamRankNode：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java:230-264</code>。</li>
+  <li>聚合：本地/全局窗口聚合生成 AggregationNode：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecLocalWindowAggregate.java:197</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecGlobalWindowAggregate.java:224</code>。</li>
+  <li>写入：PrintSink 生成 TableWriteNode：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/PrintSinkFactory.java:124-125</code>。</li>
+  <li>实例化：GFV 由 <code>StatefulPlanner::transformOperator</code> 直接创建 <code>exec::FilterProject</code>/Values/TableScan/TableWriter，而非 LocalPlanner：<code>experimental/stateful/StatefulPlanner.cpp:509-545</code>。</li>
+</ul>
+<h3>可观测性出口</h3>
+<ul class="points">
+  <li>velox4j <code>SerialTask::collectStats()</code> 取 <code>task_-&gt;taskStats()</code> 并以 <code>toPlanStatsJson()</code> 导出：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:132-135</code>、<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:36-40</code>。</li>
+  <li>流式路径改用 <code>statefulTaskStats()</code>：<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:211-214</code>、<code>experimental/stateful/StatefulTask.cpp:111-114</code>。</li>
+  <li>Java 侧 <code>SerialTaskStats.planStats(planNodeId)</code> 按节点取统计：<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/query/SerialTaskStats.java:46</code>。</li>
+  <li>gluten-flink 的 <code>SourceOperatorMetrics</code> 用 TableScan 节点的 rawInputRows/rawInputBytes 更新 Flink 的 numRecordsOut/numBytesOut：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/metrics/SourceOperatorMetrics.java:49-55</code>。</li>
+</ul>
+
+<h2 id="s9">7.9 常见陷阱</h2>
+<ol class="steps">
+  <li>陷阱：以为算子有 <code>finish()</code>/<code>isBlocking()</code>。正确：契约是 <code>noMoreInput()</code>+<code>isFinished()</code> 与 <code>isBlocked(ContinueFuture*)</code>。锚点：<code>exec/Operator.h:248-299</code>。</li>
+  <li>陷阱：在算子构造函数里从内存池分配内存。正确：把分配放到 <code>initialize()</code> 或首次 addInput，基类 initialize 会校验池占用为 0。锚点：<code>exec/Operator.h:197-200</code>、<code>exec/Operator.cpp:221-231</code>。</li>
+  <li>陷阱：<code>isBlocked()</code> 返回阻塞原因却不设置 future。正确：阻塞时必须给出有效 future，否则 Driver 直接 CHECK 失败。锚点：<code>exec/Driver.cpp:1185-1188</code>。</li>
+  <li>陷阱：在 executor 模式下让 sink 的 <code>getOutput()</code> 返回数据。正确：sink 必须返回 nullptr，否则 <code>Driver::run()</code> CHECK 失败。锚点：<code>exec/Driver.cpp:780-785</code>。</li>
+  <li>陷阱：<code>getOutput()</code> 返回空向量，或 <code>addInput()</code> 接收空输入。正确：返回 nullptr 或非空向量。锚点：<code>exec/Operator.h:228-231</code>、<code>exec/Operator.h:284</code>。</li>
+  <li>陷阱：新增算子后忘记注册 PlanNode → 算子的映射。正确：按清单同时改 PlanNode、LocalPlanner 映射、PlanBuilder 与测试。锚点：<code>exec/AddOperatorChecklist.md:3-9</code>。</li>
+  <li>陷阱：并行模式下传入 InlineLikeExecutor。正确：并行模式必须用真正的线程池 executor。锚点：<code>exec/Task.cpp:314-319</code>。</li>
+  <li>陷阱：以为 Driver 可以比 Task 活得更久。正确：Driver 经 DriverCtx 持有 Task 引用，Task 覆盖 Driver 与 Operator 的生命周期。锚点：<code>exec/TaskDriverOperatorLifecycle.md:64-70</code>。</li>
+  <li>陷阱：一条 pipeline 里让两个算子共用一个 ExchangeClient。正确：一个 Driver 内只有一个算子可持有 ExchangeClient。锚点：<code>exec/LocalPlanner.cpp:529-530</code>。</li>
+  <li>陷阱：认为 <code>operators_</code> 的下标就是统计里的 operatorId。正确：DriverAdapter 可重排算子并重编号，统计按 operatorId 索引。锚点：<code>exec/Driver.cpp:821-829</code>、<code>exec/LocalPlanner.cpp:709-712</code>。</li>
+  <li>陷阱：对任意算子开启 trace。正确：只有 8 种算子类型可追踪，其余会报不支持。锚点：<code>exec/TraceUtil.cpp:232-241</code>。</li>
+  <li>陷阱：串行模式下规划出带 PartitionedOutput 或 Exchange 的 pipeline。正确：串行执行要求 <code>supportsSerialExecutionMode()</code> 为真。锚点：<code>exec/Driver.h:745-747</code>、<code>exec/Task.cpp:683-684</code>。</li>
+</ol>
+
+<h2 id="s10">7.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch07-exec-engine.html">第 7 章类图（交互式查看页）</a>。</p>
+<ul class="points">
+  <li>类图文件：<code>/root/gfv/knowledgeBase/velox-kernel-ch07-exec-engine.html</code>；生成脚本：<code>tools/diagrams/ch07.py</code>；4 个面板、39 个节点、25 条边。</li>
+  <li><strong>面板 A 执行骨架与 Operator 层次</strong>：Task 以组合关系持有 DriverFactory（driverFactories_）与 Driver（drivers_）；DriverFactory 以依赖边指向 Driver（createDriver）；Driver 组合 DriverCtx（ctx_）与 Operator（operators_）。</li>
+  <li>面板 A 的继承树：Operator «abstract» 直接派生 SourceOperator、FilterProject、HashAggregation、HashProbe、HashBuild、OrderBy、Window、PartitionedOutput、TableWriter；SourceOperator 再派生 TableScan。</li>
+  <li><strong>面板 B 连接桥接 / 窗口构建 / 内存回收器</strong>：JoinBridge → HashJoinBridge；WindowBuild «abstract» → SortWindowBuild；memory::MemoryReclaimer → Operator::MemoryReclaimer；便签列出 HashBuild/HashProbe 经 HashJoinBridge 的等待关系。</li>
+  <li><strong>面板 C Exchange 消费侧与输出缓冲</strong>：Exchange 组合 ExchangeClient；ExchangeClient 组合 ExchangeQueue 与 ExchangeSource；OutputBufferManager 组合 OutputBuffer；core::PartitionFunction → HashPartitionFunction；便签给出数据流与 OutputBuffer → Task 的回调。</li>
+  <li><strong>面板 D 统计与追踪</strong>：TaskStats 组合 PipelineStats，PipelineStats 组合 OperatorStats；TaskStats 经依赖边 toPlanStats() 交给 PlanNodeStats；trace::OperatorTraceInputWriter 以"回放读取"指向 trace::OperatorTraceScan；便签列出统计采集点。</li>
+  <li>关系含义：实线空心三角=继承，菱形=组合/持有，实线箭头=关联，虚线箭头=依赖/创建；节点内行号相对 velox/exec/ 下同名头文件。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch07-exec-engine.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

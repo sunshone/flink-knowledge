@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 8 章 内存管理与溢写/仲裁 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 8 章 内存管理与溢写/仲裁</h1>
+<p class="lead">本章讲 velox 的内存管理体系：按池记账、按池限额、超限时仲裁回收（溢写或中止）。覆盖 <code>velox/common/memory/</code> 的管理器、内存池、分配器、仲裁器与回收器，<code>velox/exec/</code> 的回收器实现、溢写器（<code>Spill*</code>）与 <code>RowContainer</code>，以及 <code>core/QueryCtx</code> 的内存入口。它在内核中是执行引擎与表达式求值之下的公共基础层，表达式求值、算子、连接器与序列化都从本章的内存池取内存。基线为 <code>repos/velox</code> 分支 <code>gluten-20260829</code>，源码路径相对 <code>repos/velox/velox/</code>，GFV 关注点引用 <code>gluten:</code>/<code>velox4j:</code> 前缀锚点，未能核实处标注“（待核实）”。</p>
+<h2 id="s1">8.1 定位与范围</h2>
+<ul class="points">
+<li>范围：<code>velox/common/memory/</code> 的管理器、内存池、分配器、仲裁器、回收器；<code>velox/exec/</code> 的回收器实现、溢写（<code>Spill*</code>）与 <code>RowContainer</code>；<code>core/QueryCtx</code> 的内存入口。</li>
+<li>职责：为查询执行提供“按池记账、按池限额、超限时仲裁回收（溢写或中止）”的内存管理体系。</li>
+<li>分层事实：进程级 <code>MemoryManager</code> 持有一个分配器和一个仲裁器，并创建根内存池 <code>common/memory/Memory.h:173-175</code>。</li>
+<li>池树事实：一个查询的内存池组织为四层树——查询池/任务池/节点池/算子池 <code>common/memory/MemoryPool.h:45-69</code>。</li>
+<li>仲裁事实：池容量不足时向仲裁器申请增长，仲裁器通过回收其他查询（溢写、中止）腾出容量 <code>common/memory/MemoryArbitrator.h:62-73</code>。</li>
+<li>溢写事实：可溢写算子把 <code>RowContainer</code> 中的行按分区写入磁盘文件，释放内存 <code>exec/Spiller.h:90-95</code>。</li>
+<li>不在本章：异步数据缓存（<code>AsyncDataCache</code>）的内部实现、连接器缓冲的具体写盘逻辑（第 9 章）。</li>
+</ul>
+<h2 id="s2">8.2 目录与文件地图</h2>
+<table class="grid">
+<thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+<tbody>
+<tr><td><code>common/memory/Memory.h</code></td><td>进程级管理器与选项</td><td><code>MemoryManager</code> <code>common/memory/Memory.h:175</code>、<code>MemoryManagerOptions</code> <code>common/memory/Memory.h:62</code></td></tr>
+<tr><td><code>common/memory/MemoryPool.h</code></td><td>内存池接口与实现</td><td><code>MemoryPool</code> <code>common/memory/MemoryPool.h:92</code>、<code>MemoryPoolImpl</code> <code>common/memory/MemoryPool.h:582</code>、<code>StlAllocator&lt;T&gt;</code> <code>common/memory/MemoryPool.h:1071</code></td></tr>
+<tr><td><code>common/memory/MemoryAllocator.h</code></td><td>实际分配接口</td><td><code>MemoryAllocator</code> <code>common/memory/MemoryAllocator.h:192</code>、<code>Cache</code> <code>common/memory/MemoryAllocator.h:145</code>、<code>Stats</code> <code>common/memory/MemoryAllocator.h:84</code></td></tr>
+<tr><td><code>common/memory/MallocAllocator.h</code></td><td>malloc 实现</td><td><code>MallocAllocator</code> <code>common/memory/MallocAllocator.h:27</code></td></tr>
+<tr><td><code>common/memory/MmapAllocator.h</code></td><td>mmap/madvise 实现</td><td><code>MmapAllocator</code> <code>common/memory/MmapAllocator.h:52</code></td></tr>
+<tr><td><code>common/memory/MmapArena.h</code></td><td>大块地址空间 arena</td><td><code>MmapArena</code> <code>common/memory/MmapArena.h:29</code>、<code>ManagedMmapArenas</code> <code>common/memory/MmapArena.h:125</code></td></tr>
+<tr><td><code>common/memory/MemoryArbitrator.h</code></td><td>仲裁器与回收器接口</td><td><code>MemoryArbitrator</code> <code>common/memory/MemoryArbitrator.h:74</code>、<code>MemoryReclaimer</code> <code>common/memory/MemoryArbitrator.h:305</code></td></tr>
+<tr><td><code>common/memory/SharedArbitrator.h</code></td><td>共享仲裁器</td><td><code>SharedArbitrator</code> <code>common/memory/SharedArbitrator.h:53</code></td></tr>
+<tr><td><code>common/memory/ArbitrationParticipant.h</code></td><td>仲裁参与者</td><td><code>ArbitrationParticipant</code> <code>common/memory/ArbitrationParticipant.h:64</code>、<code>ArbitrationCandidate</code> <code>common/memory/ArbitrationParticipant.h:412</code></td></tr>
+<tr><td><code>common/memory/ArbitrationOperation.h</code></td><td>一次仲裁请求的状态机</td><td><code>ArbitrationOperation</code> <code>common/memory/ArbitrationOperation.h:29</code></td></tr>
+<tr><td><code>common/memory/Allocation.h</code></td><td>页/分配单元定义</td><td><code>AllocationTraits</code> <code>common/memory/Allocation.h:33</code>、<code>Allocation</code> <code>common/memory/Allocation.h:64</code>、<code>ContiguousAllocation</code> <code>common/memory/Allocation.h:201</code></td></tr>
+<tr><td><code>common/memory/AllocationPool.h</code></td><td>定宽行的连续 run 池</td><td><code>AllocationPool</code> <code>common/memory/AllocationPool.h:27</code></td></tr>
+<tr><td><code>common/memory/StreamArena.h</code></td><td>流式分配的页来源</td><td><code>StreamArena</code> <code>common/memory/StreamArena.h:27</code></td></tr>
+<tr><td><code>common/memory/HashStringAllocator.h</code></td><td>哈希表行内字符串分配器</td><td><code>HashStringAllocator</code> <code>common/memory/HashStringAllocator.h:42</code></td></tr>
+<tr><td><code>common/memory/ByteStream.h</code></td><td>字节流读写抽象</td><td><code>ByteOutputStream</code> <code>common/memory/ByteStream.h:285</code>、<code>ByteInputStream</code> <code>common/memory/ByteStream.h:163</code></td></tr>
+<tr><td><code>common/memory/Scratch.h</code></td><td>复用式临时缓冲</td><td><code>Scratch</code> <code>common/memory/Scratch.h:27</code></td></tr>
+<tr><td><code>common/memory/RawVector.h</code></td><td>走内存池的 vector</td><td><code>raw_vector&lt;T&gt;</code> <code>common/memory/RawVector.h:34</code></td></tr>
+<tr><td><code>common/memory/CompactDoubleList.h</code></td><td>紧凑双向链表</td><td><code>CompactDoubleList</code> <code>common/memory/CompactDoubleList.h:29</code></td></tr>
+<tr><td><code>exec/MemoryReclaimer.h</code></td><td>exec 侧默认回收器</td><td><code>exec::MemoryReclaimer</code> <code>exec/MemoryReclaimer.h:24</code>、<code>ParallelMemoryReclaimer</code> <code>exec/MemoryReclaimer.h:44</code></td></tr>
+<tr><td><code>exec/Spiller.h</code></td><td>溢写器基类与变体</td><td><code>SpillerBase</code> <code>exec/Spiller.h:28</code>、<code>SortInputSpiller</code> <code>exec/Spiller.h:231</code>、<code>SortOutputSpiller</code> <code>exec/Spiller.h:266</code></td></tr>
+<tr><td><code>exec/Spill.h</code></td><td>分区、文件集合与状态</td><td><code>SpillState</code> <code>exec/Spill.h:504</code>、<code>SpillPartition</code> <code>exec/Spill.h:391</code>、<code>SpillPartitionId</code> <code>exec/Spill.h:209</code></td></tr>
+<tr><td><code>exec/SpillFile.h</code></td><td>单文件读写</td><td><code>SpillWriteFile</code> <code>exec/SpillFile.h:38</code>、<code>SpillWriter</code> <code>exec/SpillFile.h:100</code>、<code>SpillReadFile</code> <code>exec/SpillFile.h:211</code></td></tr>
+<tr><td><code>exec/RowContainer.h</code></td><td>聚合/连接/排序的行容器</td><td><code>RowContainer</code> <code>exec/RowContainer.h:261</code>、<code>RowContainerIterator</code> <code>exec/RowContainer.h:75</code></td></tr>
+<tr><td><code>common/base/SpillConfig.h</code></td><td>溢写配置载体</td><td><code>SpillConfig</code> <code>common/base/SpillConfig.h:56</code></td></tr>
+<tr><td><code>flag_definitions/flags.cpp</code></td><td>全局 gflag</td><td>内存相关 flag 见 8.6 节</td></tr>
+</tbody>
+</table>
+<h2 id="s3">8.3 核心概念</h2>
+<dl class="terms">
+<dt>内存池（MemoryPool）</dt><dd>提供分配接口并做用量记账的对象；分 <code>kLeaf</code>（可分配、不可建子池）与 <code>kAggregate</code>（只能建子池）两种 <code>common/memory/MemoryPool.h:94-104</code>。</dd>
+<dt>容量（capacity）</dt><dd>根池当前允许的预留上限；仲裁器初始分配并动态调整，无仲裁器时等于 <code>maxCapacity()</code> <code>common/memory/MemoryPool.h:309-314</code>。</dd>
+<dt>最大容量（maxCapacity）</dt><dd>根池硬上限，只有根池持有该值，子池为 <code>kMaxMemory</code> <code>common/memory/MemoryPool.cpp:226</code>。</dd>
+<dt>预留（reservation）</dt><dd>叶池向上逐层传播的量化预留量 <code>reservationBytes_</code>，按 MB 粒度取整 <code>common/memory/MemoryPool.h:473-484</code>。</dd>
+<dt>已用预留（usedReservation）</dt><dd>叶池实际分配出去的字节数 <code>usedReservationBytes_</code>，仅在叶池维护 <code>common/memory/MemoryPool.h:1027-1030</code>。</dd>
+<dt>最小预留（minReservation）</dt><dd><code>maybeReserve()</code> 设置的保底预留，<code>release()</code> 之前不归还 <code>common/memory/MemoryPool.h:1032-1034</code>。</dd>
+<dt>分配器（MemoryAllocator）</dt><dd>真正向 OS 要内存的组件，提供连续/非连续两类分配 <code>common/memory/MemoryAllocator.h:179-191</code>。</dd>
+<dt>大小类（size class）</dt><dd>非连续分配按 2 的幂页数组织，最多 12 个大小类 <code>common/memory/MemoryAllocator.h:210</code>。</dd>
+<dt>仲裁器（MemoryArbitrator）</dt><dd>在多个查询根池之间分配与回收容量的组件，每个 MemoryManager 一个 <code>common/memory/MemoryArbitrator.h:62-74</code>。</dd>
+<dt>参与者（ArbitrationParticipant）</dt><dd>仲裁器为每个根池创建的配套对象，封装该池的 grow/shrink/reclaim 统计 <code>common/memory/ArbitrationParticipant.h:62-65</code>。</dd>
+<dt>回收器（MemoryReclaimer）</dt><dd>池参与仲裁的钩子集合（进入/离开仲裁、可回收量、回收、中止）<code>common/memory/MemoryArbitrator.h:287-305</code>。</dd>
+<dt>本地仲裁</dt><dd>请求池在自身上限内增长，必要时回收自身已用内存 <code>common/memory/SharedArbitrator.h:374-388</code>。</dd>
+<dt>全局仲裁</dt><dd>后台线程从其他查询回收未用容量或已用内存 <code>common/memory/SharedArbitrator.h:36-52</code>。</dd>
+<dt>溢写（spill）</dt><dd>可溢写算子把数据序列化到磁盘文件以释放内存 <code>exec/Spiller.h:90-95</code>。</dd>
+<dt>溢写分区</dt><dd>按哈希位把行划分为若干分区，每个分区对应一组溢写文件 <code>exec/Spill.h:389-391</code>。</dd>
+<dt>不可回收区（non-reclaimable section）</dt><dd>算子正在执行且不允许被回收的状态 <code>exec/Operator.h:481-487</code>。</dd>
+</dl>
+<h2 id="s4">8.4 关键类详解</h2>
+<h3>8.4.1 MemoryManager</h3>
+<ul class="points">
+<li>职责：创建分配器、仲裁器与系统级叶池，跟踪存活的用户根池 <code>common/memory/Memory.h:173-175</code>。</li>
+<li>接口：<code>addRootPool(name, maxCapacity, reclaimer, debugOpts)</code> 创建聚合根池并登记到仲裁器 <code>common/memory/Memory.cpp:234-271</code>。</li>
+<li>接口：<code>addLeafPool(name, threadSafe)</code> 在系统根池下创建叶池 <code>common/memory/Memory.cpp:273-282</code>。</li>
+<li>接口：<code>shrinkPools(targetBytes, allowSpill, allowAbort)</code> 转发仲裁器的全局收缩 <code>common/memory/Memory.cpp:284-289</code>。</li>
+<li>接口：<code>spillPool()</code>/<code>cachePool()</code>/<code>tracePool()</code> 返回进程级专用叶池 <code>common/memory/Memory.h:274-287</code>。</li>
+<li>成员：<code>allocator_</code>（shared_ptr）、<code>arbitrator_</code>（unique_ptr）、<code>sysRoot_</code>/<code>spillPool_</code>/<code>cachePool_</code>/<code>tracePool_</code>、<code>pools_</code>（weak_ptr 映射）<code>common/memory/Memory.h:304-327</code>。</li>
+<li>不变量：<code>allocator_-&gt;capacity() &gt;= arbitrator_-&gt;capacity()</code>，构造时检查 <code>common/memory/Memory.cpp:123</code>。</li>
+<li>不变量：构造时把系统根池容量增长到 <code>kMaxMemory</code>（无上限）<code>common/memory/Memory.cpp:107-130</code>。</li>
+<li>进程单例：<code>initialize()</code> 只允许调用一次，<code>getInstance()</code> 未初始化则抛错 <code>common/memory/Memory.cpp:173-190</code>。</li>
+</ul>
+<h3>8.4.2 MemoryPool / MemoryPoolImpl</h3>
+<ul class="points">
+<li>职责：对外提供分配与记账接口；<code>MemoryPoolImpl</code> 是唯一实现 <code>common/memory/MemoryPool.h:582</code>。</li>
+<li>分配接口：<code>allocate(size, alignment)</code>、<code>allocateZeroFilled(numEntries, sizeEach)</code>、<code>reallocate(p, size, newSize)</code>、<code>free(p, size)</code> <code>common/memory/MemoryPool.h:227-241</code>。</li>
+<li>页接口：<code>allocateNonContiguous(numPages, out, minSizeClass)</code>、<code>freeNonContiguous(allocation)</code> <code>common/memory/MemoryPool.h:243-256</code>。</li>
+<li>连续接口：<code>allocateContiguous(numPages, out, maxPages)</code>、<code>freeContiguous</code>、<code>growContiguous(increment, allocation)</code> <code>common/memory/MemoryPool.h:265-287</code>。</li>
+<li>记账接口：<code>capacity()</code>、<code>usedBytes()</code>、<code>peakBytes()</code>、<code>availableReservation()</code>、<code>releasableReservation()</code>、<code>reservedBytes()</code> <code>common/memory/MemoryPool.h:305-342</code>。</li>
+<li>预留接口：<code>maybeReserve(size)</code> 尝试增加预留（8MB 粒度取整），失败返回 false（池已中止时重抛）<code>common/memory/MemoryPool.cpp:778-798</code>。</li>
+<li>预留接口：<code>release()</code> 清除最小预留并把预留收缩到已用量的量化值 <code>common/memory/MemoryPool.h:349-353</code>。</li>
+<li>仲裁接口：<code>freeBytes()</code>、<code>setReclaimer()</code>、<code>reclaimableBytes()</code>、<code>reclaim(target, maxWaitMs, stats)</code>、<code>abort(error)</code> <code>common/memory/MemoryPool.h:355-398</code>。</li>
+<li>受保护接口（仅仲裁器/友元可用）：<code>enterArbitration()</code>、<code>leaveArbitration()</code>、<code>shrink(target)</code>、<code>grow(growBytes, reservationBytes)</code> <code>common/memory/MemoryPool.h:494-518</code>。</li>
+<li>成员：<code>manager_</code>、<code>allocator_</code>、<code>arbitrator_</code> <code>common/memory/MemoryPool.h:1002-1004</code>；<code>reclaimer_</code> <code>common/memory/MemoryPool.h:1019</code>。</li>
+<li>成员：<code>capacity_</code>、<code>reservationBytes_</code>、<code>usedReservationBytes_</code>、<code>minReservationBytes_</code>、<code>peakBytes_</code> <code>common/memory/MemoryPool.h:1022-1036</code>。</li>
+<li>成员：<code>parent_</code>（shared_ptr，子池保活父池）、<code>children_</code>（weak_ptr 映射，受 <code>poolMutex_</code> 保护）<code>common/memory/MemoryPool.h:541-562</code>。</li>
+<li>不变量：根池 <code>capacity_</code> 初值为 0，由仲裁器分配；非根池 <code>capacity_</code> 为 <code>kMaxMemory</code> <code>common/memory/MemoryPool.cpp:447-449</code>。</li>
+<li>不变量：<code>capacity()</code> 非根池返回父池容量；<code>freeBytes()</code> 非根池转发给父池 <code>common/memory/MemoryPool.h:765-767</code>、<code>common/memory/MemoryPool.cpp:1026-1029</code>。</li>
+<li>不变量：<code>setReclaimer</code> 只能设置一次，且子池只能在父池已设置时设置 <code>common/memory/MemoryPool.cpp:1042-1054</code>。</li>
+<li>不变量：<code>grow()</code> 要么同时完成容量增长与预留提交，要么都不生效；超过 <code>maxCapacity_</code> 返回 false <code>common/memory/MemoryPool.cpp:1111-1134</code>。</li>
+<li>析构：叶池仍有已用/最小预留时记录泄漏日志；根池析构触发 <code>destructionCb_</code> 从管理器注销 <code>common/memory/MemoryPool.cpp:453-486</code>。</li>
+</ul>
+<h3>8.4.3 MemoryAllocator 及实现</h3>
+<ul class="points">
+<li>职责：从预定义大小类分配页 run，支持连续与非连续分配 <code>common/memory/MemoryAllocator.h:179-191</code>。</li>
+<li>接口：<code>allocateNonContiguous(numPages, out, reservationCB, minSizeClass)</code>，分配前调用 <code>reservationCB(bytes, true)</code> 预留，失败回滚 <code>reservationCB(bytes, false)</code> <code>common/memory/MemoryAllocator.cpp:175-232</code>。</li>
+<li>接口：<code>allocateContiguous(numPages, collateral, allocation, reservationCB, maxPages)</code>，<code>maxPages</code> 可大于 <code>numPages</code> 以预留地址空间 <code>common/memory/MemoryAllocator.h:259-284</code>。</li>
+<li>接口：<code>growContiguous(increment, allocation, reservationCB)</code> 增加 <code>allocation</code> 的已用部分 <code>common/memory/MemoryAllocator.h:289-298</code>。</li>
+<li>接口：<code>allocateBytes(bytes, alignment)</code>、<code>allocateZeroFilled(bytes)</code>、<code>freeBytes(p, size)</code> <code>common/memory/MemoryAllocator.h:300-316</code>。</li>
+<li>接口：<code>registerCache(cache)</code> 注册可在内存压力下腾空间的缓存 <code>common/memory/MemoryAllocator.h:218-221</code>。</li>
+<li>重试事实：无缓存时直接调 <code>*WithoutRetry</code>；有缓存时经 <code>cache()-&gt;makeSpace()</code> 重试 <code>common/memory/MemoryAllocator.cpp:215-225</code>。</li>
+<li><code>MallocAllocator</code>：委托 <code>std::malloc</code>；<code>unmap()</code> 恒返回 0 <code>common/memory/MallocAllocator.h:62-66</code>、<code>common/memory/MallocAllocator.cpp:258-279</code>。</li>
+<li><code>MmapAllocator</code>：用 mmap/madvise 管理页；小于最小大小类 3/4 的小连续分配仍委托 malloc <code>common/memory/MmapAllocator.h:44-52</code>。</li>
+<li><code>MmapAllocator::Options</code>：<code>capacity=kMaxMemory</code>、<code>largestSizeClass=256</code>、<code>useMmapArena=false</code>、<code>mmapArenaCapacityRatio=10</code>、<code>maxMallocBytes=3072</code> <code>common/memory/MmapAllocator.h:54-83</code>。</li>
+<li><code>MmapArena</code>：一块 mmap 地址空间加空闲块链表，最小容量 128MB、最小粒度 1MB <code>common/memory/MmapArena.h:29-37</code>。</li>
+<li><code>ManagedMmapArenas</code>：管理多个 <code>MmapArena</code>，碎片严重时可增长 arena 数量 <code>common/memory/MmapArena.h:122-125</code>。</li>
+</ul>
+<h3>8.4.4 StreamArena / HashStringAllocator / AllocationPool</h3>
+<ul class="points">
+<li><code>StreamArena</code>：持有一个 <code>MemoryPool*</code> 与当前 <code>Allocation</code>，<code>newRange()</code> 从池申请页 run 供流式写入 <code>common/memory/StreamArena.h:27-66</code>。</li>
+<li><code>HashStringAllocator</code>：继承 <code>StreamArena</code>，为哈希表的变长数据提供行内分配与 multipart 字符串 <code>common/memory/HashStringAllocator.h:42</code>。</li>
+<li><code>HashStringAllocator</code>：分配单元 <code>kUnitSize = 16 * kPageSize</code>，通过 <code>newWrite()</code>/<code>extendWrite()</code> 写入，<code>free(Header*)</code> 归还 <code>common/memory/HashStringAllocator.h:260-266</code>、<code>common/memory/HashStringAllocator.h:300</code>、<code>common/memory/HashStringAllocator.h:350</code>。</li>
+<li><code>AllocationPool</code>：一组 <code>Allocation</code> 组成的定宽行 run 池，<code>allocateFixed()</code> 顺序填充，<code>newRun()</code> 开新 run <code>common/memory/AllocationPool.h:41-45</code>。</li>
+<li><code>ByteOutputStream</code>：可回写已写内容的字节流，用于复杂列与重分布缓冲 <code>common/memory/ByteStream.h:280-285</code>。</li>
+</ul>
+<h3>8.4.5 MemoryArbitrator / NoopArbitrator / SharedArbitrator</h3>
+<ul class="points">
+<li>职责：在查询根池之间仲裁容量；每个 MemoryManager 一个 <code>common/memory/MemoryArbitrator.h:62-74</code>。</li>
+<li>接口：<code>addPool</code>、<code>removePool</code>、<code>growCapacity(pool, requestBytes)</code>、<code>shrinkCapacity(pool, target)</code>、<code>shrinkCapacity(target, allowSpill, allowAbort)</code> <code>common/memory/MemoryArbitrator.h:155-199</code>。</li>
+<li>工厂：<code>registerFactory(kind, factory)</code> 注册，<code>create(config)</code> 按 <code>kind</code> 查表创建；<code>kind</code> 为空返回 <code>NoopArbitrator</code> <code>common/memory/MemoryArbitrator.h:112-153</code>。</li>
+<li>辅助：<code>growPool()</code>/<code>shrinkPool()</code> 调用池的受保护 <code>grow()</code>/<code>shrink()</code> <code>common/memory/MemoryArbitrator.h:266-271</code>。</li>
+<li><code>NoopArbitrator</code>：<code>addPool</code> 直接把容量设为 <code>maxCapacity()</code>，<code>growCapacity</code> 直接抛容量超限 <code>common/memory/MemoryArbitrator.cpp:79-109</code>。</li>
+<li><code>SharedArbitrator</code>：kind 字符串 <code>"SHARED"</code>，为每个根池创建一个 <code>ArbitrationParticipant</code> <code>common/memory/SharedArbitrator.h:296</code>、<code>common/memory/SharedArbitrator.cpp:448-463</code>。</li>
+<li><code>SharedArbitrator</code>：<code>addPool</code> 为新池预留 <code>[min(maxCapacity, minCapacity), min(maxCapacity, initCapacity)]</code> 范围内的初始容量 <code>common/memory/SharedArbitrator.cpp:469-480</code>。</li>
+<li><code>SharedArbitrator</code>：全局仲裁由单个控制线程驱动，实际回收交给线程池并行 <code>common/memory/SharedArbitrator.h:44-49</code>。</li>
+<li><code>SharedArbitrator</code>：工厂需由嵌入方显式注册，velox 内部仅 fuzzer/benchmark 调用 <code>registerFactory()</code> <code>common/memory/SharedArbitrator.cpp:1448-1453</code>。</li>
+</ul>
+<h3>8.4.6 ArbitrationParticipant / ArbitrationOperation</h3>
+<ul class="points">
+<li><code>ArbitrationParticipant</code>：管理单个根池的仲裁操作并统计，持 <code>id_</code>、<code>maxCapacity_</code>、<code>createTimeNs_</code>、<code>aborted_</code> <code>common/memory/ArbitrationParticipant.h:62-65</code>、<code>common/memory/ArbitrationParticipant.h:341-349</code>。</li>
+<li>接口：<code>grow(growBytes, reservationBytes)</code>、<code>shrink(reclaimAll)</code>、<code>reclaim(target, maxWaitTimeNs, stats)</code>、<code>abort(error)</code> <code>common/memory/ArbitrationParticipant.h:231-248</code>。</li>
+<li>接口：<code>startArbitration(op)</code>/<code>finishArbitration(op)</code> 保证同一参与者同时只运行一个操作，其余排队 <code>common/memory/ArbitrationParticipant.cpp:224-267</code>。</li>
+<li>行为：<code>reclaim()</code> 先把目标提升到 <code>max(minReclaimBytes, capacity * minReclaimPct)</code>，调 <code>pool_-&gt;reclaim()</code> 后再 <code>shrink()</code> 归还容量 <code>common/memory/ArbitrationParticipant.cpp:284-315</code>。</li>
+<li>行为：<code>reclaim()</code> 失败时转为 <code>abortLocked()</code> 中止该池 <code>common/memory/ArbitrationParticipant.cpp:309-313</code>。</li>
+<li><code>ArbitrationOperation</code>：一次仲裁请求，状态 <code>kInit → kWaiting/kRunning → kFinished</code> <code>common/memory/ArbitrationOperation.h:38-43</code>。</li>
+<li><code>ArbitrationOperation::start()</code> 调参与者 <code>startArbitration()</code>，<code>finish()</code> 调 <code>finishArbitration()</code> <code>common/memory/ArbitrationOperation.cpp:83-96</code>。</li>
+<li><code>ArbitrationCandidate</code>：候选者快照，含 <code>participant</code>、<code>currentCapacity</code>、<code>reclaimableUsedCapacity</code>、<code>reclaimableFreeCapacity</code> <code>common/memory/ArbitrationParticipant.h:412-417</code>。</li>
+</ul>
+<h3>8.4.7 memory::MemoryReclaimer 与 exec/core 实现</h3>
+<ul class="points">
+<li>职责：池参与仲裁的钩子集合 <code>common/memory/MemoryArbitrator.h:287-305</code>。</li>
+<li>接口：<code>enterArbitration()</code>/<code>leaveArbitration()</code> 默认空实现 <code>common/memory/MemoryArbitrator.h:336-351</code>。</li>
+<li>接口：<code>priority()</code> 决定同层回收顺序，数值小者优先 <code>common/memory/MemoryArbitrator.h:353-371</code>。</li>
+<li>接口：<code>reclaimableBytes(pool, bytes)</code>、<code>reclaim(pool, target, maxWaitMs, stats)</code>、<code>abort(pool, error)</code> <code>common/memory/MemoryArbitrator.h:377-404</code>。</li>
+<li>默认回收：按优先级与可回收量排序子池，依次调子池 <code>reclaim()</code> 直到满足目标 <code>common/memory/MemoryArbitrator.cpp:229-298</code>。</li>
+<li>默认可回收量：叶池不可回收，聚合池累加子池的可回收量 <code>common/memory/MemoryArbitrator.cpp:211-227</code>。</li>
+<li><code>exec::MemoryReclaimer</code>：<code>enterArbitration()</code> 让当前 driver 进入 suspended，<code>leaveArbitration()</code> 恢复 <code>exec/MemoryReclaimer.cpp:32-57</code>。</li>
+<li><code>Operator::MemoryReclaimer</code>：把池的回收转发给算子 <code>reclaim()</code>，并检查 driver 已挂起且任务已请求暂停 <code>exec/Operator.cpp:728-749</code>。</li>
+<li><code>Task::MemoryReclaimer</code>：<code>reclaimTask()</code> 先 <code>requestPause().wait(maxWaitMs)</code> 等任务暂停，再走默认回收 <code>exec/Task.cpp:3385-3456</code>。</li>
+<li><code>QueryCtx::MemoryReclaimer</code>：<code>reclaim()</code> 标记查询进入仲裁后调用默认实现 <code>core/QueryCtx.cpp:107-122</code>。</li>
+<li><code>ParallelMemoryReclaimer</code>：用 <code>folly::Executor</code> 并行回收各子池 <code>exec/MemoryReclaimer.cpp:85-179</code>。</li>
+<li><code>Operator</code> 侧接口：<code>canReclaim()</code> 默认等于 <code>canSpill()</code>；<code>reclaimableBytes()</code> 默认返回池的 <code>reservedBytes()</code> <code>exec/Operator.h:394-407</code>。</li>
+<li><code>Operator</code> 侧接口：<code>reclaim(targetBytes, stats)</code> 默认空，可溢写算子覆写 <code>exec/Operator.h:409-418</code>。</li>
+</ul>
+<h3>8.4.8 溢写体系：SpillerBase / SpillState / SpillWriter / RowContainer</h3>
+<ul class="points">
+<li>命名事实：本基线没有名为 <code>Spiller</code> 的类，溢写器基类为 <code>SpillerBase</code> <code>exec/Spiller.h:28</code>。</li>
+<li><code>SpillerBase</code>：持 <code>RowContainer*</code>、<code>SpillState</code>、按分区的 <code>spillRuns_</code>、哈希位范围 <code>bits_</code> <code>exec/Spiller.h:140-161</code>。</li>
+<li><code>SpillerBase</code> 子类：<code>NoRowContainerSpiller</code>、<code>SortInputSpiller</code>、<code>SortOutputSpiller</code> <code>exec/Spiller.h:200</code>、<code>exec/Spiller.h:231</code>、<code>exec/Spiller.h:266</code>。</li>
+<li>算子专用子类：<code>HashBuildSpiller</code> <code>exec/HashBuild.h:322</code>、<code>AggregationInputSpiller</code> <code>exec/GroupingSet.h:416</code>、<code>AggregationOutputSpiller</code> <code>exec/GroupingSet.h:441</code>、<code>RowNumberHashTableSpiller</code> <code>exec/RowNumber.h:154</code>。</li>
+<li><code>SpillState</code>：按分区维护 <code>SpillWriter</code> 集合、已溢写分区集合、写缓冲参数与统计 <code>exec/Spill.h:504-631</code>。</li>
+<li><code>SpillState::appendToPartition()</code>：首次写入分区时创建 <code>SpillWriter</code>，路径前缀 <code>{spillDir}/{fileNamePrefix}-spill-{encodedId}</code> <code>exec/Spill.cpp:145-178</code>。</li>
+<li><code>SpillWriter</code>：一个分区一个写者，累积到 <code>writeBufferSize_</code> 才 flush；文件超过 <code>targetFileSize_</code> 则换新文件 <code>exec/SpillFile.cpp:105-116</code>、<code>exec/SpillFile.cpp:168-196</code>。</li>
+<li><code>SpillWriteFile</code>：单文件，路径 <code>{pathPrefix}-{全局序号}</code>，<code>finish()</code> 后记录大小 <code>exec/SpillFile.h:38-82</code>、<code>exec/SpillFile.cpp:44</code>。</li>
+<li><code>SpillFileInfo</code>：已完成文件元数据（id、类型、路径、大小、排序键、压缩方式），<code>SpillFiles</code> 是其向量 <code>exec/SpillFile.h:84-95</code>。</li>
+<li><code>SpillPartition</code>：分区 id 加 <code>SpillFiles</code>，可 <code>split()</code> 并行处理，可创建有序/无序读取流 <code>exec/Spill.h:391-448</code>。</li>
+<li><code>SpillReadFile</code>：按批读回 <code>RowVector</code> <code>exec/SpillFile.h:211-231</code>。</li>
+<li><code>RowContainer</code>：聚合、哈希连接、排序共用的行集合，行内连续存放键与累加器 <code>exec/RowContainer.h:259-261</code>。</li>
+<li><code>RowContainer</code> 接口：<code>numRows()</code>、<code>rowSize(row)</code>、<code>listRows(iter, maxRows, rows)</code>、<code>columnAt()</code>、<code>hash()</code>、<code>eraseRows()</code>、<code>clear()</code> <code>exec/RowContainer.h:348</code>、<code>exec/RowContainer.h:394</code>、<code>exec/RowContainer.h:653</code>、<code>exec/RowContainer.h:729</code>、<code>exec/RowContainer.h:772</code>、<code>exec/RowContainer.h:800</code>。</li>
+</ul>
+<h2 id="s5">8.5 关键流程</h2>
+<h3>8.5.1 分配路径：allocate → reserve → allocator</h3>
+<figure class="diagram" id="fig-flow-ch08">
+<div class="frame">
+<!--DIAGRAM:flow-ch08-->
+<svg class="diagram-svg" id="svg-flow-ch08" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 356 681" width="356" height="681" role="img" aria-label="svg-flow-ch08"><defs><marker id="svg-flow-ch08-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch08-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch08-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch08-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch08 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch08 .s{font-size:11px;fill:#64748b}#svg-flow-ch08 .b{font-size:14px;font-weight:600}#svg-flow-ch08 .h{font-size:12.5px;font-weight:600}#svg-flow-ch08 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="356" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch08-arrow)" stroke-linejoin="round"/><rect x="186.5" y="29.0" width="147.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="50.5"><tspan x="208.5" class="t">对齐取整后调预留</tspan></text><rect x="186.0" y="114.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="136.5"><tspan x="202.1" class="t">调用分配器分配字节</tspan></text><rect x="186.0" y="200.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="222.5"><tspan x="202.1" class="t">按线程安全路径记账</tspan></text><rect x="205.0" y="286.0" width="110.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="221.4" y="308.5"><tspan x="221.4" class="t">计算预留增量</tspan></text><rect x="186.0" y="372.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="394.5"><tspan x="202.1" class="t">增量逐层传播到父池</tspan></text><rect x="205.0" y="458.0" width="110.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="221.4" y="480.5"><tspan x="221.4" class="t">根池判定容量</tspan></text><rect x="192.5" y="544.0" width="135.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="566.5"><tspan x="208.5" class="t">仲裁区内申请增长</tspan></text><rect x="180.0" y="631.0" width="160.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="652.5"><tspan x="202.1" class="t">非连续分配记入预留</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch08.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch08-->
+</div>
+<figcaption><b>图 8-1</b> 分配路径：allocate → reserve → allocator</figcaption>
+</figure>
+<ol class="steps">
+<li><code>MemoryPoolImpl::allocate()</code> 把 size 按池对齐取整后调 <code>reserve()</code>，再调 <code>allocator_-&gt;allocateBytes()</code>；分配失败则回滚预留并抛错 <code>common/memory/MemoryPool.cpp:508-540</code>。</li>
+<li><code>reserve()</code> 仅在 <code>trackUsage_</code> 时记账，按 <code>threadSafe_</code> 选择加锁/无锁路径 <code>common/memory/MemoryPool.cpp:800-811</code>。</li>
+<li><code>reserveThreadSafe()</code> 计算 <code>reservationSizeLocked()</code>：现有未用预留足够则增量为 0，否则按量化粒度计算增量 <code>common/memory/MemoryPool.cpp:813-833</code>、<code>common/memory/MemoryPool.h:845-852</code>。</li>
+<li>增量非 0 时调 <code>incrementReservationThreadSafe(requestor, increment)</code>，先递归到父池，最后由根池判定容量 <code>common/memory/MemoryPool.h:832-841</code>。</li>
+<li><code>incrementReservationThreadSafe()</code> 先传播到父池，再 <code>maybeIncrementReservation()</code>；根池在超容量且不在仲裁中时返回 false <code>common/memory/MemoryPool.cpp:857-882</code>、<code>common/memory/MemoryPool.cpp:902-919</code>。</li>
+<li>返回 false 时根池调 <code>growCapacity(requestor, size)</code>，在 <code>MemoryPoolArbitrationSection</code> 内调 <code>arbitrator_-&gt;growCapacity(this, size)</code> <code>common/memory/MemoryPool.cpp:884-891</code>。</li>
+<li><code>MemoryPoolArbitrationSection</code> 构造时调 <code>pool_-&gt;enterArbitration()</code>，析构时调 <code>leaveArbitration()</code> <code>common/memory/MemoryArbitrator.cpp:512-520</code>。</li>
+<li>非连续分配走 <code>allocator_-&gt;allocateNonContiguous()</code>，用回调把实际分配字节数记入预留 <code>common/memory/MemoryPool.cpp:594-630</code>。</li>
+</ol>
+<h3>8.5.2 SharedArbitrator 容量增长主流程</h3>
+<ol class="steps">
+<li><code>growCapacity(pool, requestBytes)</code> 校验是根池，创建 <code>ArbitrationOperation</code> 并用 <code>ScopedArbitration</code> 包裹执行 <code>common/memory/SharedArbitrator.cpp:733-746</code>。</li>
+<li><code>growCapacity(op)</code> 先检查参与者未中止、未超时 <code>common/memory/SharedArbitrator.cpp:748-752</code>。</li>
+<li><code>maybeGrowFromSelf(op)</code>：直接 <code>grow(0, requestBytes)</code>，自身容量足够即返回 <code>common/memory/SharedArbitrator.cpp:754</code>、<code>common/memory/SharedArbitrator.cpp:1008-1010</code>。</li>
+<li><code>ensureCapacity(op)</code>：请求超过仲裁器容量或池上限则失败；否则先收缩自身空闲容量，再回收自身已用内存 <code>common/memory/SharedArbitrator.cpp:756-766</code>、<code>common/memory/SharedArbitrator.cpp:1041-1056</code>。</li>
+<li><code>op.setGrowTargets()</code> 设定最小/最大增长量后调 <code>growWithFreeCapacity()</code>，从仲裁器空闲容量分配 <code>common/memory/SharedArbitrator.cpp:773-774</code>、<code>common/memory/SharedArbitrator.cpp:1012-1024</code>。</li>
+<li><code>reclaimUnusedCapacity()</code> 收缩所有参与者的空闲容量，再试一次 <code>growWithFreeCapacity()</code> <code>common/memory/SharedArbitrator.cpp:776-777</code>、<code>common/memory/SharedArbitrator.cpp:1083-1098</code>。</li>
+<li>全局仲裁未启用时：仅回收请求者自身，再尝试增长，失败抛本地仲裁失败 <code>common/memory/SharedArbitrator.cpp:779-810</code>。</li>
+<li>全局仲裁启用时：<code>startAndWaitGlobalArbitration(op)</code> 登记等待者、唤醒后台线程并限时等待 <code>common/memory/SharedArbitrator.cpp:811</code>、<code>common/memory/SharedArbitrator.cpp:814-870</code>。</li>
+<li>后台线程 <code>globalArbitrationMain()</code> 等待出现等待者后循环执行 <code>runGlobalArbitration()</code> <code>common/memory/SharedArbitrator.cpp:897-914</code>。</li>
+<li><code>runGlobalArbitration()</code> 每轮取目标量 <code>max(容量 * 回收百分比, 等待者最大增长量之和)</code>，目标为 0 则结束 <code>common/memory/SharedArbitrator.cpp:928-990</code>。</li>
+<li>每轮按条件选择 <code>reclaimUsedMemoryBySpill()</code> 或 <code>reclaimUsedMemoryByAbort(true)</code>，随后 <code>reclaimUnusedCapacity()</code> <code>common/memory/SharedArbitrator.cpp:952-967</code>。</li>
+<li>回收者切换为 abort 的条件：配置禁用溢写，或耗时超过 <code>maxArbitrationTime * abortTimeRatio</code> 且已无溢写收益 <code>common/memory/SharedArbitrator.cpp:916-926</code>。</li>
+<li><code>reclaimUsedMemoryBySpill()</code> 按可回收已用容量降序选受害者，跳过低于 <code>minReclaimBytes</code> 者，用异步任务并行回收 <code>common/memory/SharedArbitrator.cpp:1111-1197</code>。</li>
+<li>参与者 <code>reclaim()</code> 调 <code>pool_-&gt;reclaim()</code>，再 <code>shrink()</code> 把释放的容量归还仲裁器 <code>common/memory/ArbitrationParticipant.cpp:284-315</code>、<code>common/memory/SharedArbitrator.cpp:1233-1251</code>。</li>
+</ol>
+<h3>8.5.3 回收协议：仲裁器 → 算子</h3>
+<ol class="steps">
+<li>仲裁器调用参与者 <code>reclaim()</code>，参与者调根池 <code>reclaim(target, maxWaitMs, stats)</code> <code>common/memory/ArbitrationParticipant.cpp:303-304</code>。</li>
+<li>根池转发给 <code>reclaimer_-&gt;reclaim()</code>；查询池回收器先标记查询处于仲裁，再调用默认实现 <code>common/memory/MemoryPool.cpp:1074-1082</code>、<code>core/QueryCtx.cpp:107-122</code>。</li>
+<li>默认实现按子池回收器优先级与可回收量排序，依次调用子池 <code>reclaim()</code> <code>common/memory/MemoryArbitrator.cpp:273-296</code>。</li>
+<li>任务池回收器先等待任务暂停（<code>requestPause().wait(maxWaitMs)</code>），暂停失败则抛错 <code>exec/Task.cpp:3407-3428</code>。</li>
+<li>节点池使用 <code>ParallelMemoryReclaimer</code> 并行回收算子池 <code>exec/Task.cpp:505-518</code>。</li>
+<li>算子池回收器检查 driver 不在运行或已挂起、任务已请求暂停，否则断言失败 <code>exec/Operator.cpp:741-749</code>。</li>
+<li>算子处于不可回收区时直接返回 0 并计入 <code>numNonReclaimableAttempts</code> <code>exec/Operator.cpp:756-765</code>。</li>
+<li>否则用 <code>ScopedReclaimedBytesRecorder</code> 包裹 <code>op_-&gt;reclaim(targetBytes, stats)</code>，以预留差值作为实际释放量 <code>exec/Operator.cpp:769-783</code>。</li>
+<li>算子示例：<code>OrderBy::reclaim()</code> 调 <code>sortBuffer_-&gt;spill()</code> 后 <code>pool()-&gt;release()</code> 释放最小预留 <code>exec/OrderBy.cpp:78-89</code>。</li>
+<li>算子示例：<code>HashAggregation::reclaim()</code> 在无更多输入且已溢写时拒绝回收，否则按目标溢写分组集 <code>exec/HashAggregation.cpp:448-464</code>。</li>
+<li>中止路径：<code>MemoryPoolImpl::abort()</code> 在根池设置中止错误并调 <code>reclaimer_-&gt;abort()</code>；算子层调用 <code>op_-&gt;close()</code> 释放内存 <code>common/memory/MemoryPool.cpp:1136-1147</code>、<code>exec/Operator.cpp:786-806</code>。</li>
+</ol>
+<h3>8.5.4 溢写流程：算子 → SpillerBase → 文件</h3>
+<ol class="steps">
+<li><code>DriverCtx::makeSpillConfig()</code> 在 <code>spill_enabled</code> 为 false 时返回 <code>nullopt</code>，否则用查询配置构造 <code>SpillConfig</code> <code>exec/Driver.cpp:109-113</code>。</li>
+<li>算子 <code>canSpill()</code> 当且仅当持有 <code>spillConfig_</code>；<code>canReclaim()</code> 默认等于 <code>canSpill()</code> <code>exec/Operator.h:592-595</code>、<code>exec/Operator.h:396-398</code>。</li>
+<li>算子 <code>reclaim()</code> 调用溢写器的 <code>spill()</code>，后者循环 <code>fillSpillRuns()</code> + <code>runSpill()</code> 直到取完行 <code>exec/Spiller.cpp:65-80</code>。</li>
+<li><code>fillSpillRuns()</code> 每批 4096 行计算哈希、定位分区、累积到对应 <code>SpillRun</code>，达到 <code>maxSpillRunRows</code> 则结束本轮 <code>exec/Spiller.cpp:82-137</code>。</li>
+<li><code>runSpill()</code> 为每个非空分区创建异步 <code>writeSpill()</code> 任务，有执行器时并行写入；排序溢写每轮结束调用 <code>finishFile()</code> <code>exec/Spiller.cpp:139-188</code>。</li>
+<li><code>writeSpill()</code> 每次提取最多 64 行/256KB 的向量，调 <code>state_.appendToPartition(id, vector)</code> <code>exec/Spiller.cpp:190-214</code>。</li>
+<li><code>appendToPartition()</code> 按需创建分区 <code>SpillWriter</code>，并统计溢写输入字节 <code>exec/Spill.cpp:159-185</code>。</li>
+<li><code>SpillWriter::write()</code> 累积到 <code>writeBufferSize_</code> 才 <code>flush()</code>；<code>ensureFile()</code> 在文件超过 <code>targetFileSize_</code> 时关闭旧文件并开新文件 <code>exec/SpillFile.cpp:168-196</code>、<code>exec/SpillFile.cpp:105-116</code>。</li>
+<li>溢写完成时 <code>finishSpill(partitionSet)</code> 把各分区的 <code>SpillFiles</code> 交给调用方 <code>exec/Spiller.h:34-35</code>。</li>
+<li>读取时 <code>SpillPartition::createOrderedReader()</code>/<code>createUnorderedReader()</code> 从文件集合构造合并流或批流 <code>exec/Spill.h:437-448</code>。</li>
+</ol>
+<h2 id="s6">8.6 配置项与开关</h2>
+<h3>8.6.1 MemoryManagerOptions（构造期，非 gflag）</h3>
+<table class="grid">
+<thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>alignment</code></td><td><code>MemoryAllocator::kMaxAlignment</code>(64)</td><td>默认分配对齐</td><td><code>common/memory/Memory.h:64</code></td></tr>
+<tr><td><code>trackDefaultUsage</code></td><td><code>FLAGS_velox_enable_memory_usage_track_in_default_memory_pool</code></td><td>是否跟踪默认池用量</td><td><code>common/memory/Memory.h:67-68</code></td></tr>
+<tr><td><code>checkUsageLeak</code></td><td><code>FLAGS_velox_memory_leak_check_enabled</code></td><td>析构时检查泄漏</td><td><code>common/memory/Memory.h:74</code></td></tr>
+<tr><td><code>coreOnAllocationFailureEnabled</code></td><td><code>false</code></td><td>分配失败时 <code>raise(SIGBUS)</code> 生成 core</td><td><code>common/memory/Memory.h:77</code>、<code>common/memory/MemoryPool.cpp:1327-1338</code></td></tr>
+<tr><td><code>disableMemoryPoolTracking</code></td><td><code>false</code></td><td>不在 <code>pools_</code> 中跟踪根池</td><td><code>common/memory/Memory.h:80</code></td></tr>
+<tr><td><code>allocatorCapacity</code></td><td><code>kMaxMemory</code></td><td>分配器硬上限</td><td><code>common/memory/Memory.h:86</code></td></tr>
+<tr><td><code>useMmapAllocator</code></td><td><code>false</code></td><td>选 <code>MmapAllocator</code> 而非 <code>MallocAllocator</code></td><td><code>common/memory/Memory.h:92</code></td></tr>
+<tr><td><code>largestSizeClassPages</code></td><td><code>256</code></td><td>最大大小类页数（仅 Mmap）</td><td><code>common/memory/Memory.h:95</code></td></tr>
+<tr><td><code>useMmapArena</code></td><td><code>false</code></td><td>超大分配交给 <code>ManagedMmapArena</code></td><td><code>common/memory/Memory.h:102</code></td></tr>
+<tr><td><code>mmapArenaCapacityRatio</code></td><td><code>10</code></td><td>分配器容量与单 arena 容量比</td><td><code>common/memory/Memory.h:108</code></td></tr>
+<tr><td><code>smallAllocationReservePct</code></td><td><code>0</code></td><td>为小分配保留的容量百分比</td><td><code>common/memory/Memory.h:116</code></td></tr>
+<tr><td><code>maxMallocBytes</code></td><td><code>3072</code></td><td>小于此字节数的分配委托 malloc</td><td><code>common/memory/Memory.h:124</code></td></tr>
+<tr><td><code>allocationSizeThresholdWithReservation</code></td><td><code>1 &lt;&lt; 20</code></td><td>小分配用分片计数器预留（仅 Malloc）</td><td><code>common/memory/Memory.h:135</code></td></tr>
+<tr><td><code>arbitratorCapacity</code></td><td><code>kMaxMemory</code></td><td>查询池可用总量，实际取与 <code>allocatorCapacity</code> 的较小值</td><td><code>common/memory/Memory.h:148</code>、<code>common/memory/Memory.cpp:69-74</code></td></tr>
+<tr><td><code>arbitratorKind</code></td><td><code>""</code>（空）</td><td>仲裁器类型；空则无仲裁</td><td><code>common/memory/Memory.h:154</code></td></tr>
+<tr><td><code>arbitrationStateCheckCb</code></td><td><code>nullptr</code></td><td>进入仲裁后的状态校验回调</td><td><code>common/memory/Memory.h:162</code></td></tr>
+<tr><td><code>extraArbitratorConfigs</code></td><td>空</td><td>仲裁器专属配置</td><td><code>common/memory/Memory.h:165</code></td></tr>
+<tr><td><code>getPreferredSize</code></td><td><code>nullptr</code></td><td>自定义首选分配大小函数</td><td><code>common/memory/Memory.h:170</code></td></tr>
+</tbody>
+</table>
+<h3>8.6.2 SharedArbitrator::ExtraConfig（键名 → 默认值）</h3>
+<table class="grid">
+<thead><tr><th>键名</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>reserved-capacity</code></td><td><code>0B</code></td><td>为运行中查询保留的容量</td><td><code>common/memory/SharedArbitrator.h:58-59</code></td></tr>
+<tr><td><code>memory-pool-initial-capacity</code></td><td><code>256MB</code></td><td>新建查询池的初始容量</td><td><code>common/memory/SharedArbitrator.h:65-68</code></td></tr>
+<tr><td><code>memory-pool-reserved-capacity</code></td><td><code>0B</code></td><td>每个查询的最低容量</td><td><code>common/memory/SharedArbitrator.h:73-75</code></td></tr>
+<tr><td><code>max-memory-arbitration-time</code></td><td><code>5m</code></td><td>回收等待上限，0 表示不限</td><td><code>common/memory/SharedArbitrator.h:84-86</code></td></tr>
+<tr><td><code>memory-pool-min-free-capacity</code></td><td><code>128MB</code></td><td>收缩后保留的最小空闲容量</td><td><code>common/memory/SharedArbitrator.h:104-107</code></td></tr>
+<tr><td><code>memory-pool-min-free-capacity-pct</code></td><td><code>0.25</code></td><td>收缩后保留的空闲比例</td><td><code>common/memory/SharedArbitrator.h:111-113</code></td></tr>
+<tr><td><code>memory-pool-min-reclaim-bytes</code></td><td><code>128MB</code></td><td>单次最少回收字节数</td><td><code>common/memory/SharedArbitrator.h:125-128</code></td></tr>
+<tr><td><code>memory-pool-min-reclaim-pct</code></td><td><code>0.25</code></td><td>单次最少回收比例</td><td><code>common/memory/SharedArbitrator.h:132-134</code></td></tr>
+<tr><td><code>memory-pool-abort-capacity-limit</code></td><td><code>1GB</code></td><td>选择 abort 受害者的容量起点</td><td><code>common/memory/SharedArbitrator.h:147-150</code></td></tr>
+<tr><td><code>fast-exponential-growth-capacity-limit</code></td><td><code>512MB</code></td><td>快速倍增增长的容量上限</td><td><code>common/memory/SharedArbitrator.h:172-175</code></td></tr>
+<tr><td><code>slow-capacity-grow-pct</code></td><td><code>0.25</code></td><td>慢速增长的容量比例</td><td><code>common/memory/SharedArbitrator.h:179-181</code></td></tr>
+<tr><td><code>memory-reclaim-threads-hw-multiplier</code></td><td><code>0.5</code></td><td>回收线程数 = 硬件并发数 × 该值</td><td><code>common/memory/SharedArbitrator.h:188-190</code></td></tr>
+<tr><td><code>global-arbitration-enabled</code></td><td><code>true</code></td><td>是否允许跨查询回收</td><td><code>common/memory/SharedArbitrator.h:196-198</code></td></tr>
+<tr><td><code>global-arbitration-memory-reclaim-pct</code></td><td><code>10</code></td><td>全局仲裁最少回收量占容量百分比</td><td><code>common/memory/SharedArbitrator.h:204-206</code></td></tr>
+<tr><td><code>global-arbitration-abort-time-ratio</code></td><td><code>0.5</code></td><td>超过 <code>max time × 该值</code> 后改为 abort</td><td><code>common/memory/SharedArbitrator.h:214-216</code></td></tr>
+<tr><td><code>global-arbitration-without-spill</code></td><td><code>false</code></td><td>全局仲裁只 abort 不溢写</td><td><code>common/memory/SharedArbitrator.h:223-225</code></td></tr>
+<tr><td><code>check-usage-leak</code></td><td><code>true</code></td><td>析构时检查仲裁器状态</td><td><code>common/memory/SharedArbitrator.h:233-234</code></td></tr>
+</tbody>
+</table>
+<h3>8.6.3 gflag</h3>
+<table class="grid">
+<thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>velox_memory_num_shared_leaf_pools</code></td><td><code>32</code></td><td>进程内共享叶池数量</td><td><code>flag_definitions/flags.cpp:21-23</code></td></tr>
+<tr><td><code>velox_memory_leak_check_enabled</code></td><td><code>false</code></td><td>内存池/管理器泄漏时失败</td><td><code>flag_definitions/flags.cpp:98-101</code></td></tr>
+<tr><td><code>velox_memory_pool_debug_enabled</code></td><td><code>false</code></td><td>记录分配/释放调用栈定位泄漏</td><td><code>flag_definitions/flags.cpp:103-106</code></td></tr>
+<tr><td><code>velox_enable_memory_usage_track_in_default_memory_pool</code></td><td><code>false</code></td><td>默认池启用用量跟踪</td><td><code>flag_definitions/flags.cpp:110-113</code></td></tr>
+<tr><td><code>velox_memory_use_hugepages</code></td><td><code>true</code></td><td>使用显式大页</td><td><code>flag_definitions/flags.cpp:121</code></td></tr>
+<tr><td><code>velox_time_allocations</code></td><td><code>false</code></td><td>记录大分配/释放的耗时与体量</td><td><code>flag_definitions/flags.cpp:26-29</code></td></tr>
+<tr><td><code>velox_memory_pool_capacity_transfer_across_tasks</code></td><td><code>false</code></td><td>允许跨任务容量转移（Spark-Gluten 场景）</td><td><code>common/memory/MemoryPool.cpp:30-33</code></td></tr>
+</tbody>
+</table>
+<h3>8.6.4 QueryConfig（内存与溢写）</h3>
+<table class="grid">
+<thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>query_max_memory_per_node</code></td><td><code>0B</code></td><td>查询单节点最大内存</td><td><code>core/QueryConfig.h:36-37</code>、<code>core/QueryConfig.h:598-601</code></td></tr>
+<tr><td><code>max_partial_aggregation_memory</code></td><td><code>1L &lt;&lt; 24</code>(16MB)</td><td>部分聚合内存上限</td><td><code>core/QueryConfig.h:604-606</code></td></tr>
+<tr><td><code>max_extended_partial_aggregation_memory</code></td><td><code>1L &lt;&lt; 26</code>(64MB)</td><td>扩展部分聚合内存上限</td><td><code>core/QueryConfig.h:609-611</code></td></tr>
+<tr><td><code>spill_enabled</code></td><td><code>false</code></td><td>全局溢写总开关</td><td><code>core/QueryConfig.h:198</code>、<code>core/QueryConfig.h:749</code></td></tr>
+<tr><td><code>aggregation_spill_enabled</code></td><td><code>true</code></td><td>聚合溢写</td><td><code>core/QueryConfig.h:753</code></td></tr>
+<tr><td><code>join_spill_enabled</code></td><td><code>true</code></td><td>连接溢写</td><td><code>core/QueryConfig.h:757</code></td></tr>
+<tr><td><code>order_by_spill_enabled</code></td><td><code>true</code></td><td>排序溢写</td><td><code>core/QueryConfig.h:765</code></td></tr>
+<tr><td><code>window_spill_enabled</code></td><td><code>true</code></td><td>窗口溢写</td><td><code>core/QueryConfig.h:769</code></td></tr>
+<tr><td><code>writer_spill_enabled</code></td><td><code>true</code></td><td>写入器溢写</td><td><code>core/QueryConfig.h:773</code></td></tr>
+<tr><td><code>row_number_spill_enabled</code></td><td><code>true</code></td><td>RowNumber 溢写</td><td><code>core/QueryConfig.h:777</code></td></tr>
+<tr><td><code>topn_row_number_spill_enabled</code></td><td><code>true</code></td><td>TopNRowNumber 溢写</td><td><code>core/QueryConfig.h:781</code></td></tr>
+<tr><td><code>mixed_grouped_mode_hash_join_spill_enabled</code></td><td><code>false</code></td><td>混合分组模式下哈希连接溢写</td><td><code>core/QueryConfig.h:761</code></td></tr>
+<tr><td><code>max_spill_run_rows</code></td><td><code>12UL &lt;&lt; 20</code></td><td>单轮填充/溢写最大行数</td><td><code>core/QueryConfig.h:635-637</code></td></tr>
+<tr><td><code>max_spill_bytes</code></td><td><code>100UL &lt;&lt; 30</code></td><td>单查询溢写字节上限，0 表示不限</td><td><code>core/QueryConfig.h:640-642</code></td></tr>
+<tr><td><code>max_spill_level</code></td><td><code>1</code></td><td>递归溢写最大层数</td><td><code>core/QueryConfig.h:785</code></td></tr>
+<tr><td><code>max_spill_file_size</code></td><td><code>0</code></td><td>单文件大小上限，0 表示不限</td><td><code>core/QueryConfig.h:805-806</code></td></tr>
+<tr><td><code>spill_compression_codec</code></td><td><code>none</code></td><td>溢写压缩方式</td><td><code>core/QueryConfig.h:810</code></td></tr>
+<tr><td><code>spill_prefixsort_enabled</code></td><td><code>false</code></td><td>溢写排序用前缀排序</td><td><code>core/QueryConfig.h:814</code></td></tr>
+<tr><td><code>spill_write_buffer_size</code></td><td><code>1L &lt;&lt; 20</code></td><td>写缓冲大小</td><td><code>core/QueryConfig.h:819</code></td></tr>
+<tr><td><code>spill_read_buffer_size</code></td><td><code>1L &lt;&lt; 20</code></td><td>读缓冲大小</td><td><code>core/QueryConfig.h:824</code></td></tr>
+<tr><td><code>spill_file_create_config</code></td><td><code>""</code></td><td>创建溢写文件的底层配置</td><td><code>core/QueryConfig.h:828</code></td></tr>
+<tr><td><code>spiller_start_partition_bit</code></td><td><code>48</code></td><td>分区哈希起始位</td><td><code>core/QueryConfig.h:789-790</code></td></tr>
+<tr><td><code>spiller_num_partition_bits</code></td><td><code>3</code>（上限 3）</td><td>分区数位宽，即最多 8 路</td><td><code>core/QueryConfig.h:794-797</code></td></tr>
+<tr><td><code>writer_flush_threshold_bytes</code></td><td><code>96L &lt;&lt; 20</code></td><td>写入器刷盘阈值</td><td><code>core/QueryConfig.h:801</code></td></tr>
+<tr><td><code>min_spillable_reservation_pct</code></td><td><code>5</code></td><td>可溢写预留占当前用量的最低百分比</td><td><code>core/QueryConfig.h:304-305</code>、<code>core/QueryConfig.h:832-833</code></td></tr>
+<tr><td><code>spillable_reservation_growth_pct</code></td><td><code>10</code></td><td>可溢写预留增长百分比</td><td><code>core/QueryConfig.h:311-312</code>、<code>core/QueryConfig.h:837-838</code></td></tr>
+</tbody>
+</table>
+<h2 id="s7">8.7 与相邻章节的接口</h2>
+<ul class="points">
+<li><strong>本章 → 第 3 章</strong>（相邻：第 2 章类型系统 / 第 3 章向量与编码）：<code>ByteOutputStream</code>/<code>ByteInputStream</code> 为复杂列与序列化提供流式缓冲；<code>HashStringAllocator</code> 承载行内字符串。</li>
+<li><strong>本章 → 第 3 章</strong>（向量与编码）：<code>RowContainer::extractColumn()</code> 从行容器还原列向量。</li>
+<li><strong>第 5 章 → 本章</strong>（表达式编译与求值）：表达式求值经 <code>memory::MemoryPool::allocate()</code> 取临时缓冲（如 <code>Scratch</code>）。</li>
+<li><strong>第 7 章 → 本章</strong>（执行引擎）：<code>Operator::reclaim()/reclaimableBytes()/canReclaim()</code>、<code>Task::MemoryReclaimer</code>、<code>DriverCtx::makeSpillConfig()</code>。</li>
+<li><strong>本章 → 第 7 章</strong>：<code>Operator::ReclaimableSectionGuard</code>/<code>NonReclaimableSectionGuard</code> 标记可/不可回收区 <code>exec/Operator.h:488-506</code>。</li>
+<li><strong>第 7 章 → 本章</strong>：<code>Task::initTaskPool()</code>/<code>getOrAddNodePool()</code>/<code>addOperatorPool()</code> 构建四层池树 <code>exec/Task.cpp:499-518</code>。</li>
+<li><strong>第 7 章 → 本章</strong>：<code>QueryCtx::initPool()</code> 用进程级 <code>memoryManager()-&gt;addRootPool()</code> 建查询池 <code>core/QueryCtx.h:198-202</code>。</li>
+<li><strong>第 9 章 → 本章</strong>（连接器、文件格式与序列化）：<code>TableWriter</code> 的 <code>ConnectorReclaimer</code> 挂在连接器池上，仲裁时刷盘释放缓冲 <code>exec/TableWriter.cpp:337-343</code>。</li>
+<li><strong>本章 → 第 9 章</strong>：溢写文件经 <code>SpillWriteFile</code>/<code>SpillReadFile</code> 落到文件系统；<code>SpillConfig::getSpillDirPathCb</code> 决定目录。</li>
+<li><strong>本章 → 第 10 章</strong>（上游基线与 GFV 增项边界）：仲裁器类型、分配器容量、内存池来源由嵌入方（GFV）配置。</li>
+</ul>
+<h2 id="s8">8.8 GFV 关注点</h2>
+<ul class="points">
+<li>入口事实：gluten-flink 运行时经 velox4j 创建内存管理器，监听器为 <code>AllocationListener.NOOP</code> <code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSessionResource.java:37</code>。</li>
+<li>会话事实：同一处用该管理器创建 velox4j <code>Session</code> <code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSessionResource.java:38</code>。</li>
+<li>原生实现：velox4j 的 <code>createMemoryManager</code> 用 <code>BlockAllocationListener</code>（块大小 8MB）包装 Java 监听器 <code>velox4j:src/main/cpp/main/velox4j/jni/StaticJniWrapper.cc:51-55</code>。</li>
+<li>管理器选项：velox4j 以 <code>allocatorCapacity = kMaxMemory</code>、<code>trackDefaultUsage = true</code>、<code>checkUsageLeak = true</code> 构造 velox <code>MemoryManager</code> <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:246-255</code>。</li>
+<li>仲裁器事实：velox4j 注册并使用自定义 <code>ListenableArbitrator</code>（kind <code>VELOX4J</code>），不是 velox 的 <code>SharedArbitrator</code> <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:53-55</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code>。</li>
+<li>仲裁器约束：<code>ListenableArbitrator</code> 要求进程内只有一个根池候选，否则断言失败 <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:109-112</code>。</li>
+<li>仲裁器行为：增长时先用池自身空闲容量，再收缩、再经监听器申请，申请量按 <code>memory-pool-transfer-capacity</code>（默认 128MB）取整 <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:162-189</code>。</li>
+<li>根池事实：velox4j 创建名为 <code>root</code> 的根池，最大容量 <code>kMaxMemory</code>，挂默认回收器 <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:256-259</code>。</li>
+<li>查询池事实：每次查询从 <code>root</code> 下取一个聚合池（带默认回收器）传给 <code>QueryCtx::create()</code> <code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:51-60</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:374-404</code>。</li>
+<li>执行模式事实：GFV 查询以 <code>kSerial</code> 执行模式创建单个 Task <code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:65-70</code>。</li>
+<li>gflag 事实：velox4j 初始化时把 <code>velox_memory_pool_capacity_transfer_across_tasks</code> 置为 true <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:176</code>。</li>
+<li>双管理器事实：velox4j 初始化时还以空选项调用 <code>MemoryManager::initialize({})</code>，该进程级实例的仲裁器为 Noop <code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:181</code>、<code>common/memory/MemoryArbitrator.cpp:147-150</code>。</li>
+<li>Flink 侧事实：gluten-flink 主代码中未检索到把 Flink managed memory 或内存 fraction 接入 velox 内存管理器的代码；<code>GlutenAbstractStreamOperator</code> 中的 managed memory 仅用于 STATE_BACKEND <code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/streaming/api/operators/GlutenAbstractStreamOperator.java:304-309</code>。</li>
+<li>溢写事实：gluten-flink 与 velox4j 主代码中未检索到设置 <code>spill_enabled</code> 的代码；velox 默认 <code>spill_enabled=false</code> <code>core/QueryConfig.h:749</code>，GFV 是否经查询配置开启（待核实）。</li>
+<li>Spark 路径对照：gluten 的 C++ Velox 后端同样使用自定义 <code>ListenableArbitrator</code>（kind <code>GLUTEN</code>），非 <code>SharedArbitrator</code> <code>gluten:cpp/velox/memory/VeloxMemoryManager.cc:200-215</code>。</li>
+<li>Spark 路径对照：该后端的分配器容量取 Spark overhead 内存 × 容量比例，缺失时为 <code>kMaxMemory</code> <code>gluten:cpp/velox/compute/VeloxBackend.cc:304-325</code>；GFV 是否复用该路径（待核实）。</li>
+<li>结论：velox <code>SharedArbitrator</code> 在 GFV 中未被启用；跨查询仲裁、全局仲裁线程与 abort 受害者选择在 GFV 路径不生效 <code>common/memory/SharedArbitrator.cpp:1448-1453</code>。</li>
+</ul>
+<h2 id="s9">8.9 常见陷阱</h2>
+<ol class="steps">
+<li>以为根池创建后就有 <code>maxCapacity</code> 的容量。正确：根池 <code>capacity_</code> 初值为 0，由仲裁器 <code>addPool()</code> 分配 <code>common/memory/MemoryPool.cpp:447-449</code>、<code>common/memory/Memory.cpp:227-228</code>。</li>
+<li><code>arbitratorKind</code> 留空却期望回收。正确：空 kind 得到 Noop 仲裁器，容量固定为上限且 <code>growCapacity</code> 直接抛错 <code>common/memory/MemoryArbitrator.cpp:96-109</code>。</li>
+<li>把 <code>usedBytes()</code> 当作实际占用。正确：实际申请的是量化的 <code>reservedBytes()</code>，两者差额是 <code>availableReservation()</code> <code>common/memory/MemoryPool.h:316-330</code>。</li>
+<li>对叶池调 <code>release()</code> 期望归还全部空闲预留。正确：<code>release()</code> 只收缩到 <code>max(minReservationBytes_, usedReservationBytes_)</code> 的量化值 <code>common/memory/MemoryPool.h:884-897</code>。</li>
+<li>算子 <code>reclaim()</code> 返回释放字节数。正确：接口返回 void，释放量由 <code>ScopedReclaimedBytesRecorder</code> 按预留差值计算，再由仲裁器 <code>shrink()</code> 归还容量 <code>exec/Operator.h:409-418</code>、<code>exec/Operator.cpp:769-783</code>。</li>
+<li>在算子不可回收区内触发大分配。正确：此时回收器直接返回 0，需用 <code>ReclaimableSectionGuard</code> 临时放开 <code>exec/Operator.cpp:756-765</code>、<code>exec/Operator.h:488-506</code>。</li>
+<li>只开 <code>spill_enabled</code> 就以为所有算子可溢写。正确：还需算子级开关且节点满足条件（如窗口需有分区键）<code>core/PlanNode.h:4422-4423</code>、<code>exec/Driver.cpp:109-113</code>。</li>
+<li>无仲裁器时期待溢写被触发。正确：溢写由仲裁回收驱动，Noop 仲裁器不会回收 <code>common/memory/MemoryArbitrator.cpp:105-109</code>。</li>
+<li>把溢写文件理解为每分区一个文件。正确：每分区一个 <code>SpillWriter</code>，当前文件大小超过 <code>targetFileSize_</code> 时换新文件；排序溢写每轮结束也换文件 <code>exec/SpillFile.cpp:105-116</code>、<code>exec/Spiller.cpp:183-186</code>。</li>
+<li>仲裁期间的内存申请来自普通池。正确：仲裁期间应仅从溢写池申请，否则触发一致性检查 <code>common/memory/MemoryArbitrator.h:466-470</code>、<code>common/memory/Memory.cpp:398-403</code>。</li>
+<li>在 GFV 中按 velox <code>SharedArbitrator</code> 文档配置 <code>memory-pool-initial-capacity</code> 等键。正确：GFV 用 velox4j <code>ListenableArbitrator</code>，仅识别其自定义的三个键 <code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:27-35</code>。</li>
+<li>混淆两个 <code>MemoryManager</code> 实例。正确：<code>spillMemoryPool()</code> 取进程级实例，而 velox4j 自建另一个实例；判断溢写池必须用同一实例 <code>common/memory/Memory.cpp:398-403</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:254-255</code>。</li>
+</ol>
+<h2 id="s10">8.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch08-memory-spill.html">第 8 章类图（交互式查看页）</a>。</p>
+<ul class="points">
+<li>面板 B（管理器与池层次）：<code>MemoryManager</code> 组合 <code>MemoryPool</code>（系统根池与专用叶池），<code>MemoryPoolImpl</code> 继承 <code>MemoryPool</code>；<code>MemoryManagerOptions</code> 为构造参数结构体。</li>
+<li>面板 B 的跨面板关系：<code>MemoryManager</code> 关联 <code>MemoryAllocator</code> 与 <code>MemoryArbitrator</code>；<code>MemoryPoolImpl</code> 依赖分配器执行分配、依赖仲裁器增长容量、依赖 <code>MemoryReclaimer</code> 参与回收。</li>
+<li>面板 D（分配器与 Arena）：<code>MallocAllocator</code>/<code>MmapAllocator</code> 继承 <code>MemoryAllocator</code>；<code>MmapAllocator</code> 组合 <code>ManagedMmapArenas</code>，后者组合多个 <code>MmapArena</code>；<code>HashStringAllocator</code> 继承 <code>StreamArena</code>。</li>
+<li>面板 A（仲裁器与参与者）：<code>NoopArbitrator</code>/<code>SharedArbitrator</code> 继承 <code>MemoryArbitrator</code>；<code>SharedArbitrator</code> 组合多个 <code>ArbitrationParticipant</code>，按请求创建 <code>ArbitrationOperation</code>；<code>ArbitrationCandidate</code> 快照参与者。</li>
+<li>面板 C（回收协议）：<code>exec::MemoryReclaimer</code>、<code>Operator::MemoryReclaimer</code>、<code>Task::MemoryReclaimer</code>、<code>QueryCtx::MemoryReclaimer</code> 均继承 <code>memory::MemoryReclaimer</code>，分别关联 <code>Operator</code>/<code>Task</code>/<code>QueryCtx</code>。</li>
+<li>面板 C 的池关系：<code>QueryCtx</code> 持有查询根池，<code>Task</code> 在其下建聚合池，<code>Operator</code> 通过算子上下文使用算子池。</li>
+<li>面板 E（溢写体系）：<code>SortInputSpiller</code>/<code>HashBuildSpiller</code>/<code>AggregationInputSpiller</code> 继承 <code>SpillerBase</code>；<code>SpillerBase</code> 组合 <code>SpillState</code> 并依赖 <code>RowContainer</code>。</li>
+<li>面板 E 的文件组织：<code>SpillState</code> 组合多个 <code>SpillWriter</code>，<code>SpillWriter</code> 组合 <code>SpillWriteFile</code> 与已完成的 <code>SpillFileInfo</code>；<code>SpillPartition</code> 组合 <code>SpillFileInfo</code> 形成分区文件集。</li>
+<li>图例：实线三角=继承，菱形=组合/持有，实线箭头=关联，虚线箭头=依赖/创建；节点内行末的 <code>文件:行号</code> 为源码锚点。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch08-memory-spill.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

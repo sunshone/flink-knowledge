@@ -1,0 +1,1753 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第10章 上游基线与 GFV 增项边界 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第10章 上游基线与 GFV 增项边界 类图</h1>
+  <div class="sub">源码锚点：repos/velox functions/flinksql、repos/velox4j、repos/gluten gluten-flink（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch10-gfv-boundary.md">ch10-gfv-boundary.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="4771" height="1928" viewBox="0 0 4771 1928" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="4771" height="1928" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="1292" height="897" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. velox（repos/velox，分支 gluten-20260829）：functions/flinksql 注册结构与函数族</text>
+</g>
+<g id="panel-S" class="panel">
+<rect x="26" y="1019" width="2050" height="867" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="1043" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. velox experimental/stateful（GFV 增项）：状态算子链 PlanNode → Operator → Task</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="2116" y="92" width="1284" height="1182" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="2132" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. gluten-flink（repos/gluten，分支 main）：表达式/类型/计划转换</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="3440" y="92" width="1305" height="929" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3456" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. velox4j（repos/velox4j，分支 gluten-20260829）：Java 镜像与 C++ 桥接</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第10章 上游基线与 GFV 增项边界 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox functions/flinksql、repos/velox4j、repos/gluten gluten-flink（基线分支 gluten-20260829）</text>
+<rect x="4011" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4031.5" y1="48.0" x2="4091.5" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4091,41 4083,54 4099,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4108" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4171.5" y1="48.0" x2="4231.5" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4171,48 4177,42 4183,48 4177,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="4248" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="4341.5" y1="48.0" x2="4401.5" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="4401.5,48.0 4390.5,53.0 4390.5,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="4418" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="4481.5" y1="48.0" x2="4541.5" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4541.5,48.0 4530.5,53.0 4530.5,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="4558" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="4647" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="4692" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="RegistrationFunctions «入口»">
+<rect x="70" y="152" width="396" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="152" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="172" width="396" height="8" fill="#dbe7f6"/>
+<text x="268" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RegistrationFunctions «入口»</text>
+<text x="80" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFunctions(prefix = &quot;&quot;)   // registration/</text>
+<text x="80" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RegistrationFunctions.cpp:20</text>
+<text x="80" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerArithmeticFunctions(prefix)   // :25</text>
+<text x="80" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerStringFunctions(prefix)  … 共 7 族</text>
+<text x="80" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">«caller» velox4j Init.cc:233</text>
+</g>
+<g id="n1" class="node" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">
+<rect x="70" y="337" width="393" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="337" width="393" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="357" width="393" height="8" fill="#dbe7f6"/>
+<text x="266" y="356" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</text>
+<text x="80" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// registration/*Registration.cpp</text>
+<text x="80" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">abs ifnull md5 json_value is_true to_date …</text>
+<text x="80" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">全部经 registerFunction 注册（简单函数）</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">时间函数族读取 RecordClock.current()</text>
+</g>
+<g id="n2" class="node" data-node="StringFunctionsRegistration «族»">
+<rect x="489" y="337" width="407" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="489" y="337" width="407" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="489" y="357" width="407" height="8" fill="#dbe7f6"/>
+<text x="692" y="356" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StringFunctionsRegistration «族»</text>
+<text x="499" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// registration/StringFunctionsRegistration.cpp:35</text>
+<text x="499" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">trim/ltrim/rpad/right/from_base64 → registerFunction</text>
+<text x="499" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">regexp_extract/replace/like → 向量函数  // :36 :71 :77</text>
+</g>
+<g id="n3" class="node" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">
+<rect x="70" y="505" width="346" height="87" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="505" width="346" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="525" width="346" height="8" fill="#dbe7f6"/>
+<text x="243" y="524" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</text>
+<text x="80" y="551" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// functions/Registerer.h:44</text>
+<text x="80" y="568" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">overwrite = true 默认覆盖同名同签名  // :46</text>
+<text x="80" y="585" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">→ exec::registerSimpleFunction</text>
+</g>
+<g id="n4" class="node" data-node="registerStatefulVectorFunction «函数»">
+<rect x="442" y="505" width="410" height="87" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="442" y="505" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="442" y="525" width="410" height="8" fill="#dbe7f6"/>
+<text x="647" y="524" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">registerStatefulVectorFunction «函数»</text>
+<text x="452" y="551" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// expression/VectorFunction.h:270</text>
+<text x="452" y="568" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">(name, signatures, factory, metadata, overwrite=true)</text>
+<text x="452" y="585" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">→ vectorFunctionFactories()  // :247</text>
+</g>
+<g id="n5" class="node" data-node="RecordClock">
+<rect x="878" y="505" width="396" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="878" y="505" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="878" y="525" width="396" height="8" fill="#dbe7f6"/>
+<text x="1076" y="524" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RecordClock</text>
+<text x="888" y="551" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// functions/flinksql/RecordClock.h:38</text>
+<text x="888" y="568" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ refresh() «static»   + current() «static»  // :50</text>
+<text x="888" y="585" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- thread_local State  // :71</text>
+</g>
+<g id="n6" class="node" data-node="SimpleFunctionRegistry">
+<rect x="70" y="656" width="418" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="656" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="676" width="418" height="8" fill="#dbe7f6"/>
+<text x="279" y="675" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionRegistry</text>
+<text x="80" y="702" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// expression/SimpleFunctionRegistry.h:73</text>
+<text x="80" y="719" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;  //</text>
+<text x="80" y="736" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :175</text>
+<text x="80" y="753" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFunction(aliases, constraints, overwrite)</text>
+<text x="80" y="770" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveFunction(name, argTypes)   // :153</text>
+</g>
+<g id="n7" class="node" data-node="VectorFunctionMap «注册表»">
+<rect x="514" y="656" width="388" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="656" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="514" y="676" width="388" height="8" fill="#dbe7f6"/>
+<text x="708" y="675" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorFunctionMap «注册表»</text>
+<text x="524" y="702" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// expression/VectorFunction.h:237</text>
+<text x="524" y="719" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">VectorFunctionEntry{signatures, factory, metadata}</text>
+<text x="524" y="736" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">registerStatefulVectorFunction 实现  //</text>
+<text x="524" y="753" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    VectorFunction.cpp:157</text>
+</g>
+<g id="n8" class="node" data-node="StatefulOperator «stateful»">
+<rect x="70" y="1281" width="420" height="274" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1281" width="420" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1301" width="420" height="8" fill="#dbe7f6"/>
+<text x="280" y="1300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulOperator «stateful»</text>
+<text x="80" y="1327" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// experimental/stateful/StatefulOperator.h:40</text>
+<text x="80" y="1344" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- operator_ : unique_ptr&lt;exec::Operator&gt;   // :178 包装</text>
+<text x="80" y="1361" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    velox 算子</text>
+<text x="80" y="1378" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- targets_ : vector&lt;unique_ptr&lt;StatefulOperator&gt;&gt;   //</text>
+<text x="80" y="1395" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :179 下游算子</text>
+<text x="80" y="1412" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ initialize() / isFinished() /</text>
+<text x="80" y="1429" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    addInput(StreamElementPtr)   // :51 :53 :59</text>
+<text x="80" y="1446" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ advance() / finish() / close()   // :66 :74 :72</text>
+<text x="80" y="1463" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ processWatermark(ts, idx) /</text>
+<text x="80" y="1480" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    processWatermarkStatus(idle, idx)   // :76 :80</text>
+<text x="80" y="1497" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ snapshotState() / restoreState() /</text>
+<text x="80" y="1514" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    notifyCheckpointComplete()   // :100 :102 :104</text>
+<text x="80" y="1531" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># pushOutput(StreamElementPtr)   // .cpp:134 →</text>
+<text x="80" y="1548" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RecordClock::refresh() .cpp:143</text>
+</g>
+<g id="n9" class="node" data-node="StatefulCalcOperator «stateful»">
+<rect x="70" y="1619" width="359" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1619" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1639" width="359" height="8" fill="#dbe7f6"/>
+<text x="250" y="1638" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulCalcOperator «stateful»</text>
+<text x="80" y="1665" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: StatefulOperator   // experimental/stateful/</text>
+<text x="80" y="1682" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StatefulCalcOperator.h:39</text>
+<text x="80" y="1699" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 计算类计划节点（Filter/Project 等）对应的算子</text>
+</g>
+<g id="n10" class="node" data-node="StatefulSourceOperator «stateful»">
+<rect x="455" y="1619" width="359" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="455" y="1619" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="455" y="1639" width="359" height="8" fill="#dbe7f6"/>
+<text x="634" y="1638" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulSourceOperator «stateful»</text>
+<text x="465" y="1665" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: StatefulOperator   // experimental/stateful/</text>
+<text x="465" y="1682" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StatefulSourceOperator.h:27</text>
+</g>
+<g id="n11" class="node" data-node="StatefulSinkOperator «stateful»">
+<rect x="840" y="1619" width="359" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="840" y="1619" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="840" y="1639" width="359" height="8" fill="#dbe7f6"/>
+<text x="1020" y="1638" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulSinkOperator «stateful»</text>
+<text x="850" y="1665" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: StatefulOperator   // experimental/stateful/</text>
+<text x="850" y="1682" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StatefulSinkOperator.h:30</text>
+</g>
+<g id="n12" class="node" data-node="StreamKeyedOperator «stateful»">
+<rect x="1225" y="1619" width="359" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1225" y="1619" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1225" y="1639" width="359" height="8" fill="#dbe7f6"/>
+<text x="1404" y="1638" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StreamKeyedOperator «stateful»</text>
+<text x="1235" y="1665" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: StatefulOperator   // experimental/stateful/</text>
+<text x="1235" y="1682" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StreamKeyedOperator.h:26</text>
+</g>
+<g id="n13" class="node note" data-node="StatefulOperator 的其余派生算子（9 个）">
+<rect x="1614" y="1619" width="418" height="223" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="2018,1619 2018,1633 2032,1633" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="1626" y="1639" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">StatefulOperator 的其余派生算子（9 个）</text>
+<text x="1624" y="1665" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">StreamPartition   experimental/stateful/</text>
+<text x="1624" y="1682" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StreamPartition.h:24</text>
+<text x="1624" y="1699" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">StreamRecordTimestampInserter   同目录</text>
+<text x="1624" y="1716" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StreamRecordTimestampInserter.h:30</text>
+<text x="1624" y="1733" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">WatermarkAssigner   WatermarkAssigner.h:33</text>
+<text x="1624" y="1750" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    WatermarkSource   WatermarkSource.h:31</text>
+<text x="1624" y="1767" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">StreamJoin   StreamJoin.h:27   WindowJoin</text>
+<text x="1624" y="1784" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    WindowJoin.h:31</text>
+<text x="1624" y="1801" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">WindowAggregator   WindowAggregator.h:35</text>
+<text x="1624" y="1818" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    LocalWindowAggregator   LocalWindowAggregator.h:29</text>
+<text x="1624" y="1835" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">GroupWindowAggregator   GroupWindowAggregator.h:34</text>
+<rect x="1614" y="1619" width="418" height="223" fill="transparent"/>
+</g>
+<g id="n14" class="node" data-node="StatefulPlanner «stateful»">
+<rect x="499" y="1079" width="412" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="1079" width="412" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="1099" width="412" height="8" fill="#dbe7f6"/>
+<text x="705" y="1098" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulPlanner «stateful»</text>
+<text x="509" y="1125" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// experimental/stateful/StatefulPlanner.cpp</text>
+<text x="509" y="1142" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ transform(planNode, …) →</text>
+<text x="509" y="1159" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    unique_ptr&lt;StatefulOperator&gt;   // :506</text>
+<text x="509" y="1176" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ transformStatefulOperators(planNode.targets())   //</text>
+<text x="509" y="1193" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :197</text>
+<text x="509" y="1210" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 按计划节点类型生成 velox 算子，再包装为 StatefulOperator</text>
+</g>
+<g id="n15" class="node" data-node="StatefulTask «stateful»">
+<rect x="70" y="1079" width="403" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1079" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1099" width="403" height="8" fill="#dbe7f6"/>
+<text x="272" y="1098" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulTask «stateful»</text>
+<text x="80" y="1125" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: exec::Task   // experimental/stateful/</text>
+<text x="80" y="1142" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    StatefulTask.h:33</text>
+<text x="80" y="1159" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- operatorChain_ : unique_ptr&lt;StatefulOperator&gt;   //</text>
+<text x="80" y="1176" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :117</text>
+</g>
+<g id="n16" class="node" data-node="ExprCompiler «解析顺序»">
+<rect x="70" y="841" width="400" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="841" width="400" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="861" width="400" height="8" fill="#dbe7f6"/>
+<text x="270" y="860" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExprCompiler «解析顺序»</text>
+<text x="80" y="887" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// expression/ExprCompiler.cpp:416</text>
+<text x="80" y="904" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    compileRewrittenExpression:369</text>
+<text x="80" y="921" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">1 specialForm   2 向量函数 getVectorFunction  // :421</text>
+<text x="80" y="938" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">3 简单函数 resolveFunction   // :435</text>
+</g>
+<g id="n17" class="node" data-node="StreamExecCalc">
+<rect x="2160" y="152" width="403" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="2362" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StreamExecCalc</text>
+<text x="2170" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// planner/…/exec/stream/StreamExecCalc.java:117</text>
+<text x="2170" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ translateToPlanInternal(planner, config)</text>
+<text x="2170" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">→ FilterNode / ProjectNode   // :132 :139</text>
+<text x="2170" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">→ StatefulPlanNode + GlutenOneInputOperator  // :149</text>
+</g>
+<g id="n18" class="node" data-node="RexNodeConverter">
+<rect x="2160" y="320" width="359" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="320" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="340" width="359" height="8" fill="#dbe7f6"/>
+<text x="2340" y="339" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RexNodeConverter</text>
+<text x="2170" y="366" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// planner/…/rexnode/RexNodeConverter.java:169</text>
+<text x="2170" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toTypedExpr(RexNode, ctx) : TypedExpr</text>
+<text x="2170" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toType(RelDataType) : Type   // :210</text>
+<text x="2170" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toVariant(RexLiteral)   // :287</text>
+</g>
+<g id="n19" class="node" data-node="LogicalTypeConverter">
+<rect x="2546" y="320" width="375" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2546" y="320" width="375" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2546" y="340" width="375" height="8" fill="#dbe7f6"/>
+<text x="2733" y="339" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LogicalTypeConverter</text>
+<text x="2556" y="366" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// runtime/…/util/LogicalTypeConverter.java:133</text>
+<text x="2556" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toVLType(LogicalType) : Type   // 精确类匹配 :52</text>
+<text x="2556" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">表外类型抛 Unsupported logical type  // :136</text>
+</g>
+<g id="n20" class="node" data-node="GlutenOneInputOperator">
+<rect x="2946" y="320" width="410" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2946" y="320" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2946" y="340" width="410" height="8" fill="#dbe7f6"/>
+<text x="3152" y="339" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">GlutenOneInputOperator</text>
+<text x="2956" y="366" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// runtime/…/operators/GlutenOneInputOperator.java:53</text>
+<text x="2956" y="383" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- glutenPlan : StatefulPlanNode</text>
+<text x="2956" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ open() → new Query(mockInput, …)   // :143</text>
+<text x="2956" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ session.queryOps().execute(query)   // :147</text>
+</g>
+<g id="n21" class="node" data-node="RexCallConverterFactory «静态表»">
+<rect x="2160" y="488" width="403" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="488" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="508" width="403" height="8" fill="#dbe7f6"/>
+<text x="2362" y="507" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RexCallConverterFactory «静态表»</text>
+<text x="2170" y="534" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// rexnode/functions/RexCallConverterFactory.java:39</text>
+<text x="2170" y="551" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- converters : Map&lt;String, List&lt;Builder&gt;&gt;  68 项</text>
+<text x="2170" y="568" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getConverter(RexCall, ctx)   // :207 恰好一个合适</text>
+</g>
+<g id="n22" class="node" data-node="VeloxQueryConfig «静态»">
+<rect x="2590" y="488" width="381" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2590" y="488" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2590" y="508" width="381" height="8" fill="#dbe7f6"/>
+<text x="2780" y="507" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VeloxQueryConfig «静态»</text>
+<text x="2600" y="534" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// runtime/…/config/VeloxQueryConfig.java:38</text>
+<text x="2600" y="551" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getConfig(RuntimeContext) : Config</text>
+<text x="2600" y="568" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">adjust_timestamp_to_session_timezone=true  // :44</text>
+<text x="2600" y="585" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">session_timezone ← LOCAL_TIME_ZONE  // :51</text>
+</g>
+<g id="n23" class="node" data-node="RexCallConverter «interface»">
+<rect x="2178" y="656" width="352" height="87" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2178" y="656" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2178" y="676" width="352" height="8" fill="#dbe7f6"/>
+<text x="2354" y="675" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RexCallConverter «interface»</text>
+<text x="2188" y="702" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// rexnode/functions/RexCallConverter.java:26</text>
+<text x="2188" y="719" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isSuitable(call, ctx) : ValidationResult</text>
+<text x="2188" y="736" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toTypedExpr(call, ctx) : TypedExpr</text>
+</g>
+<g id="n24" class="node" data-node="BaseRexCallConverter «abstract»">
+<rect x="2160" y="807" width="388" height="104" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="807" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="827" width="388" height="8" fill="#dbe7f6"/>
+<text x="2354" y="826" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">BaseRexCallConverter «abstract»</text>
+<text x="2170" y="853" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// rexnode/functions/BaseRexCallConverters.java:37</text>
+<text x="2170" y="870" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># functionName : String</text>
+<text x="2170" y="887" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getParams()   + getResultType()</text>
+<text x="2170" y="904" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isSuitable() 默认 success</text>
+</g>
+<g id="n25" class="node" data-node="DefaultRexCallConverter">
+<rect x="2160" y="975" width="359" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="975" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="995" width="359" height="8" fill="#dbe7f6"/>
+<text x="2340" y="994" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DefaultRexCallConverter</text>
+<text x="2170" y="1021" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// BaseRexCallConverters.java:68</text>
+<text x="2170" y="1038" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toTypedExpr() → new CallTypedExpr(…)  // :90</text>
+<text x="2170" y="1055" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">REPLACE→replace :200   NOT→not :154</text>
+</g>
+<g id="n26" class="node" data-node="IntervalCompareRexCallConverter">
+<rect x="2546" y="975" width="337" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2546" y="975" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2546" y="995" width="337" height="8" fill="#dbe7f6"/>
+<text x="2714" y="994" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">IntervalCompareRexCallConverter</text>
+<text x="2556" y="1021" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// rexnode/functions/</text>
+<text x="2556" y="1038" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    IntervalCompareRexCallConverter.java:40</text>
+<text x="2556" y="1055" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isSuitable() 按区间操作数类型筛选  // :47</text>
+</g>
+<g id="n27" class="node" data-node="TaskManagerRunner «Flink 覆盖类»">
+<rect x="2160" y="1126" width="403" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="1126" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2160" y="1146" width="403" height="8" fill="#dbe7f6"/>
+<text x="2362" y="1145" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TaskManagerRunner «Flink 覆盖类»</text>
+<text x="2170" y="1172" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// runtime/…/taskexecutor/TaskManagerRunner.java:511</text>
+<text x="2170" y="1189" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ runTaskManagerProcessSecurely(conf)</text>
+<text x="2170" y="1206" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  Velox4j.configure(Preset.KEY, FLINK)</text>
+<text x="2170" y="1223" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  Velox4j.initialize()</text>
+</g>
+<g id="n28" class="node" data-node="ISerializable «abstract»">
+<rect x="3855" y="152" width="345" height="70" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3855" y="152" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3855" y="172" width="345" height="8" fill="#dbe7f6"/>
+<text x="4027" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ISerializable «abstract»</text>
+<text x="3865" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/serializable/ISerializable.java:25</text>
+<text x="3865" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Java 镜像基类，可 JSON 序列化</text>
+</g>
+<g id="n29" class="node" data-node="PlanNode «abstract»">
+<rect x="3484" y="286" width="388" height="87" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="286" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="306" width="388" height="8" fill="#dbe7f6"/>
+<text x="3678" y="305" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PlanNode «abstract»</text>
+<text x="3494" y="332" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/plan/PlanNode.java:27</text>
+<text x="3494" y="349" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># id : String</text>
+<text x="3494" y="366" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getSources() : List&lt;PlanNode&gt; «abstract»  // :41</text>
+</g>
+<g id="n30" class="node" data-node="Type «abstract»">
+<rect x="3898" y="286" width="277" height="70" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3898" y="286" width="277" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3898" y="306" width="277" height="8" fill="#dbe7f6"/>
+<text x="4037" y="305" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Type «abstract»</text>
+<text x="3908" y="332" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/type/Type.java:21</text>
+<text x="3908" y="349" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">velox Type 的 Java 镜像（RowType 等）</text>
+</g>
+<g id="n31" class="node" data-node="Query">
+<rect x="4202" y="286" width="330" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4202" y="286" width="330" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4202" y="306" width="330" height="8" fill="#dbe7f6"/>
+<text x="4366" y="305" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Query</text>
+<text x="4212" y="332" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/query/Query.java:28</text>
+<text x="4212" y="349" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- plan : PlanNode   // :29</text>
+<text x="4212" y="366" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- queryConfig : Config   - connectorConfig</text>
+</g>
+<g id="n32" class="node" data-node="ProjectNode">
+<rect x="3484" y="437" width="315" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="437" width="315" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="457" width="315" height="8" fill="#dbe7f6"/>
+<text x="3642" y="456" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ProjectNode</text>
+<text x="3494" y="483" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/plan/ProjectNode.java:28</text>
+<text x="3494" y="500" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- names : List&lt;String&gt;   // :30</text>
+<text x="3494" y="517" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- projections : List&lt;TypedExpr&gt;   // :31</text>
+</g>
+<g id="n33" class="node" data-node="FilterNode">
+<rect x="3826" y="437" width="264" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3826" y="437" width="264" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3826" y="457" width="264" height="8" fill="#dbe7f6"/>
+<text x="3958" y="456" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FilterNode</text>
+<text x="3836" y="483" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/plan/FilterNode.java:28</text>
+<text x="3836" y="500" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- filter : TypedExpr   // :30</text>
+</g>
+<g id="n34" class="node" data-node="StatefulPlanNode">
+<rect x="4116" y="437" width="308" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4116" y="437" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4116" y="457" width="308" height="8" fill="#dbe7f6"/>
+<text x="4270" y="456" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulPlanNode</text>
+<text x="4126" y="483" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/plan/StatefulPlanNode.java:26</text>
+<text x="4126" y="500" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- node : PlanNode（组合）  // :27</text>
+<text x="4126" y="517" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- targets : List&lt;StatefulPlanNode&gt;</text>
+</g>
+<g id="n35" class="node" data-node="TypedExpr «abstract»">
+<rect x="3484" y="588" width="374" height="87" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="588" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="608" width="374" height="8" fill="#dbe7f6"/>
+<text x="3672" y="607" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TypedExpr «abstract»</text>
+<text x="3494" y="634" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/expression/TypedExpr.java:27</text>
+<text x="3494" y="651" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># returnType : Type   # inputs : List&lt;TypedExpr&gt;</text>
+<text x="3494" y="668" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getReturnType()   // :37</text>
+</g>
+<g id="n36" class="node" data-node="ISerializableRegistry">
+<rect x="3884" y="588" width="403" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3884" y="588" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3884" y="608" width="403" height="8" fill="#dbe7f6"/>
+<text x="4086" y="607" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ISerializableRegistry</text>
+<text x="3894" y="634" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/serializable/ISerializableRegistry.java:98</text>
+<text x="3894" y="651" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerAll() «static»   // :104</text>
+<text x="3894" y="668" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- NAME_REGISTRY key(&quot;name&quot;)   // :99</text>
+</g>
+<g id="n37" class="node" data-node="initForFlink() «C++»">
+<rect x="4314" y="588" width="388" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4314" y="588" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4314" y="608" width="388" height="8" fill="#dbe7f6"/>
+<text x="4508" y="607" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">initForFlink() «C++»</text>
+<text x="4324" y="634" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// cpp/…/init/Init.cc:224</text>
+<text x="4324" y="651" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">initForSpark()   // :232</text>
+<text x="4324" y="668" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">functions::flinksql::registerFunctions()   // :233</text>
+<text x="4324" y="685" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">stateful SerDe 注册   // :211-221</text>
+</g>
+<g id="n38" class="node" data-node="CallTypedExpr">
+<rect x="3484" y="756" width="330" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="756" width="330" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="776" width="330" height="8" fill="#dbe7f6"/>
+<text x="3650" y="775" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CallTypedExpr</text>
+<text x="3494" y="802" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/expression/CallTypedExpr.java:27</text>
+<text x="3494" y="819" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- functionName : String   // :28</text>
+<text x="3494" y="836" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">JSON 字段：type / inputs / functionName</text>
+</g>
+<g id="n39" class="node" data-node="Serde">
+<rect x="3840" y="756" width="249" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3840" y="756" width="249" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3840" y="776" width="249" height="8" fill="#dbe7f6"/>
+<text x="3965" y="775" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Serde</text>
+<text x="3850" y="802" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// java/…/serde/Serde.java:71</text>
+<text x="3850" y="819" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toJson(NativeBean) : String</text>
+<text x="3850" y="836" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ fromJson(json, type)   // :95</text>
+</g>
+<g id="n40" class="node" data-node="JniWrapper::createQueryExecutor «C++»">
+<rect x="4116" y="756" width="337" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4116" y="756" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4116" y="776" width="337" height="8" fill="#dbe7f6"/>
+<text x="4284" y="775" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">JniWrapper::createQueryExecutor «C++»</text>
+<text x="4126" y="802" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// cpp/…/jni/JniWrapper.cc:117</text>
+<text x="4126" y="819" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ISerializable::deserialize&lt;Query&gt;   // :125</text>
+<text x="4126" y="836" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">→ StatefulQueryExecutor   // :129</text>
+</g>
+<g id="n41" class="node" data-node="StatefulQueryExecutor «C++»">
+<rect x="3484" y="907" width="337" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="907" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3484" y="927" width="337" height="8" fill="#dbe7f6"/>
+<text x="3653" y="926" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StatefulQueryExecutor «C++»</text>
+<text x="3494" y="953" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// cpp/…/query/StatefulQueryExecutor.cc:242</text>
+<text x="3494" y="970" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">有状态执行器，产出 StatefulSerialTask</text>
+</g>
+<g id="e0" class="edge inh" data-src="StatefulOperator «stateful»" data-dst="StatefulCalcOperator «stateful»">
+<polygon points="280.0,1555.0 272.0,1568.0 288.0,1568.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="280.0" y1="1568.0" x2="280.0" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="280.0" y1="1595.0" x2="249.5" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="249.5" y1="1595.0" x2="249.5" y2="1619.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e1" class="edge inh" data-src="StatefulOperator «stateful»" data-dst="StatefulSourceOperator «stateful»">
+<polygon points="280.0,1555.0 272.0,1568.0 288.0,1568.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="280.0" y1="1568.0" x2="280.0" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="280.0" y1="1595.0" x2="634.5" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="634.5" y1="1595.0" x2="634.5" y2="1619.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e2" class="edge inh" data-src="StatefulOperator «stateful»" data-dst="StatefulSinkOperator «stateful»">
+<polygon points="280.0,1555.0 272.0,1568.0 288.0,1568.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="280.0" y1="1568.0" x2="280.0" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="280.0" y1="1595.0" x2="1019.5" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1019.5" y1="1595.0" x2="1019.5" y2="1619.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e3" class="edge inh" data-src="StatefulOperator «stateful»" data-dst="StreamKeyedOperator «stateful»">
+<polygon points="280.0,1555.0 272.0,1568.0 288.0,1568.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="280.0" y1="1568.0" x2="280.0" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="280.0" y1="1595.0" x2="1404.5" y2="1595.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1404.5" y1="1595.0" x2="1404.5" y2="1619.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e4" class="edge dep" data-src="StatefulPlanner «stateful»" data-dst="StatefulOperator «stateful»" data-label="transform() 创建   // :506">
+<polyline points="499.0,1120.4 494.5,1120.4 494.5,1418.0 490.0,1418.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="490.0,1418.0 501.0,1413.0 501.0,1423.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="502" y="1260" width="180" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="506" y="1273" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">transform() 创建   // :506</text>
+</g>
+<g id="e5" class="edge comp" data-src="StatefulTask «stateful»" data-dst="StatefulOperator «stateful»" data-label="operatorChain_ 1">
+<polygon points="271.5,1183.0 265.5,1193.0 271.5,1203.0 277.5,1193.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="271.5" y1="1203.0" x2="271.5" y2="1257.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="271.5" y1="1257.0" x2="280.0" y2="1257.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="280.0" y1="1257.0" x2="280.0" y2="1281.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="280.0,1281.0 275.1,1270.0 284.9,1270.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="282" y="1239" width="116" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="286" y="1252" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">operatorChain_ 1</text>
+</g>
+<g id="e6" class="edge dep" data-src="RegistrationFunctions «入口»" data-dst="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»" data-label="register&lt;族&gt;Functions">
+<line x1="268.0" y1="273.0" x2="268.0" y2="313.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="268.0" y1="313.0" x2="266.5" y2="313.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="266.5" y1="313.0" x2="266.5" y2="337.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="266.5,337.0 261.6,326.0 271.4,326.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="273" y="295" width="148" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="277" y="308" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">register&lt;族&gt;Functions</text>
+</g>
+<g id="e7" class="edge dep" data-src="RegistrationFunctions «入口»" data-dst="StringFunctionsRegistration «族»">
+<line x1="268.0" y1="273.0" x2="268.0" y2="313.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="268.0" y1="313.0" x2="692.5" y2="313.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="692.5" y1="313.0" x2="692.5" y2="337.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="692.5,337.0 687.5,326.0 697.5,326.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge dep" data-src="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»" data-dst="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»" data-label="调用">
+<line x1="266.5" y1="441.0" x2="266.5" y2="481.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="266.5" y1="481.0" x2="243.0" y2="481.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="243.0" y1="481.0" x2="243.0" y2="505.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="243.0,505.0 238.1,494.0 247.9,494.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="261" y="463" width="32" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="265" y="476" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">调用</text>
+</g>
+<g id="e9" class="edge dep" data-src="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»" data-dst="RecordClock" data-label="current()">
+<line x1="266.5" y1="441.0" x2="266.5" y2="481.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="266.5" y1="481.0" x2="1076.0" y2="481.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="1076.0" y1="481.0" x2="1076.0" y2="505.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1076.0,505.0 1071.0,494.0 1081.0,494.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="677" y="463" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="681" y="476" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">current()</text>
+</g>
+<g id="e10" class="edge dep" data-src="StringFunctionsRegistration «族»" data-dst="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»" data-label="简单函数">
+<line x1="692.5" y1="424.0" x2="692.5" y2="467.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="692.5" y1="467.0" x2="243.0" y2="467.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="243.0" y1="467.0" x2="243.0" y2="505.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="243.0,505.0 238.1,494.0 247.9,494.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="474" y="449" width="56" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="478" y="462" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">简单函数</text>
+</g>
+<g id="e11" class="edge dep" data-src="StringFunctionsRegistration «族»" data-dst="registerStatefulVectorFunction «函数»" data-label="regexp/replace/like">
+<line x1="692.5" y1="424.0" x2="692.5" y2="467.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="692.5" y1="467.0" x2="647.0" y2="467.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="647.0" y1="467.0" x2="647.0" y2="505.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="647.0,505.0 642.0,494.0 652.0,494.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="676" y="449" width="136" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="680" y="462" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">regexp/replace/like</text>
+</g>
+<g id="e12" class="edge dep" data-src="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»" data-dst="SimpleFunctionRegistry" data-label="写入">
+<polyline points="243.0,592.0 243.0,624.0 279.0,624.0 279.0,656.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="279.0,656.0 274.1,645.0 283.9,645.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="245" y="604" width="32" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="249" y="617" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">写入</text>
+</g>
+<g id="e13" class="edge dep" data-src="registerStatefulVectorFunction «函数»" data-dst="VectorFunctionMap «注册表»" data-label="写入">
+<polyline points="647.0,592.0 647.0,624.0 708.0,624.0 708.0,656.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="708.0,656.0 703.0,645.0 713.0,645.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="662" y="604" width="32" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="666" y="617" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">写入</text>
+</g>
+<g id="e14" class="edge dep" data-src="StatefulOperator «stateful»" data-dst="RecordClock" data-label="每条记录 refresh()">
+<polyline points="196.0,1555.0 196.0,1567.0 1076.0,1567.0 1076.0,592.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1076.0,592.0 1081.0,603.0 1071.0,603.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1083" y="1070" width="123" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1087" y="1084" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">每条记录 refresh()</text>
+</g>
+<g id="e15" class="edge dep" data-src="ExprCompiler «解析顺序»" data-dst="SimpleFunctionRegistry" data-label="第 3 步 resolveFunction">
+<polyline points="203.3,841.0 203.3,809.0 279.0,809.0 279.0,777.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="279.0,777.0 283.9,788.0 274.1,788.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="161" y="789" width="160" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="165" y="802" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">第 3 步 resolveFunction</text>
+</g>
+<g id="e16" class="edge dep" data-src="ExprCompiler «解析顺序»" data-dst="VectorFunctionMap «注册表»">
+<polyline points="336.7,841.0 336.7,800.5 708.0,800.5 708.0,760.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="708.0,760.0 713.0,771.0 703.0,771.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e17" class="edge dep" data-src="StreamExecCalc" data-dst="LogicalTypeConverter" data-label="toVLType">
+<line x1="2362.0" y1="256.0" x2="2362.0" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2362.0" y1="296.0" x2="2733.0" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2733.0" y1="296.0" x2="2733.0" y2="320.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2733.0,320.0 2728.1,309.0 2737.9,309.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2554" y="278" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2558" y="291" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">toVLType</text>
+</g>
+<g id="e18" class="edge dep" data-src="StreamExecCalc" data-dst="RexNodeConverter">
+<line x1="2362.0" y1="256.0" x2="2362.0" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2362.0" y1="296.0" x2="2340.0" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2340.0" y1="296.0" x2="2340.0" y2="320.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2340.0,320.0 2335.1,309.0 2344.9,309.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e19" class="edge dep" data-src="StreamExecCalc" data-dst="GlutenOneInputOperator">
+<line x1="2362.0" y1="256.0" x2="2362.0" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="2362.0" y1="296.0" x2="3151.5" y2="296.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<line x1="3151.5" y1="296.0" x2="3151.5" y2="320.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3151.5,320.0 3146.6,309.0 3156.4,309.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge dep" data-src="GlutenOneInputOperator" data-dst="VeloxQueryConfig «静态»" data-label="组装 Query 配置">
+<polyline points="3069.5,424.0 3069.5,456.0 2780.0,456.0 2780.0,488.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2780.0,488.0 2775.1,477.0 2784.9,477.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2873" y="436" width="103" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2877" y="449" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">组装 Query 配置</text>
+</g>
+<g id="e21" class="edge dep" data-src="RexNodeConverter" data-dst="RexCallConverterFactory «静态表»" data-label="getConverter">
+<polyline points="2340.0,424.0 2340.0,456.0 2362.0,456.0 2362.0,488.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2362.0,488.0 2357.1,477.0 2366.9,477.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2347" y="431" width="89" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2351" y="444" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">getConverter</text>
+</g>
+<g id="e22" class="edge dep" data-src="RexCallConverterFactory «静态表»" data-dst="RexCallConverter «interface»" data-label="返回">
+<polyline points="2362.0,575.0 2362.0,615.5 2354.5,615.5 2354.5,656.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2354.5,656.0 2349.6,645.0 2359.4,645.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2369" y="586" width="32" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2373" y="599" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">返回</text>
+</g>
+<g id="e23" class="edge inh" data-src="RexCallConverter «interface»" data-dst="BaseRexCallConverter «abstract»">
+<polygon points="2354.5,743.0 2346.5,756.0 2362.5,756.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2354.5" y1="756.0" x2="2354.5" y2="783.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2354.5" y1="783.0" x2="2354.5" y2="783.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2354.5" y1="783.0" x2="2354.5" y2="807.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e24" class="edge inh" data-src="BaseRexCallConverter «abstract»" data-dst="DefaultRexCallConverter">
+<polygon points="2354.5,911.0 2346.5,924.0 2362.5,924.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2354.5" y1="924.0" x2="2354.5" y2="951.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2354.5" y1="951.0" x2="2340.0" y2="951.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2340.0" y1="951.0" x2="2340.0" y2="975.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e25" class="edge inh" data-src="BaseRexCallConverter «abstract»" data-dst="IntervalCompareRexCallConverter">
+<polygon points="2354.5,911.0 2346.5,924.0 2362.5,924.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2354.5" y1="924.0" x2="2354.5" y2="951.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2354.5" y1="951.0" x2="2714.0" y2="951.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2714.0" y1="951.0" x2="2714.0" y2="975.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e26" class="edge inh" data-src="ISerializable «abstract»" data-dst="PlanNode «abstract»">
+<polygon points="4027.3,222.0 4019.3,235.0 4035.3,235.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4027.3" y1="235.0" x2="4027.3" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4027.3" y1="262.0" x2="3678.5" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3678.5" y1="262.0" x2="3678.5" y2="286.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e27" class="edge inh" data-src="ISerializable «abstract»" data-dst="Type «abstract»">
+<polygon points="4027.3,222.0 4019.3,235.0 4035.3,235.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4027.3" y1="235.0" x2="4027.3" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4027.3" y1="262.0" x2="4037.0" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4037.0" y1="262.0" x2="4037.0" y2="286.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e28" class="edge inh" data-src="ISerializable «abstract»" data-dst="Query">
+<polygon points="4027.3,222.0 4019.3,235.0 4035.3,235.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4027.3" y1="235.0" x2="4027.3" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4027.3" y1="262.0" x2="4366.5" y2="262.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4366.5" y1="262.0" x2="4366.5" y2="286.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e29" class="edge inh" data-src="PlanNode «abstract»" data-dst="ProjectNode">
+<polygon points="3678.5,373.0 3670.5,386.0 3686.5,386.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3678.5" y1="386.0" x2="3678.5" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3678.5" y1="413.0" x2="3642.0" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3642.0" y1="413.0" x2="3642.0" y2="437.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e30" class="edge inh" data-src="PlanNode «abstract»" data-dst="FilterNode">
+<polygon points="3678.5,373.0 3670.5,386.0 3686.5,386.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3678.5" y1="386.0" x2="3678.5" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3678.5" y1="413.0" x2="3957.5" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3957.5" y1="413.0" x2="3957.5" y2="437.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e31" class="edge inh" data-src="PlanNode «abstract»" data-dst="StatefulPlanNode">
+<polygon points="3678.5,373.0 3670.5,386.0 3686.5,386.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3678.5" y1="386.0" x2="3678.5" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3678.5" y1="413.0" x2="4269.5" y2="413.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4269.5" y1="413.0" x2="4269.5" y2="437.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e32" class="edge comp" data-src="ProjectNode" data-dst="TypedExpr «abstract»" data-label="projections 1..*">
+<polygon points="3642.0,524.0 3636.0,534.0 3642.0,544.0 3648.0,534.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3642.0" y1="544.0" x2="3642.0" y2="564.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3642.0" y1="564.0" x2="3671.5" y2="564.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3671.5" y1="564.0" x2="3671.5" y2="588.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3671.5,588.0 3666.6,577.0 3676.4,577.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3663" y="546" width="116" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3667" y="559" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">projections 1..*</text>
+</g>
+<g id="e33" class="edge comp" data-src="FilterNode" data-dst="TypedExpr «abstract»">
+<polygon points="3957.5,507.0 3951.5,517.0 3957.5,527.0 3963.5,517.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3957.5" y1="527.0" x2="3957.5" y2="550.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3957.5" y1="550.0" x2="3671.5" y2="550.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3671.5" y1="550.0" x2="3671.5" y2="588.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3671.5,588.0 3666.6,577.0 3676.4,577.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+</g>
+<g id="e34" class="edge inh" data-src="TypedExpr «abstract»" data-dst="CallTypedExpr">
+<polygon points="3671.5,675.0 3663.5,688.0 3679.5,688.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3671.5" y1="688.0" x2="3671.5" y2="732.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3671.5" y1="732.0" x2="3649.5" y2="732.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3649.5" y1="732.0" x2="3649.5" y2="756.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e35" class="edge dep" data-src="ISerializableRegistry" data-dst="Serde" data-label="registerBaseClass">
+<polyline points="4086.0,675.0 4086.0,715.5 3965.0,715.5 3965.0,756.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3965.0,756.0 3960.1,745.0 3969.9,745.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3964" y="696" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3968" y="708" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerBaseClass</text>
+</g>
+<g id="e36" class="edge dep" data-src="JniWrapper::createQueryExecutor «C++»" data-dst="StatefulQueryExecutor «C++»" data-label="stateful 模式创建">
+<polyline points="4284.0,843.0 4284.0,875.0 3653.0,875.0 3653.0,907.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3653.0,907.0 3648.1,896.0 3657.9,896.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3910" y="877" width="116" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3914" y="890" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">stateful 模式创建</text>
+</g>
+<g id="e37" class="edge dep" data-src="StatefulQueryExecutor «C++»" data-dst="StatefulTask «stateful»" data-label="StatefulTask::create()   // StatefulQueryExecutor.cc:61">
+<polyline points="3653.0,977.0 3653.0,1070.0 271.5,1070.0 271.5,1079.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="271.5,1079.0 266.6,1068.0 276.4,1068.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1773" y="1050" width="378" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1777" y="1063" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">StatefulTask::create()   // StatefulQueryExecutor.cc:61</text>
+</g>
+<g id="e38" class="edge dep" data-src="DefaultRexCallConverter" data-dst="CallTypedExpr" data-label="new CallTypedExpr">
+<polyline points="2340.0,1062.0 2340.0,968.0 3446.5,968.0 3446.5,734.0 3649.5,756.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3649.5,756.0 3638.0,759.7 3639.1,749.9" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2832" y="948" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2836" y="961" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">new CallTypedExpr</text>
+</g>
+<g id="e39" class="edge dep" data-src="LogicalTypeConverter" data-dst="Type «abstract»" data-label="产出 Type">
+<polyline points="2733.0,407.0 2733.0,319.0 3454.5,319.0 3454.5,264.0 4037.0,286.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4037.0,286.0 4025.8,290.5 4026.2,280.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3061" y="299" width="66" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3065" y="312" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">产出 Type</text>
+</g>
+<g id="e40" class="edge dep" data-src="StreamExecCalc" data-dst="ProjectNode" data-label="new ProjectNode/FilterNode">
+<polyline points="2362.0,256.0 2362.0,274.0 3462.5,274.0 3462.5,415.0 3642.0,437.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3642.0,437.0 3630.5,440.6 3631.7,430.7" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2172" y="256" width="183" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2176" y="269" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">new ProjectNode/FilterNode</text>
+</g>
+<g id="e41" class="edge dep" data-src="StreamExecCalc" data-dst="FilterNode">
+<polyline points="2482.9,256.0 2482.9,288.0 3476.5,288.0 3476.5,415.0 3957.5,437.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3957.5,437.0 3946.3,441.4 3946.7,431.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e42" class="edge dep" data-src="StreamExecCalc" data-dst="StatefulPlanNode">
+<polyline points="2482.9,256.0 2482.9,260.0 3434.5,260.0 3434.5,415.0 4269.5,437.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4269.5,437.0 4258.4,441.7 4258.6,431.8" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e43" class="edge dep" data-src="GlutenOneInputOperator" data-dst="Query" data-label="new Query">
+<polyline points="3151.5,424.0 3151.5,414.0 3484.5,414.0 3484.5,264.0 4366.5,286.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4366.5,286.0 4355.4,290.7 4355.6,280.8" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3583" y="247" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3587" y="260" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">new Query</text>
+</g>
+<g id="e44" class="edge dep" data-src="TaskManagerRunner «Flink 覆盖类»" data-dst="initForFlink() «C++»" data-label="Preset.FLINK">
+<polyline points="2362.0,1230.0 2362.0,1220.0 3478.5,1220.0 3478.5,566.0 4507.5,588.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4507.5,588.0 4496.4,592.7 4496.6,582.8" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2876" y="1200" width="89" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2880" y="1213" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">Preset.FLINK</text>
+</g>
+<g id="e45" class="edge dep" data-src="initForFlink() «C++»" data-dst="RegistrationFunctions «入口»" data-label="registerFunctions()">
+<polyline points="4507.5,692.0 4507.5,710.0 4535.5,710.0 4535.5,1902.0 68.0,1902.0 68.0,212.5 70.0,212.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="70.0,212.5 59.0,217.4 59.0,207.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2234" y="1882" width="136" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2238" y="1895" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">registerFunctions()</text>
+</g>
+<g id="e46" class="edge dep" data-src="CallTypedExpr" data-dst="ExprCompiler «解析顺序»" data-label="按 functionName 解析">
+<polyline points="3649.5,843.0 3649.5,861.0 4563.5,861.0 4563.5,1846.0 4.0,1846.0 4.0,893.0 70.0,893.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="70.0,893.0 59.0,898.0 59.0,888.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2215" y="1826" width="138" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2219" y="1839" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">按 functionName 解析</text>
+</g>
+<g id="e47" class="edge dep" data-src="StatefulPlanNode" data-dst="StatefulPlanner «stateful»" data-label="反序列化后由 planner 转换">
+<polyline points="4269.5,524.0 4269.5,542.0 4703.5,542.0 4703.5,1860.0 52.0,1860.0 52.0,1189.4 499.0,1189.4" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="499.0,1189.4 488.0,1194.4 488.0,1184.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2296" y="1862" width="164" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2300" y="1875" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">反序列化后由 planner 转换</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第10章 上游基线与 GFV 增项边界 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox functions/flinksql、repos/velox4j、repos/gluten gluten-flink（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>4 个面板，41 个类/接口/结构/枚举，1 个说明便签，48 条关系</td></tr><tr><th>画布</th><td>4771 × 1928 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. velox（repos/velox，分支 gluten-20260829）：functions/flinksql 注册结构与函数族</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions</a>
+<a class="chip" href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册</a>
+<a class="chip" href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration</a>
+<a class="chip" href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt;</a>
+<a class="chip" href="#c-n4" data-node="registerStatefulVectorFunction «函数»">registerStatefulVectorFunction</a>
+<a class="chip" href="#c-n5" data-node="RecordClock">RecordClock</a>
+<a class="chip" href="#c-n6" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a>
+<a class="chip" href="#c-n7" data-node="VectorFunctionMap «注册表»">VectorFunctionMap</a>
+<a class="chip" href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler</a>
+</p></div>
+<div class="panel"><h4>B. velox experimental/stateful（GFV 增项）：状态算子链 PlanNode → Operator → Task</h4><p class="chips">
+<a class="chip" href="#c-n15" data-node="StatefulTask «stateful»">StatefulTask</a>
+<a class="chip" href="#c-n14" data-node="StatefulPlanner «stateful»">StatefulPlanner</a>
+<a class="chip" href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator</a>
+<a class="chip" href="#c-n9" data-node="StatefulCalcOperator «stateful»">StatefulCalcOperator</a>
+<a class="chip" href="#c-n10" data-node="StatefulSourceOperator «stateful»">StatefulSourceOperator</a>
+<a class="chip" href="#c-n11" data-node="StatefulSinkOperator «stateful»">StatefulSinkOperator</a>
+<a class="chip" href="#c-n12" data-node="StreamKeyedOperator «stateful»">StreamKeyedOperator</a>
+<a class="chip note" href="#c-n13" data-node="StatefulOperator 的其余派生算子（9 个）">StatefulOperator 的其余派生算子（9 个）</a>
+</p></div>
+<div class="panel"><h4>C. gluten-flink（repos/gluten，分支 main）：表达式/类型/计划转换</h4><p class="chips">
+<a class="chip" href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a>
+<a class="chip" href="#c-n18" data-node="RexNodeConverter">RexNodeConverter</a>
+<a class="chip" href="#c-n19" data-node="LogicalTypeConverter">LogicalTypeConverter</a>
+<a class="chip" href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a>
+<a class="chip" href="#c-n21" data-node="RexCallConverterFactory «静态表»">RexCallConverterFactory</a>
+<a class="chip" href="#c-n22" data-node="VeloxQueryConfig «静态»">VeloxQueryConfig</a>
+<a class="chip" href="#c-n23" data-node="RexCallConverter «interface»">RexCallConverter</a>
+<a class="chip" href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter</a>
+<a class="chip" href="#c-n25" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a>
+<a class="chip" href="#c-n26" data-node="IntervalCompareRexCallConverter">IntervalCompareRexCallConverter</a>
+<a class="chip" href="#c-n27" data-node="TaskManagerRunner «Flink 覆盖类»">TaskManagerRunner</a>
+</p></div>
+<div class="panel"><h4>D. velox4j（repos/velox4j，分支 gluten-20260829）：Java 镜像与 C++ 桥接</h4><p class="chips">
+<a class="chip" href="#c-n28" data-node="ISerializable «abstract»">ISerializable</a>
+<a class="chip" href="#c-n29" data-node="PlanNode «abstract»">PlanNode</a>
+<a class="chip" href="#c-n30" data-node="Type «abstract»">Type</a>
+<a class="chip" href="#c-n31" data-node="Query">Query</a>
+<a class="chip" href="#c-n32" data-node="ProjectNode">ProjectNode</a>
+<a class="chip" href="#c-n33" data-node="FilterNode">FilterNode</a>
+<a class="chip" href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a>
+<a class="chip" href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr</a>
+<a class="chip" href="#c-n36" data-node="ISerializableRegistry">ISerializableRegistry</a>
+<a class="chip" href="#c-n37" data-node="initForFlink() «C++»">initForFlink()</a>
+<a class="chip" href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a>
+<a class="chip" href="#c-n39" data-node="Serde">Serde</a>
+<a class="chip" href="#c-n40" data-node="JniWrapper::createQueryExecutor «C++»">JniWrapper::createQueryExecutor</a>
+<a class="chip" href="#c-n41" data-node="StatefulQueryExecutor «C++»">StatefulQueryExecutor</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">42 项，按面板与图中位置排序。</p>
+<h3 class="group">A. velox（repos/velox，分支 gluten-20260829）：functions/flinksql 注册结构与函数族</h3>
+<article class="cls" id="c-n0" data-node="RegistrationFunctions «入口»">
+<header><span class="tag">类 «入口»</span><span class="where">面板 A</span></header>
+<h4>RegistrationFunctions</h4>
+<pre>+ registerFunctions(prefix = &quot;&quot;)   // registration/
+    RegistrationFunctions.cpp:20
++ registerArithmeticFunctions(prefix)   // :25
++ registerStringFunctions(prefix)  … 共 7 族
+«caller» velox4j Init.cc:233</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e6">依赖/创建 <a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a> <span class="lbl">“register&lt;族&gt;Functions”</span></dd>
+<dd data-edge="e7">依赖/创建 <a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a></dd>
+<dd data-edge="e45">被依赖/创建于 <a href="#c-n37" data-node="initForFlink() «C++»">initForFlink() «C++»</a> <span class="lbl">“registerFunctions()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">
+<header><span class="tag">类 «族»</span><span class="where">面板 A</span></header>
+<h4>Arithmetic/Logical/Hash/Json/Temporal 注册</h4>
+<pre>// registration/*Registration.cpp
+abs ifnull md5 json_value is_true to_date …
+全部经 registerFunction 注册（简单函数）
+时间函数族读取 RecordClock.current()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e6">被依赖/创建于 <a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a> <span class="lbl">“register&lt;族&gt;Functions”</span></dd>
+<dd data-edge="e8">依赖/创建 <a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a> <span class="lbl">“调用”</span></dd>
+<dd data-edge="e9">依赖/创建 <a href="#c-n5" data-node="RecordClock">RecordClock</a> <span class="lbl">“current()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="StringFunctionsRegistration «族»">
+<header><span class="tag">类 «族»</span><span class="where">面板 A</span></header>
+<h4>StringFunctionsRegistration</h4>
+<pre>// registration/StringFunctionsRegistration.cpp:35
+trim/ltrim/rpad/right/from_base64 → registerFunction
+regexp_extract/replace/like → 向量函数  // :36 :71 :77</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e7">被依赖/创建于 <a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a></dd>
+<dd data-edge="e10">依赖/创建 <a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a> <span class="lbl">“简单函数”</span></dd>
+<dd data-edge="e11">依赖/创建 <a href="#c-n4" data-node="registerStatefulVectorFunction «函数»">registerStatefulVectorFunction «函数»</a> <span class="lbl">“regexp/replace/like”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">
+<header><span class="tag">接口 «模板»</span><span class="where">面板 A</span></header>
+<h4>registerFunction&lt;Func,TRet,TArgs…&gt;</h4>
+<pre>// functions/Registerer.h:44
+overwrite = true 默认覆盖同名同签名  // :46
+→ exec::registerSimpleFunction</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e8">被依赖/创建于 <a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a> <span class="lbl">“调用”</span></dd>
+<dd data-edge="e10">被依赖/创建于 <a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a> <span class="lbl">“简单函数”</span></dd>
+<dd data-edge="e12">依赖/创建 <a href="#c-n6" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“写入”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="registerStatefulVectorFunction «函数»">
+<header><span class="tag">接口 «函数»</span><span class="where">面板 A</span></header>
+<h4>registerStatefulVectorFunction</h4>
+<pre>// expression/VectorFunction.h:270
+(name, signatures, factory, metadata, overwrite=true)
+→ vectorFunctionFactories()  // :247</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e11">被依赖/创建于 <a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a> <span class="lbl">“regexp/replace/like”</span></dd>
+<dd data-edge="e13">依赖/创建 <a href="#c-n7" data-node="VectorFunctionMap «注册表»">VectorFunctionMap «注册表»</a> <span class="lbl">“写入”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="RecordClock">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>RecordClock</h4>
+<pre>// functions/flinksql/RecordClock.h:38
++ refresh() «static»   + current() «static»  // :50
+- thread_local State  // :71</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e9">被依赖/创建于 <a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a> <span class="lbl">“current()”</span></dd>
+<dd data-edge="e14">被依赖/创建于 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a> <span class="lbl">“每条记录 refresh()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="SimpleFunctionRegistry">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SimpleFunctionRegistry</h4>
+<pre>// expression/SimpleFunctionRegistry.h:73
+- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;  //
+    :175
++ registerFunction(aliases, constraints, overwrite)
++ resolveFunction(name, argTypes)   // :153</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e12">被依赖/创建于 <a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a> <span class="lbl">“写入”</span></dd>
+<dd data-edge="e15">被依赖/创建于 <a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a> <span class="lbl">“第 3 步 resolveFunction”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="VectorFunctionMap «注册表»">
+<header><span class="tag">类 «注册表»</span><span class="where">面板 A</span></header>
+<h4>VectorFunctionMap</h4>
+<pre>// expression/VectorFunction.h:237
+VectorFunctionEntry{signatures, factory, metadata}
+registerStatefulVectorFunction 实现  //
+    VectorFunction.cpp:157</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e13">被依赖/创建于 <a href="#c-n4" data-node="registerStatefulVectorFunction «函数»">registerStatefulVectorFunction «函数»</a> <span class="lbl">“写入”</span></dd>
+<dd data-edge="e16">被依赖/创建于 <a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n16" data-node="ExprCompiler «解析顺序»">
+<header><span class="tag">类 «解析顺序»</span><span class="where">面板 A</span></header>
+<h4>ExprCompiler</h4>
+<pre>// expression/ExprCompiler.cpp:416
+    compileRewrittenExpression:369
+1 specialForm   2 向量函数 getVectorFunction  // :421
+3 简单函数 resolveFunction   // :435</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e15">依赖/创建 <a href="#c-n6" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“第 3 步 resolveFunction”</span></dd>
+<dd data-edge="e16">依赖/创建 <a href="#c-n7" data-node="VectorFunctionMap «注册表»">VectorFunctionMap «注册表»</a></dd>
+<dd data-edge="e46">被依赖/创建于 <a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a> <span class="lbl">“按 functionName 解析”</span></dd>
+</dl>
+</article>
+<h3 class="group">B. velox experimental/stateful（GFV 增项）：状态算子链 PlanNode → Operator → Task</h3>
+<article class="cls" id="c-n15" data-node="StatefulTask «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulTask</h4>
+<pre>: exec::Task   // experimental/stateful/
+    StatefulTask.h:33
+- operatorChain_ : unique_ptr&lt;StatefulOperator&gt;   //
+    :117</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e5">持有 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a> <span class="lbl">“operatorChain_ 1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e37">被依赖/创建于 <a href="#c-n41" data-node="StatefulQueryExecutor «C++»">StatefulQueryExecutor «C++»</a> <span class="lbl">“StatefulTask::create()   // StatefulQueryExecutor.cc:61”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="StatefulPlanner «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulPlanner</h4>
+<pre>// experimental/stateful/StatefulPlanner.cpp
++ transform(planNode, …) →
+    unique_ptr&lt;StatefulOperator&gt;   // :506
++ transformStatefulOperators(planNode.targets())   //
+    :197
+// 按计划节点类型生成 velox 算子，再包装为 StatefulOperator</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e4">依赖/创建 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a> <span class="lbl">“transform() 创建   // :506”</span></dd>
+<dd data-edge="e47">被依赖/创建于 <a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a> <span class="lbl">“反序列化后由 planner 转换”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="StatefulOperator «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulOperator</h4>
+<pre>// experimental/stateful/StatefulOperator.h:40
+- operator_ : unique_ptr&lt;exec::Operator&gt;   // :178 包装
+    velox 算子
+- targets_ : vector&lt;unique_ptr&lt;StatefulOperator&gt;&gt;   //
+    :179 下游算子
++ initialize() / isFinished() /
+    addInput(StreamElementPtr)   // :51 :53 :59
++ advance() / finish() / close()   // :66 :74 :72
++ processWatermark(ts, idx) /
+    processWatermarkStatus(idle, idx)   // :76 :80
++ snapshotState() / restoreState() /
+    notifyCheckpointComplete()   // :100 :102 :104
+# pushOutput(StreamElementPtr)   // .cpp:134 →
+    RecordClock::refresh() .cpp:143</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n9" data-node="StatefulCalcOperator «stateful»">StatefulCalcOperator «stateful»</a></dd>
+<dd data-edge="e1">子类 <a href="#c-n10" data-node="StatefulSourceOperator «stateful»">StatefulSourceOperator «stateful»</a></dd>
+<dd data-edge="e2">子类 <a href="#c-n11" data-node="StatefulSinkOperator «stateful»">StatefulSinkOperator «stateful»</a></dd>
+<dd data-edge="e3">子类 <a href="#c-n12" data-node="StreamKeyedOperator «stateful»">StreamKeyedOperator «stateful»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e5">被持有于 <a href="#c-n15" data-node="StatefulTask «stateful»">StatefulTask «stateful»</a> <span class="lbl">“operatorChain_ 1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e4">被依赖/创建于 <a href="#c-n14" data-node="StatefulPlanner «stateful»">StatefulPlanner «stateful»</a> <span class="lbl">“transform() 创建   // :506”</span></dd>
+<dd data-edge="e14">依赖/创建 <a href="#c-n5" data-node="RecordClock">RecordClock</a> <span class="lbl">“每条记录 refresh()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="StatefulCalcOperator «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulCalcOperator</h4>
+<pre>: StatefulOperator   // experimental/stateful/
+    StatefulCalcOperator.h:39
+// 计算类计划节点（Filter/Project 等）对应的算子</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="StatefulSourceOperator «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulSourceOperator</h4>
+<pre>: StatefulOperator   // experimental/stateful/
+    StatefulSourceOperator.h:27</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">父类 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="StatefulSinkOperator «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StatefulSinkOperator</h4>
+<pre>: StatefulOperator   // experimental/stateful/
+    StatefulSinkOperator.h:30</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">父类 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="StreamKeyedOperator «stateful»">
+<header><span class="tag">类 «stateful»</span><span class="where">面板 B</span></header>
+<h4>StreamKeyedOperator</h4>
+<pre>: StatefulOperator   // experimental/stateful/
+    StreamKeyedOperator.h:26</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">父类 <a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n13" data-node="StatefulOperator 的其余派生算子（9 个）">
+<header><span class="tag">说明</span><span class="where">面板 B</span></header>
+<h4>StatefulOperator 的其余派生算子（9 个）</h4>
+<pre>StreamPartition   experimental/stateful/
+    StreamPartition.h:24
+StreamRecordTimestampInserter   同目录
+    StreamRecordTimestampInserter.h:30
+WatermarkAssigner   WatermarkAssigner.h:33
+    WatermarkSource   WatermarkSource.h:31
+StreamJoin   StreamJoin.h:27   WindowJoin
+    WindowJoin.h:31
+WindowAggregator   WindowAggregator.h:35
+    LocalWindowAggregator   LocalWindowAggregator.h:29
+GroupWindowAggregator   GroupWindowAggregator.h:34</pre>
+</article>
+<h3 class="group">C. gluten-flink（repos/gluten，分支 main）：表达式/类型/计划转换</h3>
+<article class="cls" id="c-n17" data-node="StreamExecCalc">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>StreamExecCalc</h4>
+<pre>// planner/…/exec/stream/StreamExecCalc.java:117
++ translateToPlanInternal(planner, config)
+→ FilterNode / ProjectNode   // :132 :139
+→ StatefulPlanNode + GlutenOneInputOperator  // :149</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e17">依赖/创建 <a href="#c-n19" data-node="LogicalTypeConverter">LogicalTypeConverter</a> <span class="lbl">“toVLType”</span></dd>
+<dd data-edge="e18">依赖/创建 <a href="#c-n18" data-node="RexNodeConverter">RexNodeConverter</a></dd>
+<dd data-edge="e19">依赖/创建 <a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a></dd>
+<dd data-edge="e40">依赖/创建 <a href="#c-n32" data-node="ProjectNode">ProjectNode</a> <span class="lbl">“new ProjectNode/FilterNode”</span></dd>
+<dd data-edge="e41">依赖/创建 <a href="#c-n33" data-node="FilterNode">FilterNode</a></dd>
+<dd data-edge="e42">依赖/创建 <a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n18" data-node="RexNodeConverter">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>RexNodeConverter</h4>
+<pre>// planner/…/rexnode/RexNodeConverter.java:169
++ toTypedExpr(RexNode, ctx) : TypedExpr
++ toType(RelDataType) : Type   // :210
++ toVariant(RexLiteral)   // :287</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e18">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></dd>
+<dd data-edge="e21">依赖/创建 <a href="#c-n21" data-node="RexCallConverterFactory «静态表»">RexCallConverterFactory «静态表»</a> <span class="lbl">“getConverter”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="LogicalTypeConverter">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>LogicalTypeConverter</h4>
+<pre>// runtime/…/util/LogicalTypeConverter.java:133
++ toVLType(LogicalType) : Type   // 精确类匹配 :52
+表外类型抛 Unsupported logical type  // :136</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e17">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a> <span class="lbl">“toVLType”</span></dd>
+<dd data-edge="e39">依赖/创建 <a href="#c-n30" data-node="Type «abstract»">Type «abstract»</a> <span class="lbl">“产出 Type”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="GlutenOneInputOperator">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>GlutenOneInputOperator</h4>
+<pre>// runtime/…/operators/GlutenOneInputOperator.java:53
+- glutenPlan : StatefulPlanNode
++ open() → new Query(mockInput, …)   // :143
++ session.queryOps().execute(query)   // :147</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e19">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></dd>
+<dd data-edge="e20">依赖/创建 <a href="#c-n22" data-node="VeloxQueryConfig «静态»">VeloxQueryConfig «静态»</a> <span class="lbl">“组装 Query 配置”</span></dd>
+<dd data-edge="e43">依赖/创建 <a href="#c-n31" data-node="Query">Query</a> <span class="lbl">“new Query”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n21" data-node="RexCallConverterFactory «静态表»">
+<header><span class="tag">类 «静态表»</span><span class="where">面板 C</span></header>
+<h4>RexCallConverterFactory</h4>
+<pre>// rexnode/functions/RexCallConverterFactory.java:39
+- converters : Map&lt;String, List&lt;Builder&gt;&gt;  68 项
++ getConverter(RexCall, ctx)   // :207 恰好一个合适</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e21">被依赖/创建于 <a href="#c-n18" data-node="RexNodeConverter">RexNodeConverter</a> <span class="lbl">“getConverter”</span></dd>
+<dd data-edge="e22">依赖/创建 <a href="#c-n23" data-node="RexCallConverter «interface»">RexCallConverter «interface»</a> <span class="lbl">“返回”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="VeloxQueryConfig «静态»">
+<header><span class="tag">类 «静态»</span><span class="where">面板 C</span></header>
+<h4>VeloxQueryConfig</h4>
+<pre>// runtime/…/config/VeloxQueryConfig.java:38
++ getConfig(RuntimeContext) : Config
+adjust_timestamp_to_session_timezone=true  // :44
+session_timezone ← LOCAL_TIME_ZONE  // :51</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e20">被依赖/创建于 <a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a> <span class="lbl">“组装 Query 配置”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="RexCallConverter «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 C</span></header>
+<h4>RexCallConverter</h4>
+<pre>// rexnode/functions/RexCallConverter.java:26
++ isSuitable(call, ctx) : ValidationResult
++ toTypedExpr(call, ctx) : TypedExpr</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e23">子类 <a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e22">被依赖/创建于 <a href="#c-n21" data-node="RexCallConverterFactory «静态表»">RexCallConverterFactory «静态表»</a> <span class="lbl">“返回”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="BaseRexCallConverter «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 C</span></header>
+<h4>BaseRexCallConverter</h4>
+<pre>// rexnode/functions/BaseRexCallConverters.java:37
+# functionName : String
++ getParams()   + getResultType()
++ isSuitable() 默认 success</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e23">父类 <a href="#c-n23" data-node="RexCallConverter «interface»">RexCallConverter «interface»</a></dd>
+<dd data-edge="e24">子类 <a href="#c-n25" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a></dd>
+<dd data-edge="e25">子类 <a href="#c-n26" data-node="IntervalCompareRexCallConverter">IntervalCompareRexCallConverter</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="DefaultRexCallConverter">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>DefaultRexCallConverter</h4>
+<pre>// BaseRexCallConverters.java:68
++ toTypedExpr() → new CallTypedExpr(…)  // :90
+REPLACE→replace :200   NOT→not :154</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e24">父类 <a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e38">依赖/创建 <a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a> <span class="lbl">“new CallTypedExpr”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="IntervalCompareRexCallConverter">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>IntervalCompareRexCallConverter</h4>
+<pre>// rexnode/functions/
+    IntervalCompareRexCallConverter.java:40
++ isSuitable() 按区间操作数类型筛选  // :47</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e25">父类 <a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="TaskManagerRunner «Flink 覆盖类»">
+<header><span class="tag">类 «Flink 覆盖类»</span><span class="where">面板 C</span></header>
+<h4>TaskManagerRunner</h4>
+<pre>// runtime/…/taskexecutor/TaskManagerRunner.java:511
++ runTaskManagerProcessSecurely(conf)
+  Velox4j.configure(Preset.KEY, FLINK)
+  Velox4j.initialize()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e44">依赖/创建 <a href="#c-n37" data-node="initForFlink() «C++»">initForFlink() «C++»</a> <span class="lbl">“Preset.FLINK”</span></dd>
+</dl>
+</article>
+<h3 class="group">D. velox4j（repos/velox4j，分支 gluten-20260829）：Java 镜像与 C++ 桥接</h3>
+<article class="cls" id="c-n28" data-node="ISerializable «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>ISerializable</h4>
+<pre>// java/…/serializable/ISerializable.java:25
+Java 镜像基类，可 JSON 序列化</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e26">子类 <a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></dd>
+<dd data-edge="e27">子类 <a href="#c-n30" data-node="Type «abstract»">Type «abstract»</a></dd>
+<dd data-edge="e28">子类 <a href="#c-n31" data-node="Query">Query</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="PlanNode «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>PlanNode</h4>
+<pre>// java/…/plan/PlanNode.java:27
+# id : String
++ getSources() : List&lt;PlanNode&gt; «abstract»  // :41</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e26">父类 <a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></dd>
+<dd data-edge="e29">子类 <a href="#c-n32" data-node="ProjectNode">ProjectNode</a></dd>
+<dd data-edge="e30">子类 <a href="#c-n33" data-node="FilterNode">FilterNode</a></dd>
+<dd data-edge="e31">子类 <a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n30" data-node="Type «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>Type</h4>
+<pre>// java/…/type/Type.java:21
+velox Type 的 Java 镜像（RowType 等）</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e27">父类 <a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e39">被依赖/创建于 <a href="#c-n19" data-node="LogicalTypeConverter">LogicalTypeConverter</a> <span class="lbl">“产出 Type”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n31" data-node="Query">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>Query</h4>
+<pre>// java/…/query/Query.java:28
+- plan : PlanNode   // :29
+- queryConfig : Config   - connectorConfig</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e28">父类 <a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e43">被依赖/创建于 <a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a> <span class="lbl">“new Query”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="ProjectNode">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ProjectNode</h4>
+<pre>// java/…/plan/ProjectNode.java:28
+- names : List&lt;String&gt;   // :30
+- projections : List&lt;TypedExpr&gt;   // :31</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e29">父类 <a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e32">持有 <a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a> <span class="lbl">“projections 1..*”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e40">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a> <span class="lbl">“new ProjectNode/FilterNode”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n33" data-node="FilterNode">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>FilterNode</h4>
+<pre>// java/…/plan/FilterNode.java:28
+- filter : TypedExpr   // :30</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e30">父类 <a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e33">持有 <a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e41">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n34" data-node="StatefulPlanNode">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>StatefulPlanNode</h4>
+<pre>// java/…/plan/StatefulPlanNode.java:26
+- node : PlanNode（组合）  // :27
+- targets : List&lt;StatefulPlanNode&gt;</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e31">父类 <a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e42">被依赖/创建于 <a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></dd>
+<dd data-edge="e47">依赖/创建 <a href="#c-n14" data-node="StatefulPlanner «stateful»">StatefulPlanner «stateful»</a> <span class="lbl">“反序列化后由 planner 转换”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n35" data-node="TypedExpr «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>TypedExpr</h4>
+<pre>// java/…/expression/TypedExpr.java:27
+# returnType : Type   # inputs : List&lt;TypedExpr&gt;
++ getReturnType()   // :37</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e34">子类 <a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e32">被持有于 <a href="#c-n32" data-node="ProjectNode">ProjectNode</a> <span class="lbl">“projections 1..*”</span></dd>
+<dd data-edge="e33">被持有于 <a href="#c-n33" data-node="FilterNode">FilterNode</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n36" data-node="ISerializableRegistry">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ISerializableRegistry</h4>
+<pre>// java/…/serializable/ISerializableRegistry.java:98
++ registerAll() «static»   // :104
+- NAME_REGISTRY key(&quot;name&quot;)   // :99</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e35">依赖/创建 <a href="#c-n39" data-node="Serde">Serde</a> <span class="lbl">“registerBaseClass”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n37" data-node="initForFlink() «C++»">
+<header><span class="tag">类 «C++»</span><span class="where">面板 D</span></header>
+<h4>initForFlink()</h4>
+<pre>// cpp/…/init/Init.cc:224
+initForSpark()   // :232
+functions::flinksql::registerFunctions()   // :233
+stateful SerDe 注册   // :211-221</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e44">被依赖/创建于 <a href="#c-n27" data-node="TaskManagerRunner «Flink 覆盖类»">TaskManagerRunner «Flink 覆盖类»</a> <span class="lbl">“Preset.FLINK”</span></dd>
+<dd data-edge="e45">依赖/创建 <a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a> <span class="lbl">“registerFunctions()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n38" data-node="CallTypedExpr">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>CallTypedExpr</h4>
+<pre>// java/…/expression/CallTypedExpr.java:27
+- functionName : String   // :28
+JSON 字段：type / inputs / functionName</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e34">父类 <a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e38">被依赖/创建于 <a href="#c-n25" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a> <span class="lbl">“new CallTypedExpr”</span></dd>
+<dd data-edge="e46">依赖/创建 <a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a> <span class="lbl">“按 functionName 解析”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n39" data-node="Serde">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>Serde</h4>
+<pre>// java/…/serde/Serde.java:71
++ toJson(NativeBean) : String
++ fromJson(json, type)   // :95</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e35">被依赖/创建于 <a href="#c-n36" data-node="ISerializableRegistry">ISerializableRegistry</a> <span class="lbl">“registerBaseClass”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n40" data-node="JniWrapper::createQueryExecutor «C++»">
+<header><span class="tag">类 «C++»</span><span class="where">面板 D</span></header>
+<h4>JniWrapper::createQueryExecutor</h4>
+<pre>// cpp/…/jni/JniWrapper.cc:117
+ISerializable::deserialize&lt;Query&gt;   // :125
+→ StatefulQueryExecutor   // :129</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e36">依赖/创建 <a href="#c-n41" data-node="StatefulQueryExecutor «C++»">StatefulQueryExecutor «C++»</a> <span class="lbl">“stateful 模式创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n41" data-node="StatefulQueryExecutor «C++»">
+<header><span class="tag">类 «C++»</span><span class="where">面板 D</span></header>
+<h4>StatefulQueryExecutor</h4>
+<pre>// cpp/…/query/StatefulQueryExecutor.cc:242
+有状态执行器，产出 StatefulSerialTask</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e36">被依赖/创建于 <a href="#c-n40" data-node="JniWrapper::createQueryExecutor «C++»">JniWrapper::createQueryExecutor «C++»</a> <span class="lbl">“stateful 模式创建”</span></dd>
+<dd data-edge="e37">依赖/创建 <a href="#c-n15" data-node="StatefulTask «stateful»">StatefulTask «stateful»</a> <span class="lbl">“StatefulTask::create()   // StatefulQueryExecutor.cc:61”</span></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">48 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td><a href="#c-n9" data-node="StatefulCalcOperator «stateful»">StatefulCalcOperator «stateful»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td><a href="#c-n10" data-node="StatefulSourceOperator «stateful»">StatefulSourceOperator «stateful»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td><a href="#c-n11" data-node="StatefulSinkOperator «stateful»">StatefulSinkOperator «stateful»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td><a href="#c-n12" data-node="StreamKeyedOperator «stateful»">StreamKeyedOperator «stateful»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n14" data-node="StatefulPlanner «stateful»">StatefulPlanner «stateful»</a></td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td>transform() 创建   // :506</td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n15" data-node="StatefulTask «stateful»">StatefulTask «stateful»</a></td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td>operatorChain_ 1</td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a></td><td><a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a></td><td>register&lt;族&gt;Functions</td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a></td><td><a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a></td><td><a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a></td><td>调用</td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="Arithmetic/Logical/Hash/Json/Temporal 注册 «族»">Arithmetic/Logical/Hash/Json/Temporal 注册 «族»</a></td><td><a href="#c-n5" data-node="RecordClock">RecordClock</a></td><td>current()</td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a></td><td><a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a></td><td>简单函数</td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n2" data-node="StringFunctionsRegistration «族»">StringFunctionsRegistration «族»</a></td><td><a href="#c-n4" data-node="registerStatefulVectorFunction «函数»">registerStatefulVectorFunction «函数»</a></td><td>regexp/replace/like</td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n3" data-node="registerFunction&lt;Func,TRet,TArgs…&gt; «模板»">registerFunction&lt;Func,TRet,TArgs…&gt; «模板»</a></td><td><a href="#c-n6" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td>写入</td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n4" data-node="registerStatefulVectorFunction «函数»">registerStatefulVectorFunction «函数»</a></td><td><a href="#c-n7" data-node="VectorFunctionMap «注册表»">VectorFunctionMap «注册表»</a></td><td>写入</td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n8" data-node="StatefulOperator «stateful»">StatefulOperator «stateful»</a></td><td><a href="#c-n5" data-node="RecordClock">RecordClock</a></td><td>每条记录 refresh()</td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a></td><td><a href="#c-n6" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td>第 3 步 resolveFunction</td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a></td><td><a href="#c-n7" data-node="VectorFunctionMap «注册表»">VectorFunctionMap «注册表»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n19" data-node="LogicalTypeConverter">LogicalTypeConverter</a></td><td>toVLType</td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n18" data-node="RexNodeConverter">RexNodeConverter</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a></td><td><a href="#c-n22" data-node="VeloxQueryConfig «静态»">VeloxQueryConfig «静态»</a></td><td>组装 Query 配置</td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n18" data-node="RexNodeConverter">RexNodeConverter</a></td><td><a href="#c-n21" data-node="RexCallConverterFactory «静态表»">RexCallConverterFactory «静态表»</a></td><td>getConverter</td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n21" data-node="RexCallConverterFactory «静态表»">RexCallConverterFactory «静态表»</a></td><td><a href="#c-n23" data-node="RexCallConverter «interface»">RexCallConverter «interface»</a></td><td>返回</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n23" data-node="RexCallConverter «interface»">RexCallConverter «interface»</a></td><td><a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></td><td><a href="#c-n25" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="BaseRexCallConverter «abstract»">BaseRexCallConverter «abstract»</a></td><td><a href="#c-n26" data-node="IntervalCompareRexCallConverter">IntervalCompareRexCallConverter</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></td><td><a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e27"><td>28</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></td><td><a href="#c-n30" data-node="Type «abstract»">Type «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e28"><td>29</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="ISerializable «abstract»">ISerializable «abstract»</a></td><td><a href="#c-n31" data-node="Query">Query</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e29"><td>30</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></td><td><a href="#c-n32" data-node="ProjectNode">ProjectNode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e30"><td>31</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></td><td><a href="#c-n33" data-node="FilterNode">FilterNode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e31"><td>32</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n29" data-node="PlanNode «abstract»">PlanNode «abstract»</a></td><td><a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e32"><td>33</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n32" data-node="ProjectNode">ProjectNode</a></td><td><a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a></td><td>projections 1..*</td></tr>
+<tr class="edge-row" data-edge="e33"><td>34</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n33" data-node="FilterNode">FilterNode</a></td><td><a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e34"><td>35</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n35" data-node="TypedExpr «abstract»">TypedExpr «abstract»</a></td><td><a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e35"><td>36</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n36" data-node="ISerializableRegistry">ISerializableRegistry</a></td><td><a href="#c-n39" data-node="Serde">Serde</a></td><td>registerBaseClass</td></tr>
+<tr class="edge-row" data-edge="e36"><td>37</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n40" data-node="JniWrapper::createQueryExecutor «C++»">JniWrapper::createQueryExecutor «C++»</a></td><td><a href="#c-n41" data-node="StatefulQueryExecutor «C++»">StatefulQueryExecutor «C++»</a></td><td>stateful 模式创建</td></tr>
+<tr class="edge-row" data-edge="e37"><td>38</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n41" data-node="StatefulQueryExecutor «C++»">StatefulQueryExecutor «C++»</a></td><td><a href="#c-n15" data-node="StatefulTask «stateful»">StatefulTask «stateful»</a></td><td>StatefulTask::create()   // StatefulQueryExecutor.cc:61</td></tr>
+<tr class="edge-row" data-edge="e38"><td>39</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n25" data-node="DefaultRexCallConverter">DefaultRexCallConverter</a></td><td><a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a></td><td>new CallTypedExpr</td></tr>
+<tr class="edge-row" data-edge="e39"><td>40</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n19" data-node="LogicalTypeConverter">LogicalTypeConverter</a></td><td><a href="#c-n30" data-node="Type «abstract»">Type «abstract»</a></td><td>产出 Type</td></tr>
+<tr class="edge-row" data-edge="e40"><td>41</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n32" data-node="ProjectNode">ProjectNode</a></td><td>new ProjectNode/FilterNode</td></tr>
+<tr class="edge-row" data-edge="e41"><td>42</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n33" data-node="FilterNode">FilterNode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e42"><td>43</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="StreamExecCalc">StreamExecCalc</a></td><td><a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e43"><td>44</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="GlutenOneInputOperator">GlutenOneInputOperator</a></td><td><a href="#c-n31" data-node="Query">Query</a></td><td>new Query</td></tr>
+<tr class="edge-row" data-edge="e44"><td>45</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n27" data-node="TaskManagerRunner «Flink 覆盖类»">TaskManagerRunner «Flink 覆盖类»</a></td><td><a href="#c-n37" data-node="initForFlink() «C++»">initForFlink() «C++»</a></td><td>Preset.FLINK</td></tr>
+<tr class="edge-row" data-edge="e45"><td>46</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n37" data-node="initForFlink() «C++»">initForFlink() «C++»</a></td><td><a href="#c-n0" data-node="RegistrationFunctions «入口»">RegistrationFunctions «入口»</a></td><td>registerFunctions()</td></tr>
+<tr class="edge-row" data-edge="e46"><td>47</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n38" data-node="CallTypedExpr">CallTypedExpr</a></td><td><a href="#c-n16" data-node="ExprCompiler «解析顺序»">ExprCompiler «解析顺序»</a></td><td>按 functionName 解析</td></tr>
+<tr class="edge-row" data-edge="e47"><td>48</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n34" data-node="StatefulPlanNode">StatefulPlanNode</a></td><td><a href="#c-n14" data-node="StatefulPlanner «stateful»">StatefulPlanner «stateful»</a></td><td>反序列化后由 planner 转换</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 4771.5, "H": 1928, "panels": [{"name": "A", "letter": "A", "title": "A. velox（repos/velox，分支 gluten-20260829）：functions/flinksql 注册结构与函数族", "rect": [26, 92, 1292, 897]}, {"name": "S", "letter": "B", "title": "B. velox experimental/stateful（GFV 增项）：状态算子链 PlanNode → Operator → Task", "rect": [26, 1019, 2050.5, 867]}, {"name": "B", "letter": "C", "title": "C. gluten-flink（repos/gluten，分支 main）：表达式/类型/计划转换", "rect": [2116.5, 92, 1284, 1182]}, {"name": "C", "letter": "D", "title": "D. velox4j（repos/velox4j，分支 gluten-20260829）：Java 镜像与 C++ 桥接", "rect": [3440.5, 92, 1305, 929]}], "nodes": [{"id": "n0", "name": "RegistrationFunctions «入口»", "title": "RegistrationFunctions", "st": ["入口"], "kind": "class", "panel": "A", "lines": ["+ registerFunctions(prefix = \"\")   // registration/", "    RegistrationFunctions.cpp:20", "+ registerArithmeticFunctions(prefix)   // :25", "+ registerStringFunctions(prefix)  … 共 7 族", "«caller» velox4j Init.cc:233"], "x": 70, "y": 152, "w": 396, "h": 121}, {"id": "n1", "name": "Arithmetic/Logical/Hash/Json/Temporal 注册 «族»", "title": "Arithmetic/Logical/Hash/Json/Temporal 注册", "st": ["族"], "kind": "class", "panel": "A", "lines": ["// registration/*Registration.cpp", "abs ifnull md5 json_value is_true to_date …", "全部经 registerFunction 注册（简单函数）", "时间函数族读取 RecordClock.current()"], "x": 70, "y": 337, "w": 393, "h": 104}, {"id": "n2", "name": "StringFunctionsRegistration «族»", "title": "StringFunctionsRegistration", "st": ["族"], "kind": "class", "panel": "A", "lines": ["// registration/StringFunctionsRegistration.cpp:35", "trim/ltrim/rpad/right/from_base64 → registerFunction", "regexp_extract/replace/like → 向量函数  // :36 :71 :77"], "x": 489, "y": 337, "w": 407, "h": 87}, {"id": "n3", "name": "registerFunction<Func,TRet,TArgs…> «模板»", "title": "registerFunction<Func,TRet,TArgs…>", "st": ["模板"], "kind": "iface", "panel": "A", "lines": ["// functions/Registerer.h:44", "overwrite = true 默认覆盖同名同签名  // :46", "→ exec::registerSimpleFunction"], "x": 70, "y": 505, "w": 346, "h": 87}, {"id": "n4", "name": "registerStatefulVectorFunction «函数»", "title": "registerStatefulVectorFunction", "st": ["函数"], "kind": "iface", "panel": "A", "lines": ["// expression/VectorFunction.h:270", "(name, signatures, factory, metadata, overwrite=true)", "→ vectorFunctionFactories()  // :247"], "x": 442, "y": 505, "w": 410, "h": 87}, {"id": "n5", "name": "RecordClock", "title": "RecordClock", "st": [], "kind": "class", "panel": "A", "lines": ["// functions/flinksql/RecordClock.h:38", "+ refresh() «static»   + current() «static»  // :50", "- thread_local State  // :71"], "x": 878, "y": 505, "w": 396, "h": 87}, {"id": "n6", "name": "SimpleFunctionRegistry", "title": "SimpleFunctionRegistry", "st": [], "kind": "class", "panel": "A", "lines": ["// expression/SimpleFunctionRegistry.h:73", "- registeredFunctions_ : Synchronized<FunctionMap>  //", "    :175", "+ registerFunction(aliases, constraints, overwrite)", "+ resolveFunction(name, argTypes)   // :153"], "x": 70, "y": 656, "w": 418, "h": 121}, {"id": "n7", "name": "VectorFunctionMap «注册表»", "title": "VectorFunctionMap", "st": ["注册表"], "kind": "class", "panel": "A", "lines": ["// expression/VectorFunction.h:237", "VectorFunctionEntry{signatures, factory, metadata}", "registerStatefulVectorFunction 实现  //", "    VectorFunction.cpp:157"], "x": 514, "y": 656, "w": 388, "h": 104}, {"id": "n8", "name": "StatefulOperator «stateful»", "title": "StatefulOperator", "st": ["stateful"], "kind": "class", "panel": "S", "lines": ["// experimental/stateful/StatefulOperator.h:40", "- operator_ : unique_ptr<exec::Operator>   // :178 包装", "    velox 算子", "- targets_ : vector<unique_ptr<StatefulOperator>>   //", "    :179 下游算子", "+ initialize() / isFinished() /", "    addInput(StreamElementPtr)   // :51 :53 :59", "+ advance() / finish() / close()   // :66 :74 :72", "+ processWatermark(ts, idx) /", "    processWatermarkStatus(idle, idx)   // :76 :80", "+ snapshotState() / restoreState() /", "    notifyCheckpointComplete()   // :100 :102 :104", "# pushOutput(StreamElementPtr)   // .cpp:134 →", "    RecordClock::refresh() .cpp:143"], "x": 70, "y": 1281, "w": 420, "h": 274}, {"id": "n9", "name": "StatefulCalcOperator «stateful»", "title": "StatefulCalcOperator", "st": ["stateful"], "kind": "class", "panel": "S", "lines": [": StatefulOperator   // experimental/stateful/", "    StatefulCalcOperator.h:39", "// 计算类计划节点（Filter/Project 等）对应的算子"], "x": 70, "y": 1619, "w": 359, "h": 87}, {"id": "n10", "name": "StatefulSourceOperator «stateful»", "title": "StatefulSourceOperator", "st": ["stateful"], "kind": "class", "panel": "S", "lines": [": StatefulOperator   // experimental/stateful/", "    StatefulSourceOperator.h:27"], "x": 455, "y": 1619, "w": 359, "h": 70}, {"id": "n11", "name": "StatefulSinkOperator «stateful»", "title": "StatefulSinkOperator", "st": ["stateful"], "kind": "class", "panel": "S", "lines": [": StatefulOperator   // experimental/stateful/", "    StatefulSinkOperator.h:30"], "x": 840, "y": 1619, "w": 359, "h": 70}, {"id": "n12", "name": "StreamKeyedOperator «stateful»", "title": "StreamKeyedOperator", "st": ["stateful"], "kind": "class", "panel": "S", "lines": [": StatefulOperator   // experimental/stateful/", "    StreamKeyedOperator.h:26"], "x": 1225, "y": 1619, "w": 359, "h": 70}, {"id": "n13", "name": "StatefulOperator 的其余派生算子（9 个）", "title": "StatefulOperator 的其余派生算子（9 个）", "st": [], "kind": "note", "panel": "S", "lines": ["StreamPartition   experimental/stateful/", "    StreamPartition.h:24", "StreamRecordTimestampInserter   同目录", "    StreamRecordTimestampInserter.h:30", "WatermarkAssigner   WatermarkAssigner.h:33", "    WatermarkSource   WatermarkSource.h:31", "StreamJoin   StreamJoin.h:27   WindowJoin", "    WindowJoin.h:31", "WindowAggregator   WindowAggregator.h:35", "    LocalWindowAggregator   LocalWindowAggregator.h:29", "GroupWindowAggregator   GroupWindowAggregator.h:34"], "x": 1614.5, "y": 1619, "w": 418, "h": 223}, {"id": "n14", "name": "StatefulPlanner «stateful»", "title": "StatefulPlanner", "st": ["stateful"], "kind": "class", "panel": "S", "lines": ["// experimental/stateful/StatefulPlanner.cpp", "+ transform(planNode, …) →", "    unique_ptr<StatefulOperator>   // :506", "+ transformStatefulOperators(planNode.targets())   //", "    :197", "// 按计划节点类型生成 velox 算子，再包装为 StatefulOperator"], "x": 499, "y": 1079, "w": 412, "h": 138}, {"id": "n15", "name": "StatefulTask «stateful»", "title": "StatefulTask", "st": ["stateful"], "kind": "class", "panel": "S", "lines": [": exec::Task   // experimental/stateful/", "    StatefulTask.h:33", "- operatorChain_ : unique_ptr<StatefulOperator>   //", "    :117"], "x": 70, "y": 1079, "w": 403, "h": 104}, {"id": "n16", "name": "ExprCompiler «解析顺序»", "title": "ExprCompiler", "st": ["解析顺序"], "kind": "class", "panel": "A", "lines": ["// expression/ExprCompiler.cpp:416", "    compileRewrittenExpression:369", "1 specialForm   2 向量函数 getVectorFunction  // :421", "3 简单函数 resolveFunction   // :435"], "x": 70, "y": 841, "w": 400, "h": 104}, {"id": "n17", "name": "StreamExecCalc", "title": "StreamExecCalc", "st": [], "kind": "class", "panel": "B", "lines": ["// planner/…/exec/stream/StreamExecCalc.java:117", "+ translateToPlanInternal(planner, config)", "→ FilterNode / ProjectNode   // :132 :139", "→ StatefulPlanNode + GlutenOneInputOperator  // :149"], "x": 2160.5, "y": 152, "w": 403, "h": 104}, {"id": "n18", "name": "RexNodeConverter", "title": "RexNodeConverter", "st": [], "kind": "class", "panel": "B", "lines": ["// planner/…/rexnode/RexNodeConverter.java:169", "+ toTypedExpr(RexNode, ctx) : TypedExpr", "+ toType(RelDataType) : Type   // :210", "+ toVariant(RexLiteral)   // :287"], "x": 2160.5, "y": 320, "w": 359, "h": 104}, {"id": "n19", "name": "LogicalTypeConverter", "title": "LogicalTypeConverter", "st": [], "kind": "class", "panel": "B", "lines": ["// runtime/…/util/LogicalTypeConverter.java:133", "+ toVLType(LogicalType) : Type   // 精确类匹配 :52", "表外类型抛 Unsupported logical type  // :136"], "x": 2545.5, "y": 320, "w": 375, "h": 87}, {"id": "n20", "name": "GlutenOneInputOperator", "title": "GlutenOneInputOperator", "st": [], "kind": "class", "panel": "B", "lines": ["// runtime/…/operators/GlutenOneInputOperator.java:53", "- glutenPlan : StatefulPlanNode", "+ open() → new Query(mockInput, …)   // :143", "+ session.queryOps().execute(query)   // :147"], "x": 2946.5, "y": 320, "w": 410, "h": 104}, {"id": "n21", "name": "RexCallConverterFactory «静态表»", "title": "RexCallConverterFactory", "st": ["静态表"], "kind": "class", "panel": "B", "lines": ["// rexnode/functions/RexCallConverterFactory.java:39", "- converters : Map<String, List<Builder>>  68 项", "+ getConverter(RexCall, ctx)   // :207 恰好一个合适"], "x": 2160.5, "y": 488, "w": 403, "h": 87}, {"id": "n22", "name": "VeloxQueryConfig «静态»", "title": "VeloxQueryConfig", "st": ["静态"], "kind": "class", "panel": "B", "lines": ["// runtime/…/config/VeloxQueryConfig.java:38", "+ getConfig(RuntimeContext) : Config", "adjust_timestamp_to_session_timezone=true  // :44", "session_timezone ← LOCAL_TIME_ZONE  // :51"], "x": 2589.5, "y": 488, "w": 381, "h": 104}, {"id": "n23", "name": "RexCallConverter «interface»", "title": "RexCallConverter", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["// rexnode/functions/RexCallConverter.java:26", "+ isSuitable(call, ctx) : ValidationResult", "+ toTypedExpr(call, ctx) : TypedExpr"], "x": 2178.5, "y": 656, "w": 352, "h": 87}, {"id": "n24", "name": "BaseRexCallConverter «abstract»", "title": "BaseRexCallConverter", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["// rexnode/functions/BaseRexCallConverters.java:37", "# functionName : String", "+ getParams()   + getResultType()", "+ isSuitable() 默认 success"], "x": 2160.5, "y": 807, "w": 388, "h": 104}, {"id": "n25", "name": "DefaultRexCallConverter", "title": "DefaultRexCallConverter", "st": [], "kind": "class", "panel": "B", "lines": ["// BaseRexCallConverters.java:68", "+ toTypedExpr() → new CallTypedExpr(…)  // :90", "REPLACE→replace :200   NOT→not :154"], "x": 2160.5, "y": 975, "w": 359, "h": 87}, {"id": "n26", "name": "IntervalCompareRexCallConverter", "title": "IntervalCompareRexCallConverter", "st": [], "kind": "class", "panel": "B", "lines": ["// rexnode/functions/", "    IntervalCompareRexCallConverter.java:40", "+ isSuitable() 按区间操作数类型筛选  // :47"], "x": 2545.5, "y": 975, "w": 337, "h": 87}, {"id": "n27", "name": "TaskManagerRunner «Flink 覆盖类»", "title": "TaskManagerRunner", "st": ["Flink 覆盖类"], "kind": "class", "panel": "B", "lines": ["// runtime/…/taskexecutor/TaskManagerRunner.java:511", "+ runTaskManagerProcessSecurely(conf)", "  Velox4j.configure(Preset.KEY, FLINK)", "  Velox4j.initialize()"], "x": 2160.5, "y": 1126, "w": 403, "h": 104}, {"id": "n28", "name": "ISerializable «abstract»", "title": "ISerializable", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["// java/…/serializable/ISerializable.java:25", "Java 镜像基类，可 JSON 序列化"], "x": 3854.8333333333335, "y": 152, "w": 345, "h": 70}, {"id": "n29", "name": "PlanNode «abstract»", "title": "PlanNode", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["// java/…/plan/PlanNode.java:27", "# id : String", "+ getSources() : List<PlanNode> «abstract»  // :41"], "x": 3484.5, "y": 286, "w": 388, "h": 87}, {"id": "n30", "name": "Type «abstract»", "title": "Type", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["// java/…/type/Type.java:21", "velox Type 的 Java 镜像（RowType 等）"], "x": 3898.5, "y": 286, "w": 277, "h": 70}, {"id": "n31", "name": "Query", "title": "Query", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/query/Query.java:28", "- plan : PlanNode   // :29", "- queryConfig : Config   - connectorConfig"], "x": 4201.5, "y": 286, "w": 330, "h": 87}, {"id": "n32", "name": "ProjectNode", "title": "ProjectNode", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/plan/ProjectNode.java:28", "- names : List<String>   // :30", "- projections : List<TypedExpr>   // :31"], "x": 3484.5, "y": 437, "w": 315, "h": 87}, {"id": "n33", "name": "FilterNode", "title": "FilterNode", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/plan/FilterNode.java:28", "- filter : TypedExpr   // :30"], "x": 3825.5, "y": 437, "w": 264, "h": 70}, {"id": "n34", "name": "StatefulPlanNode", "title": "StatefulPlanNode", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/plan/StatefulPlanNode.java:26", "- node : PlanNode（组合）  // :27", "- targets : List<StatefulPlanNode>"], "x": 4115.5, "y": 437, "w": 308, "h": 87}, {"id": "n35", "name": "TypedExpr «abstract»", "title": "TypedExpr", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["// java/…/expression/TypedExpr.java:27", "# returnType : Type   # inputs : List<TypedExpr>", "+ getReturnType()   // :37"], "x": 3484.5, "y": 588, "w": 374, "h": 87}, {"id": "n36", "name": "ISerializableRegistry", "title": "ISerializableRegistry", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/serializable/ISerializableRegistry.java:98", "+ registerAll() «static»   // :104", "- NAME_REGISTRY key(\"name\")   // :99"], "x": 3884.5, "y": 588, "w": 403, "h": 87}, {"id": "n37", "name": "initForFlink() «C++»", "title": "initForFlink()", "st": ["C++"], "kind": "class", "panel": "C", "lines": ["// cpp/…/init/Init.cc:224", "initForSpark()   // :232", "functions::flinksql::registerFunctions()   // :233", "stateful SerDe 注册   // :211-221"], "x": 4313.5, "y": 588, "w": 388, "h": 104}, {"id": "n38", "name": "CallTypedExpr", "title": "CallTypedExpr", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/expression/CallTypedExpr.java:27", "- functionName : String   // :28", "JSON 字段：type / inputs / functionName"], "x": 3484.5, "y": 756, "w": 330, "h": 87}, {"id": "n39", "name": "Serde", "title": "Serde", "st": [], "kind": "class", "panel": "C", "lines": ["// java/…/serde/Serde.java:71", "+ toJson(NativeBean) : String", "+ fromJson(json, type)   // :95"], "x": 3840.5, "y": 756, "w": 249, "h": 87}, {"id": "n40", "name": "JniWrapper::createQueryExecutor «C++»", "title": "JniWrapper::createQueryExecutor", "st": ["C++"], "kind": "class", "panel": "C", "lines": ["// cpp/…/jni/JniWrapper.cc:117", "ISerializable::deserialize<Query>   // :125", "→ StatefulQueryExecutor   // :129"], "x": 4115.5, "y": 756, "w": 337, "h": 87}, {"id": "n41", "name": "StatefulQueryExecutor «C++»", "title": "StatefulQueryExecutor", "st": ["C++"], "kind": "class", "panel": "C", "lines": ["// cpp/…/query/StatefulQueryExecutor.cc:242", "有状态执行器，产出 StatefulSerialTask"], "x": 3484.5, "y": 907, "w": 337, "h": 70}], "edges": [{"id": "e0", "kind": "inh", "src": "StatefulOperator «stateful»", "dst": "StatefulCalcOperator «stateful»", "label": ""}, {"id": "e1", "kind": "inh", "src": "StatefulOperator «stateful»", "dst": "StatefulSourceOperator «stateful»", "label": ""}, {"id": "e2", "kind": "inh", "src": "StatefulOperator «stateful»", "dst": "StatefulSinkOperator «stateful»", "label": ""}, {"id": "e3", "kind": "inh", "src": "StatefulOperator «stateful»", "dst": "StreamKeyedOperator «stateful»", "label": ""}, {"id": "e4", "kind": "dep", "src": "StatefulPlanner «stateful»", "dst": "StatefulOperator «stateful»", "label": "transform() 创建   // :506"}, {"id": "e5", "kind": "comp", "src": "StatefulTask «stateful»", "dst": "StatefulOperator «stateful»", "label": "operatorChain_ 1"}, {"id": "e6", "kind": "dep", "src": "RegistrationFunctions «入口»", "dst": "Arithmetic/Logical/Hash/Json/Temporal 注册 «族»", "label": "register<族>Functions"}, {"id": "e7", "kind": "dep", "src": "RegistrationFunctions «入口»", "dst": "StringFunctionsRegistration «族»", "label": ""}, {"id": "e8", "kind": "dep", "src": "Arithmetic/Logical/Hash/Json/Temporal 注册 «族»", "dst": "registerFunction<Func,TRet,TArgs…> «模板»", "label": "调用"}, {"id": "e9", "kind": "dep", "src": "Arithmetic/Logical/Hash/Json/Temporal 注册 «族»", "dst": "RecordClock", "label": "current()"}, {"id": "e10", "kind": "dep", "src": "StringFunctionsRegistration «族»", "dst": "registerFunction<Func,TRet,TArgs…> «模板»", "label": "简单函数"}, {"id": "e11", "kind": "dep", "src": "StringFunctionsRegistration «族»", "dst": "registerStatefulVectorFunction «函数»", "label": "regexp/replace/like"}, {"id": "e12", "kind": "dep", "src": "registerFunction<Func,TRet,TArgs…> «模板»", "dst": "SimpleFunctionRegistry", "label": "写入"}, {"id": "e13", "kind": "dep", "src": "registerStatefulVectorFunction «函数»", "dst": "VectorFunctionMap «注册表»", "label": "写入"}, {"id": "e14", "kind": "dep", "src": "StatefulOperator «stateful»", "dst": "RecordClock", "label": "每条记录 refresh()"}, {"id": "e15", "kind": "dep", "src": "ExprCompiler «解析顺序»", "dst": "SimpleFunctionRegistry", "label": "第 3 步 resolveFunction"}, {"id": "e16", "kind": "dep", "src": "ExprCompiler «解析顺序»", "dst": "VectorFunctionMap «注册表»", "label": ""}, {"id": "e17", "kind": "dep", "src": "StreamExecCalc", "dst": "LogicalTypeConverter", "label": "toVLType"}, {"id": "e18", "kind": "dep", "src": "StreamExecCalc", "dst": "RexNodeConverter", "label": ""}, {"id": "e19", "kind": "dep", "src": "StreamExecCalc", "dst": "GlutenOneInputOperator", "label": ""}, {"id": "e20", "kind": "dep", "src": "GlutenOneInputOperator", "dst": "VeloxQueryConfig «静态»", "label": "组装 Query 配置"}, {"id": "e21", "kind": "dep", "src": "RexNodeConverter", "dst": "RexCallConverterFactory «静态表»", "label": "getConverter"}, {"id": "e22", "kind": "dep", "src": "RexCallConverterFactory «静态表»", "dst": "RexCallConverter «interface»", "label": "返回"}, {"id": "e23", "kind": "inh", "src": "RexCallConverter «interface»", "dst": "BaseRexCallConverter «abstract»", "label": ""}, {"id": "e24", "kind": "inh", "src": "BaseRexCallConverter «abstract»", "dst": "DefaultRexCallConverter", "label": ""}, {"id": "e25", "kind": "inh", "src": "BaseRexCallConverter «abstract»", "dst": "IntervalCompareRexCallConverter", "label": ""}, {"id": "e26", "kind": "inh", "src": "ISerializable «abstract»", "dst": "PlanNode «abstract»", "label": ""}, {"id": "e27", "kind": "inh", "src": "ISerializable «abstract»", "dst": "Type «abstract»", "label": ""}, {"id": "e28", "kind": "inh", "src": "ISerializable «abstract»", "dst": "Query", "label": ""}, {"id": "e29", "kind": "inh", "src": "PlanNode «abstract»", "dst": "ProjectNode", "label": ""}, {"id": "e30", "kind": "inh", "src": "PlanNode «abstract»", "dst": "FilterNode", "label": ""}, {"id": "e31", "kind": "inh", "src": "PlanNode «abstract»", "dst": "StatefulPlanNode", "label": ""}, {"id": "e32", "kind": "comp", "src": "ProjectNode", "dst": "TypedExpr «abstract»", "label": "projections 1..*"}, {"id": "e33", "kind": "comp", "src": "FilterNode", "dst": "TypedExpr «abstract»", "label": ""}, {"id": "e34", "kind": "inh", "src": "TypedExpr «abstract»", "dst": "CallTypedExpr", "label": ""}, {"id": "e35", "kind": "dep", "src": "ISerializableRegistry", "dst": "Serde", "label": "registerBaseClass"}, {"id": "e36", "kind": "dep", "src": "JniWrapper::createQueryExecutor «C++»", "dst": "StatefulQueryExecutor «C++»", "label": "stateful 模式创建"}, {"id": "e37", "kind": "dep", "src": "StatefulQueryExecutor «C++»", "dst": "StatefulTask «stateful»", "label": "StatefulTask::create()   // StatefulQueryExecutor.cc:61"}, {"id": "e38", "kind": "dep", "src": "DefaultRexCallConverter", "dst": "CallTypedExpr", "label": "new CallTypedExpr"}, {"id": "e39", "kind": "dep", "src": "LogicalTypeConverter", "dst": "Type «abstract»", "label": "产出 Type"}, {"id": "e40", "kind": "dep", "src": "StreamExecCalc", "dst": "ProjectNode", "label": "new ProjectNode/FilterNode"}, {"id": "e41", "kind": "dep", "src": "StreamExecCalc", "dst": "FilterNode", "label": ""}, {"id": "e42", "kind": "dep", "src": "StreamExecCalc", "dst": "StatefulPlanNode", "label": ""}, {"id": "e43", "kind": "dep", "src": "GlutenOneInputOperator", "dst": "Query", "label": "new Query"}, {"id": "e44", "kind": "dep", "src": "TaskManagerRunner «Flink 覆盖类»", "dst": "initForFlink() «C++»", "label": "Preset.FLINK"}, {"id": "e45", "kind": "dep", "src": "initForFlink() «C++»", "dst": "RegistrationFunctions «入口»", "label": "registerFunctions()"}, {"id": "e46", "kind": "dep", "src": "CallTypedExpr", "dst": "ExprCompiler «解析顺序»", "label": "按 functionName 解析"}, {"id": "e47", "kind": "dep", "src": "StatefulPlanNode", "dst": "StatefulPlanner «stateful»", "label": "反序列化后由 planner 转换"}], "title": "第10章 上游基线与 GFV 增项边界 类图", "subtitle": "源码锚点：repos/velox functions/flinksql、repos/velox4j、repos/gluten gluten-flink（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

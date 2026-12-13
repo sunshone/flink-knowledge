@@ -1,0 +1,1737 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第9章 连接器、文件格式与序列化 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第9章 连接器、文件格式与序列化 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/connectors/、velox/dwio/、velox/serializers/、velox/row/（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch09-connectors-formats-serde.md">ch09-connectors-formats-serde.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="5481" height="2288" viewBox="0 0 5481 2288" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="5481" height="2288" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="3182" height="361" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 连接器抽象（connectors/Connector.h）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="26" y="483" width="2675" height="597" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="507" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. Hive 连接器实现（connectors/hive/）</text>
+</g>
+<g id="panel-E" class="panel">
+<rect x="3248" y="92" width="1757" height="259" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3264" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. GFV 增项：外部流输入连接器（velox4j / gluten）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="3248" y="381" width="1795" height="765" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3264" y="405" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. dwio 读写抽象与格式实现（dwio/）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="3248" y="1176" width="2207" height="1086" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3264" y="1200" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">E. 序列化器体系（vector/VectorStream.h、serializers/、row/）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第9章 连接器、文件格式与序列化 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/connectors/、velox/dwio/、velox/serializers/、velox/row/（基线分支 gluten-20260829）</text>
+<rect x="4721" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4741.0" y1="48.0" x2="4801.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4801,41 4793,54 4809,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4817" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4881.0" y1="48.0" x2="4941.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4881,48 4887,42 4893,48 4887,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="4957" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="5051.0" y1="48.0" x2="5111.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="5111.0,48.0 5100.0,53.0 5100.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="5127" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="5191.0" y1="48.0" x2="5251.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="5251.0,48.0 5240.0,53.0 5240.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="5267" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="5357" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="5401" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="DataSource «abstract»">
+<rect x="70" y="152" width="425" height="257" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="282" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DataSource «abstract»</text>
+<text x="80" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addSplit(split) = 0                 // connectors/</text>
+<text x="80" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:269</text>
+<text x="80" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, future) : optional&lt;RowVectorPtr&gt; = 0   //</text>
+<text x="80" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :276</text>
+<text x="80" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addDynamicFilter(outputChannel, filter) = 0   // :284</text>
+<text x="80" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getCompletedBytes() / getCompletedRows() = 0   //</text>
+<text x="80" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :289 :292</text>
+<text x="80" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ runtimeStats() : map&lt;string, RuntimeCounter&gt; = 0   //</text>
+<text x="80" y="334" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :294</text>
+<text x="80" y="351" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ snapshotState(id) / commit(id) / abortCheckpoint(id)</text>
+<text x="80" y="368" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // :296 :303 :307</text>
+<text x="80" y="385" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allPrefetchIssued() / setFromDataSource(src) /</text>
+<text x="80" y="402" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    cancel()   // :312 :320 :348</text>
+</g>
+<g id="n1" class="node" data-node="Connector «abstract»">
+<rect x="521" y="152" width="424" height="223" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="521" y="152" width="424" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="521" y="172" width="424" height="8" fill="#dbe7f6"/>
+<text x="733" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Connector «abstract»</text>
+<text x="531" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># id_ : string                      // connectors/</text>
+<text x="531" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:571</text>
+<text x="531" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canAddDynamicFilter() : bool = false   // :586</text>
+<text x="531" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSource(outputType, tableHandle,</text>
+<text x="531" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    columnHandles, ctx) = 0   // :596</text>
+<text x="531" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsSplitPreload() : bool = false   // :608</text>
+<text x="531" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSink(inputType, insertHandle, ctx,</text>
+<text x="531" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    commitStrategy) = 0   // :668</text>
+<text x="531" y="334" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getTracker(scanId, loadQuantum) «static»   // :678</text>
+<text x="531" y="351" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ 注册：registerConnectorFactory() / getConnector()   //</text>
+<text x="531" y="368" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :720 :747</text>
+</g>
+<g id="n2" class="node" data-node="DataSink «abstract»">
+<rect x="971" y="152" width="425" height="189" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="971" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="971" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="1184" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DataSink «abstract»</text>
+<text x="981" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ appendData(RowVectorPtr) = 0         // connectors/</text>
+<text x="981" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:217</text>
+<text x="981" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finish() : bool = 0   // :224</text>
+<text x="981" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ close() : vector&lt;string&gt; = 0   // :229</text>
+<text x="981" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort() = 0   // :233</text>
+<text x="981" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ stats() : Stats = 0   // :236   Stats 定义 :198</text>
+<text x="981" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ snapshot(id) / commit(id) / restoreState(records)   /</text>
+<text x="981" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    / :239 :248 :256</text>
+<text x="981" y="334" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setWatermark(watermarkMs)   // :253</text>
+</g>
+<g id="n3" class="node" data-node="ConnectorSplit «struct»">
+<rect x="1422" y="152" width="425" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="1634" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConnectorSplit «struct»</text>
+<text x="1432" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># connectorId : string      // connectors/</text>
+<text x="1432" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:61</text>
+<text x="1432" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># splitWeight : int64 = 0   // :62</text>
+<text x="1432" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># cacheable : bool = true   // :63</text>
+<text x="1432" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ dataSource : unique_ptr&lt;AsyncSource&lt;DataSource&gt;&gt;   //</text>
+<text x="1432" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :65 预加载</text>
+<text x="1432" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toString()   // :82</text>
+</g>
+<g id="n4" class="node" data-node="ColumnHandle «abstract»">
+<rect x="1873" y="152" width="425" height="121" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1873" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1873" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="2086" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ColumnHandle «abstract»</text>
+<text x="1883" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ name() : string              // connectors/</text>
+<text x="1883" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:95</text>
+<text x="1883" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ serialize() / serializeBase(name)   // :99 :102</text>
+<text x="1883" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">= ColumnHandlePtr = shared_ptr&lt;const ColumnHandle&gt;   //</text>
+<text x="1883" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :105</text>
+</g>
+<g id="n5" class="node" data-node="ConnectorTableHandle «abstract»">
+<rect x="2324" y="152" width="418" height="87" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2324" y="152" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2324" y="172" width="418" height="8" fill="#dbe7f6"/>
+<text x="2533" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConnectorTableHandle «abstract»</text>
+<text x="2334" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># connectorId_ : string  // connectors/Connector.h:140</text>
+<text x="2334" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ name() : string   // :125</text>
+<text x="2334" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsIndexLookup() = false   // :130</text>
+</g>
+<g id="n6" class="node" data-node="ConnectorInsertTableHandle «abstract»">
+<rect x="2768" y="152" width="396" height="104" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2768" y="152" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2768" y="172" width="396" height="8" fill="#dbe7f6"/>
+<text x="2966" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConnectorInsertTableHandle «abstract»</text>
+<text x="2778" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsMultiThreading() = false   // connectors/</text>
+<text x="2778" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Connector.h:152</text>
+<text x="2778" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsRowKind() = false   // :161</text>
+<text x="2778" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toString() = 0   // :165</text>
+</g>
+<g id="n7" class="node" data-node="HiveConnectorSplit «struct»">
+<rect x="499" y="543" width="425" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="543" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="499" y="563" width="425" height="8" fill="#dbe7f6"/>
+<text x="712" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveConnectorSplit «struct»</text>
+<text x="509" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ filePath : string       // connectors/hive/</text>
+<text x="509" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveConnectorSplit.h:46</text>
+<text x="509" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ fileFormat : FileFormat   // :47</text>
+<text x="509" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ start / length : uint64   // :48 :49</text>
+<text x="509" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ partitionKeys : map&lt;string, optional&lt;string&gt;&gt;   //</text>
+<text x="509" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :55</text>
+<text x="509" y="691" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tableBucketNumber / customSplitInfo / infoColumns   /</text>
+<text x="509" y="708" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    / :57 :58 :67</text>
+<text x="509" y="725" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ properties : optional&lt;FileProperties&gt;   // :71</text>
+</g>
+<g id="n8" class="node" data-node="HiveTableHandle">
+<rect x="950" y="543" width="374" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="950" y="543" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="950" y="563" width="374" height="8" fill="#dbe7f6"/>
+<text x="1137" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveTableHandle</text>
+<text x="960" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># tableName_ : string        // connectors/hive/</text>
+<text x="960" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    TableHandle.h:186</text>
+<text x="960" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># filterPushdownEnabled_ : bool   // :187</text>
+<text x="960" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># subfieldFilters_ : SubfieldFilters   // :188</text>
+<text x="960" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># remainingFilter_ : TypedExprPtr   // :189</text>
+<text x="960" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># dataColumns_ : RowTypePtr   // :190</text>
+</g>
+<g id="n9" class="node" data-node="HiveColumnHandle">
+<rect x="1350" y="543" width="410" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1350" y="543" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1350" y="563" width="410" height="8" fill="#dbe7f6"/>
+<text x="1555" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveColumnHandle</text>
+<text x="1360" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ColumnType {kPartitionKey, kRegular, kSynthesized,</text>
+<text x="1360" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    kRowIndex, kRowId}   // TableHandle.h:28</text>
+<text x="1360" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># dataType_ / hiveType_ : TypePtr   // :53 :54  须</text>
+<text x="1360" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    equivalent :63</text>
+<text x="1360" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># requiredSubfields_ : vector&lt;Subfield&gt;   // :55 :100</text>
+<text x="1360" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isPartitionKey()   // :104</text>
+</g>
+<g id="n10" class="node" data-node="HiveConnector">
+<rect x="1786" y="543" width="427" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1786" y="543" width="427" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1786" y="563" width="427" height="8" fill="#dbe7f6"/>
+<text x="2000" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveConnector</text>
+<text x="1796" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ connectorConfig() = hiveConfig_-&gt;config()   //</text>
+<text x="1796" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    connectors/hive/HiveConnector.h:36</text>
+<text x="1796" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canAddDynamicFilter() = true   // :42</text>
+<text x="1796" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsSplitPreload() = true   // :59</text>
+<text x="1796" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSource() → HiveDataSource   //</text>
+<text x="1796" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveConnector.cpp:73</text>
+<text x="1796" y="691" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSink() → HiveDataSink   //</text>
+<text x="1796" y="708" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveConnector.cpp:90</text>
+<text x="1796" y="725" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">工厂 kHiveConnectorName = &quot;hive&quot;   // HiveConnector.h:92</text>
+</g>
+<g id="n11" class="node" data-node="HiveDataSource">
+<rect x="70" y="543" width="403" height="206" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="543" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="563" width="403" height="8" fill="#dbe7f6"/>
+<text x="272" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveDataSource</text>
+<text x="80" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># split_ : shared_ptr&lt;HiveConnectorSplit&gt;     //</text>
+<text x="80" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    connectors/hive/HiveDataSource.h:110</text>
+<text x="80" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># scanSpec_ : shared_ptr&lt;ScanSpec&gt;   // :112</text>
+<text x="80" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># splitReader_ : unique_ptr&lt;SplitReader&gt;   // :114</text>
+<text x="80" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># readerOutputType_ : RowTypePtr   // :119</text>
+<text x="80" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># remainingFilterExprSet_ : unique_ptr&lt;ExprSet&gt;   //</text>
+<text x="80" y="691" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :167</text>
+<text x="80" y="708" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addSplit()   // HiveDataSource.cpp:300</text>
+<text x="80" y="725" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, future)   // HiveDataSource.cpp:369</text>
+<text x="80" y="742" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addDynamicFilter()   // HiveDataSource.cpp:464</text>
+</g>
+<g id="n12" class="node" data-node="HiveDataSink">
+<rect x="2239" y="543" width="418" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2239" y="543" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2239" y="563" width="418" height="8" fill="#dbe7f6"/>
+<text x="2448" y="562" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HiveDataSink</text>
+<text x="2249" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public DataSink             // connectors/hive/</text>
+<text x="2249" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveDataSink.h:493</text>
+<text x="2249" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># writerFactory_ : shared_ptr&lt;WriterFactory&gt;   //</text>
+<text x="2249" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveDataSink.cpp:418</text>
+<text x="2249" y="657" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getWriterFactory(insertHandle-&gt;storageFormat())   //</text>
+<text x="2249" y="674" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveDataSink.cpp:419</text>
+<text x="2249" y="691" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ 分区写入句柄 HiveInsertTableHandle   //</text>
+<text x="2249" y="708" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HiveDataSink.h:232</text>
+</g>
+<g id="n13" class="node" data-node="SplitReader">
+<rect x="70" y="813" width="418" height="223" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="813" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="833" width="418" height="8" fill="#dbe7f6"/>
+<text x="279" y="832" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SplitReader</text>
+<text x="80" y="859" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(split, tableHandle, …) «static»   //</text>
+<text x="80" y="876" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    connectors/hive/SplitReader.h:57</text>
+<text x="80" y="893" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ configureReaderOptions(randomSkip)   // :73</text>
+<text x="80" y="910" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ prepareSplit(metadataFilter, runtimeStats)   // :80</text>
+<text x="80" y="927" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, output) : uint64   // :84</text>
+<text x="80" y="944" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># baseReader_ : unique_ptr&lt;dwio::common::Reader&gt;   //</text>
+<text x="80" y="961" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    SplitReader.cpp:281</text>
+<text x="80" y="978" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># baseRowReader_ : unique_ptr&lt;dwio::common::RowReader&gt;</text>
+<text x="80" y="995" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // SplitReader.h:178</text>
+<text x="80" y="1012" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ iceberg 表式 → IcebergSplitReader   //</text>
+<text x="80" y="1029" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    SplitReader.cpp:92</text>
+</g>
+<g id="n14" class="node" data-node="ExternalStreamConnector">
+<rect x="3292" y="152" width="403" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="3494" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExternalStreamConnector</text>
+<text x="3302" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">velox4j:src/main/cpp/main/velox4j/connector/</text>
+<text x="3302" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ExternalStream.h:136</text>
+<text x="3302" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSource() → ExternalStreamDataSource   //</text>
+<text x="3302" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :142</text>
+<text x="3302" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSink() → VELOX_NYI()   // :159</text>
+<text x="3302" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kConnectorName = &quot;external-stream&quot;   //</text>
+<text x="3302" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ExternalStream.h:169</text>
+</g>
+<g id="n15" class="node" data-node="ExternalStreamDataSource">
+<rect x="3721" y="152" width="396" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3721" y="152" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3721" y="172" width="396" height="8" fill="#dbe7f6"/>
+<text x="3919" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExternalStreamDataSource</text>
+<text x="3731" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">velox4j:…/connector/ExternalStream.h:92</text>
+<text x="3731" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># streams_ : queue&lt;shared_ptr&lt;ExternalStream&gt;&gt;   //</text>
+<text x="3731" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :132</text>
+<text x="3731" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># current_ : shared_ptr&lt;ExternalStream&gt;   // :133</text>
+<text x="3731" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, future)   // ExternalStream.cc:113</text>
+<text x="3731" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addDynamicFilter() → VELOX_NYI()   // :109</text>
+</g>
+<g id="n16" class="node" data-node="ValueStreamConnector">
+<rect x="4143" y="152" width="418" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4143" y="152" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4143" y="172" width="418" height="8" fill="#dbe7f6"/>
+<text x="4352" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ValueStreamConnector</text>
+<text x="4153" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">gluten:cpp/velox/operators/plannodes/</text>
+<text x="4153" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RowVectorStream.h:174</text>
+<text x="4153" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canAddDynamicFilter() : bool   // :182</text>
+<text x="4153" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSource() → ValueStreamDataSource   // :186</text>
+<text x="4153" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDataSink() → VELOX_UNSUPPORTED   // :199</text>
+<text x="4153" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kValueStreamConnectorName = &quot;value-stream&quot;   // :209</text>
+</g>
+<g id="n17" class="node" data-node="ValueStreamDataSource">
+<rect x="4587" y="152" width="374" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4587" y="152" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4587" y="172" width="374" height="8" fill="#dbe7f6"/>
+<text x="4774" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ValueStreamDataSource</text>
+<text x="4597" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">gluten:…/plannodes/RowVectorStream.h:62</text>
+<text x="4597" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addSplit(split)   // RowVectorStream.cc:124</text>
+<text x="4597" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, future)   // RowVectorStream.cc:141</text>
+<text x="4597" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ applyDynamicFilters(input)   //</text>
+<text x="4597" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RowVectorStream.cc:190</text>
+</g>
+<g id="n18" class="node" data-node="Reader «abstract»">
+<rect x="3292" y="441" width="418" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="441" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="461" width="418" height="8" fill="#dbe7f6"/>
+<text x="3501" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Reader «abstract»</text>
+<text x="3302" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ numberOfRows() : optional&lt;uint64&gt; = 0   // dwio/</text>
+<text x="3302" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    common/Reader.h:180</text>
+<text x="3302" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ columnStatistics(index) = 0   // :187</text>
+<text x="3302" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ rowType() : RowTypePtr   // :194</text>
+<text x="3302" y="555" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ typeWithId()   // :200</text>
+<text x="3302" y="572" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createRowReader(options) : unique_ptr&lt;RowReader&gt; = 0</text>
+<text x="3302" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // :207</text>
+</g>
+<g id="n19" class="node" data-node="ReaderFactory «abstract»">
+<rect x="3736" y="441" width="410" height="206" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3736" y="441" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3736" y="461" width="410" height="8" fill="#dbe7f6"/>
+<text x="3941" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ReaderFactory «abstract»</text>
+<text x="3746" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># format_ : FileFormat           // dwio/common/</text>
+<text x="3746" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ReaderFactory.h:64</text>
+<text x="3746" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createReader(BufferedInput, ReaderOptions) = 0   //</text>
+<text x="3746" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :59</text>
+<text x="3746" y="555" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerReaderFactory(factory)   //</text>
+<text x="3746" y="572" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ReaderFactory.cpp:33</text>
+<text x="3746" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getReaderFactory(format)   // ReaderFactory.cpp:51</text>
+<text x="3746" y="606" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">入参 BufferedInput：CachedBufferedInput /</text>
+<text x="3746" y="623" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    DirectBufferedInput</text>
+<text x="3746" y="640" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  // hive/HiveConnectorUtil.cpp:757 :770</text>
+</g>
+<g id="n20" class="node" data-node="ScanSpec">
+<rect x="4172" y="441" width="403" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4172" y="441" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4172" y="461" width="403" height="8" fill="#dbe7f6"/>
+<text x="4374" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ScanSpec</text>
+<text x="4182" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># fieldName_ / channel_        // dwio/common/</text>
+<text x="4182" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ScanSpec.h:55 :174</text>
+<text x="4182" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setFilter(filter) / addFilter(filter)   // :66 :70</text>
+<text x="4182" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setProjectOut(bool) / projectOut()   // :160 :156</text>
+<text x="4182" y="555" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resetCachedValues(doReorder)   // :275</text>
+<text x="4182" y="572" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getChildByChannel(channel)   // :286</text>
+<text x="4182" y="589" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setConstantValue(v)   // :104</text>
+</g>
+<g id="n21" class="node" data-node="SelectiveColumnReader «abstract»">
+<rect x="4601" y="441" width="388" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4601" y="441" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4601" y="461" width="388" height="8" fill="#dbe7f6"/>
+<text x="4795" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SelectiveColumnReader «abstract»</text>
+<text x="4611" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ read(offset, rows, incomingNulls) = 0   // dwio/</text>
+<text x="4611" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    common/SelectiveColumnReader.h:170</text>
+<text x="4611" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getValues(rows, result) = 0   // :180</text>
+<text x="4611" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ skip(numValues) / seekTo(offset)   // :173 :191</text>
+<text x="4611" y="555" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ filterRowGroups(...)   // :385</text>
+<text x="4611" y="572" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resetFilterCaches()   // :162</text>
+</g>
+<g id="n22" class="node" data-node="Writer «abstract»">
+<rect x="3292" y="711" width="381" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="711" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="731" width="381" height="8" fill="#dbe7f6"/>
+<text x="3482" y="730" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Writer «abstract»</text>
+<text x="3302" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ write(VectorPtr) = 0            // dwio/common/</text>
+<text x="3302" y="774" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Writer.h:54</text>
+<text x="3302" y="791" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ flush() = 0   // :58</text>
+<text x="3302" y="808" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finish() : bool = 0   // :71</text>
+<text x="3302" y="825" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ close() = 0   // :76</text>
+<text x="3302" y="842" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort() = 0   // :80</text>
+<text x="3302" y="859" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">工厂 WriterFactory::createWriter()   //</text>
+<text x="3302" y="876" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    WriterFactory.h:51</text>
+</g>
+<g id="n23" class="node" data-node="RowReader «abstract»">
+<rect x="4581" y="711" width="418" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4581" y="711" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4581" y="731" width="418" height="8" fill="#dbe7f6"/>
+<text x="4790" y="730" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RowReader «abstract»</text>
+<text x="4591" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(size, result, mutation) : uint64 = 0   // dwio/</text>
+<text x="4591" y="774" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    common/Reader.h:58</text>
+<text x="4591" y="791" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ nextRowNumber() / nextReadSize(size)   // :73 :81</text>
+<text x="4591" y="808" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ updateRuntimeStats(stats) = 0   // :88</text>
+<text x="4591" y="825" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resetFilterCaches() = 0   // :94</text>
+<text x="4591" y="842" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ estimatedRowSize() : optional&lt;size_t&gt; = 0   // :101</text>
+<text x="4591" y="859" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allPrefetchIssued() / prefetchUnits()   // :105 :138</text>
+</g>
+<g id="n24" class="node" data-node="ParquetReader">
+<rect x="3699" y="711" width="412" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3699" y="711" width="412" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3699" y="731" width="412" height="8" fill="#dbe7f6"/>
+<text x="3905" y="730" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ParquetReader</text>
+<text x="3709" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public dwio::common::Reader     // dwio/parquet/</text>
+<text x="3709" y="774" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    reader/ParquetReader.h:84</text>
+<text x="3709" y="791" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ numberOfRows() / columnStatistics()   // :92 :94</text>
+<text x="3709" y="808" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createRowReader() → ParquetRowReader   // :104 :40</text>
+<text x="3709" y="825" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">工厂 ParquetReaderFactory   // :113</text>
+<text x="3709" y="842" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">注册 registerParquetReaderFactory()   // dwio/parquet/</text>
+<text x="3709" y="859" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RegisterParquetReader.cpp:23</text>
+</g>
+<g id="n25" class="node" data-node="DwrfReader">
+<rect x="4137" y="711" width="418" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4137" y="711" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4137" y="731" width="418" height="8" fill="#dbe7f6"/>
+<text x="4346" y="730" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DwrfReader</text>
+<text x="4147" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public dwio::common::Reader     // dwio/dwrf/reader/</text>
+<text x="4147" y="774" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    DwrfReader.h:224</text>
+<text x="4147" y="791" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(input, options) «static»   // :338</text>
+<text x="4147" y="808" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">行读 DwrfRowReader   // :45</text>
+<text x="4147" y="825" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">工厂 DwrfReaderFactory   // :355</text>
+<text x="4147" y="842" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ORC 入口 OrcReaderFactory → DwrfReader::create   //</text>
+<text x="4147" y="859" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    dwio/orc/reader/OrcReader.h:24 :33</text>
+</g>
+<g id="n26" class="node" data-node="ParquetWriter">
+<rect x="3292" y="947" width="420" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="947" width="420" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="967" width="420" height="8" fill="#dbe7f6"/>
+<text x="3502" y="966" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ParquetWriter</text>
+<text x="3302" y="993" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public dwio::common::Writer     // dwio/parquet/</text>
+<text x="3302" y="1010" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    writer/Writer.h:151</text>
+<text x="3302" y="1027" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">工厂 ParquetWriterFactory   // :215</text>
+<text x="3302" y="1044" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">DWRF 写入 dwrf/writer/Writer.h:54   // OrcWriterFactory</text>
+<text x="3302" y="1061" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    dwrf/writer/Writer.cpp:998</text>
+<text x="3302" y="1078" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">TEXT 写入 TextWriter（仅写无读）   // dwio/text/writer/</text>
+<text x="3302" y="1095" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    TextWriter.h:54</text>
+</g>
+<g id="n27" class="node" data-node="VectorSerde «abstract»">
+<rect x="4120" y="1236" width="425" height="240" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4120" y="1236" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4120" y="1256" width="425" height="8" fill="#dbe7f6"/>
+<text x="4332" y="1255" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorSerde «abstract»</text>
+<text x="4130" y="1282" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ Kind {kPresto, kCompactRow, kUnsafeRow}    // vector/</text>
+<text x="4130" y="1299" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    VectorStream.h:203</text>
+<text x="4130" y="1316" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ kind() : Kind   // :236</text>
+<text x="4130" y="1333" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ estimateSerializedSize(vector, ranges, sizes,</text>
+<text x="4130" y="1350" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    scratch)   // :240</text>
+<text x="4130" y="1367" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createIterativeSerializer(type, rows, arena,</text>
+<text x="4130" y="1384" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    options)   // :286</text>
+<text x="4130" y="1401" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createBatchSerializer(...)   // :297</text>
+<text x="4130" y="1418" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ deserialize(source, pool, type, result, …)   // :301</text>
+<text x="4130" y="1435" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :320</text>
+<text x="4130" y="1452" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerVectorSerde() / registerNamedVectorSerde()</text>
+<text x="4130" y="1469" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // :357</text>
+</g>
+<g id="n28" class="node" data-node="IterativeVectorSerializer «abstract»">
+<rect x="3292" y="1540" width="367" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="1540" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="1560" width="367" height="8" fill="#dbe7f6"/>
+<text x="3476" y="1559" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">IterativeVectorSerializer «abstract»</text>
+<text x="3302" y="1586" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append(vector, ranges, scratch)    // vector/</text>
+<text x="3302" y="1603" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    VectorStream.h:67</text>
+<text x="3302" y="1620" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append(vector)   // :87</text>
+<text x="3302" y="1637" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ maxSerializedSize() = 0   // :119</text>
+<text x="3302" y="1654" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ flush(OutputStream*) = 0   // :122</text>
+<text x="3302" y="1671" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ clear() / runtimeStats()   // :125 :141</text>
+</g>
+<g id="n29" class="node" data-node="PrestoVectorSerde">
+<rect x="3685" y="1540" width="410" height="223" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3685" y="1540" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3685" y="1560" width="410" height="8" fill="#dbe7f6"/>
+<text x="3890" y="1559" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PrestoVectorSerde</text>
+<text x="3695" y="1586" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public VectorSerde                // serializers/</text>
+<text x="3695" y="1603" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    PrestoSerializer.h:49</text>
+<text x="3695" y="1620" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ PrestoOptions{compressionKind,</text>
+<text x="3695" y="1637" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    minCompressionRatio=0.8}   // :58</text>
+<text x="3695" y="1654" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createIterativeSerializer →</text>
+<text x="3695" y="1671" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    PrestoIterativeVectorSerializer</text>
+<text x="3695" y="1688" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // PrestoIterativeVectorSerializer.h:24</text>
+<text x="3695" y="1705" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createBatchSerializer → PrestoBatchVectorSerializer</text>
+<text x="3695" y="1722" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // PrestoBatchVectorSerializer.h:23</text>
+<text x="3695" y="1739" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerVectorSerde() «static»   //</text>
+<text x="3695" y="1756" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    PrestoSerializer.cpp:256</text>
+</g>
+<g id="n30" class="node" data-node="CompactRowVectorSerde">
+<rect x="4121" y="1540" width="425" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4121" y="1540" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4121" y="1560" width="425" height="8" fill="#dbe7f6"/>
+<text x="4334" y="1559" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CompactRowVectorSerde</text>
+<text x="4131" y="1586" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public VectorSerde(kCompactRow)     // serializers/</text>
+<text x="4131" y="1603" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    CompactRowSerializer.h:23</text>
+<text x="4131" y="1620" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createIterativeSerializer → RowSerializer&lt;CompactRow&gt;</text>
+<text x="4131" y="1637" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // CompactRowSerializer.cpp:27</text>
+<text x="4131" y="1654" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ estimateSerializedSize / deserialize   //</text>
+<text x="4131" y="1671" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    CompactRowSerializer.h:27 :40</text>
+<text x="4131" y="1688" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerNamedVectorSerde()   //</text>
+<text x="4131" y="1705" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    CompactRowSerializer.cpp:160</text>
+</g>
+<g id="n31" class="node" data-node="UnsafeRowVectorSerde">
+<rect x="4572" y="1540" width="403" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4572" y="1540" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4572" y="1560" width="403" height="8" fill="#dbe7f6"/>
+<text x="4774" y="1559" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">UnsafeRowVectorSerde</text>
+<text x="4582" y="1586" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public VectorSerde(kUnsafeRow)     // serializers/</text>
+<text x="4582" y="1603" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    UnsafeRowSerializer.h:22</text>
+<text x="4582" y="1620" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createIterativeSerializer →</text>
+<text x="4582" y="1637" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RowSerializer&lt;UnsafeRowFast&gt;</text>
+<text x="4582" y="1654" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    // UnsafeRowSerializer.cpp:36</text>
+<text x="4582" y="1671" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ estimateSerializedSize / deserialize   //</text>
+<text x="4582" y="1688" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    UnsafeRowSerializer.h:26 :40</text>
+<text x="4582" y="1705" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerNamedVectorSerde()   //</text>
+<text x="4582" y="1722" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    UnsafeRowSerializer.cpp:86</text>
+</g>
+<g id="n32" class="node" data-node="BatchVectorSerializer «abstract»">
+<rect x="5001" y="1540" width="410" height="104" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="5001" y="1540" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="5001" y="1560" width="410" height="8" fill="#dbe7f6"/>
+<text x="5206" y="1559" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">BatchVectorSerializer «abstract»</text>
+<text x="5011" y="1586" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ serialize(vector, ranges, scratch, stream) = 0   //</text>
+<text x="5011" y="1603" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    vector/VectorStream.h:156</text>
+<text x="5011" y="1620" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ estimateSerializedSize(vector, ranges, sizes,</text>
+<text x="5011" y="1637" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    scratch)   // :170</text>
+</g>
+<g id="n33" class="node" data-node="RowSerializer&lt;Serializer&gt;">
+<rect x="3292" y="1827" width="425" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="1827" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="1847" width="425" height="8" fill="#dbe7f6"/>
+<text x="3504" y="1846" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RowSerializer&lt;Serializer&gt;</text>
+<text x="3302" y="1873" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: public IterativeVectorSerializer    // serializers/</text>
+<text x="3302" y="1890" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    RowSerializer.h:45</text>
+<text x="3302" y="1907" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ append(vector, ranges, scratch) / append(vector)   //</text>
+<text x="3302" y="1924" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :52 :94</text>
+<text x="3302" y="1941" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ maxSerializedSize() / flush(out)   // :122 :136</text>
+<text x="3302" y="1958" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ serializeRanges(ranges, out)   // :197</text>
+<text x="3302" y="1975" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">内含 RowIteratorImpl / RowDeserializer   // :271 :309</text>
+<text x="3302" y="1992" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Serializer = row::UnsafeRowFast（Spark UnsafeRow）   //</text>
+<text x="3302" y="2009" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    row/UnsafeRowFast.h:23</text>
+</g>
+<g id="n34" class="node" data-node="row::CompactRow">
+<rect x="3292" y="2080" width="403" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="2080" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3292" y="2100" width="403" height="8" fill="#dbe7f6"/>
+<text x="3494" y="2099" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">row::CompactRow</text>
+<text x="3302" y="2126" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ CompactRow(RowVectorPtr)         // row/</text>
+<text x="3302" y="2143" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    CompactRow.h:25</text>
+<text x="3302" y="2160" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ serializedRowSizes(rows, sizes)   // :30</text>
+<text x="3302" y="2177" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ fixedRowSize(rowType) «static»   // :36</text>
+<text x="3302" y="2194" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ serialize(index, buffer) : int32   // :44</text>
+<text x="3302" y="2211" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ deserialize(data, rowType, pool) «static»   // :60</text>
+</g>
+<g id="e0" class="edge inh" data-src="Connector «abstract»" data-dst="HiveConnector">
+<polyline points="733.0,375.0 733.0,459.0 1928.3,459.0 1928.3,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="733.0,375.0 741.0,389.0 725.0,389.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e1" class="edge inh" data-src="ConnectorSplit «struct»" data-dst="HiveConnectorSplit «struct»">
+<polyline points="1634.5,307.0 1634.5,425.0 711.5,425.0 711.5,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="1634.5,307.0 1642.5,321.0 1626.5,321.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e2" class="edge inh" data-src="ConnectorTableHandle «abstract»" data-dst="HiveTableHandle">
+<polyline points="2533.0,239.0 2533.0,391.0 1137.0,391.0 1137.0,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="2533.0,239.0 2541.0,253.0 2525.0,253.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e3" class="edge inh" data-src="ColumnHandle «abstract»" data-dst="HiveColumnHandle">
+<polyline points="2085.5,273.0 2085.5,408.0 1555.0,408.0 1555.0,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="2085.5,273.0 2093.5,287.0 2077.5,287.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e4" class="edge inh" data-src="DataSource «abstract»" data-dst="HiveDataSource">
+<polyline points="282.5,409.0 282.5,476.0 204.3,476.0 204.3,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="282.5,409.0 290.5,423.0 274.5,423.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e5" class="edge inh" data-src="DataSink «abstract»" data-dst="HiveDataSink">
+<polyline points="1183.5,341.0 1183.5,442.0 2448.0,442.0 2448.0,543.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="1183.5,341.0 1191.5,355.0 1175.5,355.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e6" class="edge comp" data-src="HiveDataSource" data-dst="SplitReader" data-label="splitReader_ 1">
+<polygon points="271.5,749.0 265.5,759.0 271.5,769.0 277.5,759.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="271.5" y1="769.0" x2="271.5" y2="789.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="271.5" y1="789.0" x2="279.0" y2="789.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="279.0" y1="789.0" x2="279.0" y2="813.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="279.0,813.0 274.1,802.0 283.9,802.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="281" y="771" width="102" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="285" y="784" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">splitReader_ 1</text>
+</g>
+<g id="e7" class="edge inh" data-src="Connector «abstract»" data-dst="ExternalStreamConnector">
+<polyline points="662.3,152.0 662.3,140.0 3493.5,140.0 3493.5,152.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="662.3,152.0 654.3,138.0 670.3,138.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e8" class="edge inh" data-src="Connector «abstract»" data-dst="ValueStreamConnector">
+<polyline points="803.7,152.0 803.7,140.0 4352.0,140.0 4352.0,152.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="803.7,152.0 795.7,138.0 811.7,138.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e9" class="edge inh" data-src="DataSource «abstract»" data-dst="ExternalStreamDataSource">
+<polyline points="211.7,152.0 211.7,151.0 3919.0,151.0 3919.0,290.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="211.7,152.0 203.7,138.0 219.7,138.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e10" class="edge inh" data-src="DataSource «abstract»" data-dst="ValueStreamDataSource">
+<polyline points="353.3,152.0 353.3,128.5 4774.0,128.5 4774.0,273.0" fill="none" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="353.3,152.0 345.3,138.0 361.3,138.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+</g>
+<g id="e11" class="edge inh" data-src="Reader «abstract»" data-dst="ParquetReader">
+<polygon points="3501.0,596.0 3493.0,609.0 3509.0,609.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3501.0" y1="609.0" x2="3501.0" y2="687.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3501.0" y1="687.0" x2="3905.0" y2="687.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3905.0" y1="687.0" x2="3905.0" y2="711.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e12" class="edge inh" data-src="Reader «abstract»" data-dst="DwrfReader">
+<polygon points="3501.0,596.0 3493.0,609.0 3509.0,609.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3501.0" y1="609.0" x2="3501.0" y2="687.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3501.0" y1="687.0" x2="4346.0" y2="687.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4346.0" y1="687.0" x2="4346.0" y2="711.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e13" class="edge inh" data-src="Writer «abstract»" data-dst="ParquetWriter">
+<polygon points="3482.5,883.0 3474.5,896.0 3490.5,896.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3482.5" y1="896.0" x2="3482.5" y2="923.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3482.5" y1="923.0" x2="3502.0" y2="923.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3502.0" y1="923.0" x2="3502.0" y2="947.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e14" class="edge inh" data-src="VectorSerde «abstract»" data-dst="PrestoVectorSerde">
+<polygon points="4332.3,1476.0 4324.3,1489.0 4340.3,1489.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4332.3" y1="1489.0" x2="4332.3" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4332.3" y1="1516.0" x2="3890.0" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3890.0" y1="1516.0" x2="3890.0" y2="1540.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e15" class="edge inh" data-src="VectorSerde «abstract»" data-dst="CompactRowVectorSerde">
+<polygon points="4332.3,1476.0 4324.3,1489.0 4340.3,1489.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4332.3" y1="1489.0" x2="4332.3" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4332.3" y1="1516.0" x2="4333.5" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4333.5" y1="1516.0" x2="4333.5" y2="1540.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge inh" data-src="VectorSerde «abstract»" data-dst="UnsafeRowVectorSerde">
+<polygon points="4332.3,1476.0 4324.3,1489.0 4340.3,1489.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4332.3" y1="1489.0" x2="4332.3" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4332.3" y1="1516.0" x2="4773.5" y2="1516.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4773.5" y1="1516.0" x2="4773.5" y2="1540.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e17" class="edge inh" data-src="IterativeVectorSerializer «abstract»" data-dst="RowSerializer&lt;Serializer&gt;">
+<polygon points="3475.5,1678.0 3467.5,1691.0 3483.5,1691.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3475.5" y1="1691.0" x2="3475.5" y2="1803.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3475.5" y1="1803.0" x2="3504.5" y2="1803.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3504.5" y1="1803.0" x2="3504.5" y2="1827.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e18" class="edge dep" data-src="Connector «abstract»" data-dst="DataSource «abstract»">
+<polyline points="521.0,263.5 508.0,263.5 508.0,280.5 495.0,280.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="495.0,280.5 506.0,275.6 506.0,285.4" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e19" class="edge dep" data-src="Connector «abstract»" data-dst="DataSink «abstract»">
+<polyline points="945.0,263.5 958.0,263.5 958.0,246.5 971.0,246.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="971.0,246.5 960.0,251.4 960.0,241.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge dep" data-src="HiveConnector" data-dst="HiveDataSource">
+<polyline points="2070.7,543.0 2070.7,531.0 338.7,531.0 338.7,543.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="338.7,543.0 333.7,532.0 343.6,532.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e21" class="edge dep" data-src="HiveConnector" data-dst="HiveDataSink">
+<polyline points="2213.0,637.5 2226.0,637.5 2226.0,629.0 2239.0,629.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2239.0,629.0 2228.0,634.0 2228.0,624.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e22" class="edge assoc" data-src="HiveDataSource" data-dst="HiveTableHandle" data-label="hiveTableHandle_ :111">
+<polyline points="190.9,749.0 190.9,761.0 1137.0,761.0 1137.0,681.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="1137.0,681.0 1142.0,692.0 1132.0,692.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="589" y="741" width="149" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="593" y="754" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">hiveTableHandle_ :111</text>
+</g>
+<g id="e23" class="edge assoc" data-src="HiveDataSource" data-dst="HiveConnectorSplit «struct»">
+<polyline points="473.0,646.0 486.0,646.0 486.0,637.5 499.0,637.5" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="499.0,637.5 488.0,642.5 488.0,632.5" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e24" class="edge assoc" data-src="HiveDataSource" data-dst="HiveColumnHandle" data-label="columnHandles :124">
+<polyline points="70.0,646.0 12.0,646.0 12.0,1094.0 1555.0,1094.0 1555.0,681.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="1555.0,681.0 1560.0,692.0 1550.0,692.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="719" y="1074" width="129" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="723" y="1087" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">columnHandles :124</text>
+</g>
+<g id="e25" class="edge dep" data-src="SplitReader" data-dst="Reader «abstract»" data-label="getReaderFactory()-&gt;createReader() :281">
+<polyline points="488.0,924.5 2974.5,924.5 2974.5,518.5 3292.0,518.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3292.0,518.5 3281.0,523.5 3281.0,513.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1596" y="904" width="270" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1600" y="918" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">getReaderFactory()-&gt;createReader() :281</text>
+</g>
+<g id="e26" class="edge dep" data-src="HiveDataSink" data-dst="Writer «abstract»">
+<polyline points="2657.0,680.6 2988.5,680.6 2988.5,745.4 3292.0,745.4" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3292.0,745.4 3281.0,750.4 3281.0,740.4" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e27" class="edge dep" data-src="ExternalStreamConnector" data-dst="ExternalStreamDataSource">
+<polyline points="3695.0,229.5 3708.0,229.5 3708.0,221.0 3721.0,221.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3721.0,221.0 3710.0,225.9 3710.0,216.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e28" class="edge dep" data-src="ValueStreamConnector" data-dst="ValueStreamDataSource">
+<polyline points="4561.0,221.0 4574.0,221.0 4574.0,212.5 4587.0,212.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4587.0,212.5 4576.0,217.4 4576.0,207.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e29" class="edge dep" data-src="ReaderFactory «abstract»" data-dst="Reader «abstract»">
+<polyline points="3736.0,544.0 3723.0,544.0 3723.0,518.5 3710.0,518.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3710.0,518.5 3721.0,513.5 3721.0,523.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e30" class="edge dep" data-src="Reader «abstract»" data-dst="RowReader «abstract»" data-label="createRowReader() :207">
+<polyline points="3501.0,441.0 3501.0,367.0 5057.0,367.0 5057.0,788.5 4999.0,788.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4999.0,788.5 5010.0,783.5 5010.0,793.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4201" y="347" width="156" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4205" y="360" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">createRowReader() :207</text>
+</g>
+<g id="e31" class="edge dep" data-src="DwrfReader" data-dst="SelectiveColumnReader «abstract»">
+<polyline points="4555.0,788.5 4578.0,788.5 4578.0,510.0 4601.0,510.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4601.0,510.0 4590.0,515.0 4590.0,505.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e32" class="edge dep" data-src="PrestoVectorSerde" data-dst="IterativeVectorSerializer «abstract»">
+<polyline points="3685.0,1651.5 3672.0,1651.5 3672.0,1609.0 3659.0,1609.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3659.0,1609.0 3670.0,1604.0 3670.0,1614.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e33" class="edge dep" data-src="PrestoVectorSerde" data-dst="BatchVectorSerializer «abstract»">
+<polyline points="3808.0,1540.0 3808.0,1528.0 5206.0,1528.0 5206.0,1540.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="5206.0,1540.0 5201.1,1529.0 5210.9,1529.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e34" class="edge dep" data-src="CompactRowVectorSerde" data-dst="RowSerializer&lt;Serializer&gt;" data-label="RowSerializer&lt;CompactRow&gt;">
+<polyline points="4333.5,1712.0 4333.5,1769.5 3419.5,1769.5 3419.5,1827.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3419.5,1827.0 3414.6,1816.0 3424.4,1816.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4108" y="1750" width="176" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4112" y="1762" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">RowSerializer&lt;CompactRow&gt;</text>
+</g>
+<g id="e35" class="edge dep" data-src="UnsafeRowVectorSerde" data-dst="RowSerializer&lt;Serializer&gt;" data-label="RowSerializer&lt;UnsafeRowFast&gt;">
+<polyline points="4773.5,1729.0 4773.5,1778.0 3589.5,1778.0 3589.5,1827.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3589.5,1827.0 3584.6,1816.0 3594.4,1816.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4083" y="1780" width="196" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4087" y="1793" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">RowSerializer&lt;UnsafeRowFast&gt;</text>
+</g>
+<g id="e36" class="edge assoc" data-src="RowSerializer&lt;Serializer&gt;" data-dst="row::CompactRow" data-label="Serializer = row::CompactRow">
+<polyline points="3504.5,2016.0 3504.5,2048.0 3493.5,2048.0 3493.5,2080.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3493.5,2080.0 3488.6,2069.0 3498.4,2069.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="3512" y="2023" width="196" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3516" y="2036" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">Serializer = row::CompactRow</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第9章 连接器、文件格式与序列化 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/connectors/、velox/dwio/、velox/serializers/、velox/row/（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>5 个面板，35 个类/接口/结构/枚举，0 个说明便签，37 条关系</td></tr><tr><th>画布</th><td>5481 × 2288 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 连接器抽象（connectors/Connector.h）</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="DataSource «abstract»">DataSource</a>
+<a class="chip" href="#c-n1" data-node="Connector «abstract»">Connector</a>
+<a class="chip" href="#c-n2" data-node="DataSink «abstract»">DataSink</a>
+<a class="chip" href="#c-n3" data-node="ConnectorSplit «struct»">ConnectorSplit</a>
+<a class="chip" href="#c-n4" data-node="ColumnHandle «abstract»">ColumnHandle</a>
+<a class="chip" href="#c-n5" data-node="ConnectorTableHandle «abstract»">ConnectorTableHandle</a>
+<a class="chip" href="#c-n6" data-node="ConnectorInsertTableHandle «abstract»">ConnectorInsertTableHandle</a>
+</p></div>
+<div class="panel"><h4>B. Hive 连接器实现（connectors/hive/）</h4><p class="chips">
+<a class="chip" href="#c-n11" data-node="HiveDataSource">HiveDataSource</a>
+<a class="chip" href="#c-n7" data-node="HiveConnectorSplit «struct»">HiveConnectorSplit</a>
+<a class="chip" href="#c-n8" data-node="HiveTableHandle">HiveTableHandle</a>
+<a class="chip" href="#c-n9" data-node="HiveColumnHandle">HiveColumnHandle</a>
+<a class="chip" href="#c-n10" data-node="HiveConnector">HiveConnector</a>
+<a class="chip" href="#c-n12" data-node="HiveDataSink">HiveDataSink</a>
+<a class="chip" href="#c-n13" data-node="SplitReader">SplitReader</a>
+</p></div>
+<div class="panel"><h4>C. GFV 增项：外部流输入连接器（velox4j / gluten）</h4><p class="chips">
+<a class="chip" href="#c-n14" data-node="ExternalStreamConnector">ExternalStreamConnector</a>
+<a class="chip" href="#c-n15" data-node="ExternalStreamDataSource">ExternalStreamDataSource</a>
+<a class="chip" href="#c-n16" data-node="ValueStreamConnector">ValueStreamConnector</a>
+<a class="chip" href="#c-n17" data-node="ValueStreamDataSource">ValueStreamDataSource</a>
+</p></div>
+<div class="panel"><h4>D. dwio 读写抽象与格式实现（dwio/）</h4><p class="chips">
+<a class="chip" href="#c-n18" data-node="Reader «abstract»">Reader</a>
+<a class="chip" href="#c-n19" data-node="ReaderFactory «abstract»">ReaderFactory</a>
+<a class="chip" href="#c-n20" data-node="ScanSpec">ScanSpec</a>
+<a class="chip" href="#c-n21" data-node="SelectiveColumnReader «abstract»">SelectiveColumnReader</a>
+<a class="chip" href="#c-n22" data-node="Writer «abstract»">Writer</a>
+<a class="chip" href="#c-n24" data-node="ParquetReader">ParquetReader</a>
+<a class="chip" href="#c-n25" data-node="DwrfReader">DwrfReader</a>
+<a class="chip" href="#c-n23" data-node="RowReader «abstract»">RowReader</a>
+<a class="chip" href="#c-n26" data-node="ParquetWriter">ParquetWriter</a>
+</p></div>
+<div class="panel"><h4>E. 序列化器体系（vector/VectorStream.h、serializers/、row/）</h4><p class="chips">
+<a class="chip" href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde</a>
+<a class="chip" href="#c-n28" data-node="IterativeVectorSerializer «abstract»">IterativeVectorSerializer</a>
+<a class="chip" href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a>
+<a class="chip" href="#c-n30" data-node="CompactRowVectorSerde">CompactRowVectorSerde</a>
+<a class="chip" href="#c-n31" data-node="UnsafeRowVectorSerde">UnsafeRowVectorSerde</a>
+<a class="chip" href="#c-n32" data-node="BatchVectorSerializer «abstract»">BatchVectorSerializer</a>
+<a class="chip" href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a>
+<a class="chip" href="#c-n34" data-node="row::CompactRow">row::CompactRow</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">35 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 连接器抽象（connectors/Connector.h）</h3>
+<article class="cls" id="c-n0" data-node="DataSource «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>DataSource</h4>
+<pre>+ addSplit(split) = 0                 // connectors/
+    Connector.h:269
++ next(size, future) : optional&lt;RowVectorPtr&gt; = 0   //
+    :276
++ addDynamicFilter(outputChannel, filter) = 0   // :284
++ getCompletedBytes() / getCompletedRows() = 0   //
+    :289 :292
++ runtimeStats() : map&lt;string, RuntimeCounter&gt; = 0   //
+    :294
++ snapshotState(id) / commit(id) / abortCheckpoint(id)
+    // :296 :303 :307
++ allPrefetchIssued() / setFromDataSource(src) /
+    cancel()   // :312 :320 :348</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">子类 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></dd>
+<dd data-edge="e9">子类 <a href="#c-n15" data-node="ExternalStreamDataSource">ExternalStreamDataSource</a></dd>
+<dd data-edge="e10">子类 <a href="#c-n17" data-node="ValueStreamDataSource">ValueStreamDataSource</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e18">被依赖/创建于 <a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="Connector «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>Connector</h4>
+<pre># id_ : string                      // connectors/
+    Connector.h:571
++ canAddDynamicFilter() : bool = false   // :586
++ createDataSource(outputType, tableHandle,
+    columnHandles, ctx) = 0   // :596
++ supportsSplitPreload() : bool = false   // :608
++ createDataSink(inputType, insertHandle, ctx,
+    commitStrategy) = 0   // :668
++ getTracker(scanId, loadQuantum) «static»   // :678
++ 注册：registerConnectorFactory() / getConnector()   //
+    :720 :747</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n10" data-node="HiveConnector">HiveConnector</a></dd>
+<dd data-edge="e7">子类 <a href="#c-n14" data-node="ExternalStreamConnector">ExternalStreamConnector</a></dd>
+<dd data-edge="e8">子类 <a href="#c-n16" data-node="ValueStreamConnector">ValueStreamConnector</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e18">依赖/创建 <a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></dd>
+<dd data-edge="e19">依赖/创建 <a href="#c-n2" data-node="DataSink «abstract»">DataSink «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="DataSink «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>DataSink</h4>
+<pre>+ appendData(RowVectorPtr) = 0         // connectors/
+    Connector.h:217
++ finish() : bool = 0   // :224
++ close() : vector&lt;string&gt; = 0   // :229
++ abort() = 0   // :233
++ stats() : Stats = 0   // :236   Stats 定义 :198
++ snapshot(id) / commit(id) / restoreState(records)   /
+    / :239 :248 :256
++ setWatermark(watermarkMs)   // :253</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">子类 <a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e19">被依赖/创建于 <a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="ConnectorSplit «struct»">
+<header><span class="tag">结构体 «struct»</span><span class="where">面板 A</span></header>
+<h4>ConnectorSplit</h4>
+<pre># connectorId : string      // connectors/
+    Connector.h:61
+# splitWeight : int64 = 0   // :62
+# cacheable : bool = true   // :63
++ dataSource : unique_ptr&lt;AsyncSource&lt;DataSource&gt;&gt;   //
+    :65 预加载
++ toString()   // :82</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">子类 <a href="#c-n7" data-node="HiveConnectorSplit «struct»">HiveConnectorSplit «struct»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="ColumnHandle «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>ColumnHandle</h4>
+<pre>+ name() : string              // connectors/
+    Connector.h:95
++ serialize() / serializeBase(name)   // :99 :102
+= ColumnHandlePtr = shared_ptr&lt;const ColumnHandle&gt;   //
+    :105</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">子类 <a href="#c-n9" data-node="HiveColumnHandle">HiveColumnHandle</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="ConnectorTableHandle «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>ConnectorTableHandle</h4>
+<pre># connectorId_ : string  // connectors/Connector.h:140
++ name() : string   // :125
++ supportsIndexLookup() = false   // :130</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">子类 <a href="#c-n8" data-node="HiveTableHandle">HiveTableHandle</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="ConnectorInsertTableHandle «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>ConnectorInsertTableHandle</h4>
+<pre>+ supportsMultiThreading() = false   // connectors/
+    Connector.h:152
++ supportsRowKind() = false   // :161
++ toString() = 0   // :165</pre>
+</article>
+<h3 class="group">B. Hive 连接器实现（connectors/hive/）</h3>
+<article class="cls" id="c-n11" data-node="HiveDataSource">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HiveDataSource</h4>
+<pre># split_ : shared_ptr&lt;HiveConnectorSplit&gt;     //
+    connectors/hive/HiveDataSource.h:110
+# scanSpec_ : shared_ptr&lt;ScanSpec&gt;   // :112
+# splitReader_ : unique_ptr&lt;SplitReader&gt;   // :114
+# readerOutputType_ : RowTypePtr   // :119
+# remainingFilterExprSet_ : unique_ptr&lt;ExprSet&gt;   //
+    :167
++ addSplit()   // HiveDataSource.cpp:300
++ next(size, future)   // HiveDataSource.cpp:369
++ addDynamicFilter()   // HiveDataSource.cpp:464</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">父类 <a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e6">持有 <a href="#c-n13" data-node="SplitReader">SplitReader</a> <span class="lbl">“splitReader_ 1”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e22">关联到 <a href="#c-n8" data-node="HiveTableHandle">HiveTableHandle</a> <span class="lbl">“hiveTableHandle_ :111”</span></dd>
+<dd data-edge="e23">关联到 <a href="#c-n7" data-node="HiveConnectorSplit «struct»">HiveConnectorSplit «struct»</a></dd>
+<dd data-edge="e24">关联到 <a href="#c-n9" data-node="HiveColumnHandle">HiveColumnHandle</a> <span class="lbl">“columnHandles :124”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e20">被依赖/创建于 <a href="#c-n10" data-node="HiveConnector">HiveConnector</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="HiveConnectorSplit «struct»">
+<header><span class="tag">结构体 «struct»</span><span class="where">面板 B</span></header>
+<h4>HiveConnectorSplit</h4>
+<pre>+ filePath : string       // connectors/hive/
+    HiveConnectorSplit.h:46
++ fileFormat : FileFormat   // :47
++ start / length : uint64   // :48 :49
++ partitionKeys : map&lt;string, optional&lt;string&gt;&gt;   //
+    :55
++ tableBucketNumber / customSplitInfo / infoColumns   /
+    / :57 :58 :67
++ properties : optional&lt;FileProperties&gt;   // :71</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">父类 <a href="#c-n3" data-node="ConnectorSplit «struct»">ConnectorSplit «struct»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e23">被关联于 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="HiveTableHandle">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HiveTableHandle</h4>
+<pre># tableName_ : string        // connectors/hive/
+    TableHandle.h:186
+# filterPushdownEnabled_ : bool   // :187
+# subfieldFilters_ : SubfieldFilters   // :188
+# remainingFilter_ : TypedExprPtr   // :189
+# dataColumns_ : RowTypePtr   // :190</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">父类 <a href="#c-n5" data-node="ConnectorTableHandle «abstract»">ConnectorTableHandle «abstract»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e22">被关联于 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a> <span class="lbl">“hiveTableHandle_ :111”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="HiveColumnHandle">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HiveColumnHandle</h4>
+<pre>+ ColumnType {kPartitionKey, kRegular, kSynthesized,
+    kRowIndex, kRowId}   // TableHandle.h:28
+# dataType_ / hiveType_ : TypePtr   // :53 :54  须
+    equivalent :63
+# requiredSubfields_ : vector&lt;Subfield&gt;   // :55 :100
++ isPartitionKey()   // :104</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">父类 <a href="#c-n4" data-node="ColumnHandle «abstract»">ColumnHandle «abstract»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e24">被关联于 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a> <span class="lbl">“columnHandles :124”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="HiveConnector">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HiveConnector</h4>
+<pre>+ connectorConfig() = hiveConfig_-&gt;config()   //
+    connectors/hive/HiveConnector.h:36
++ canAddDynamicFilter() = true   // :42
++ supportsSplitPreload() = true   // :59
++ createDataSource() → HiveDataSource   //
+    HiveConnector.cpp:73
++ createDataSink() → HiveDataSink   //
+    HiveConnector.cpp:90
+工厂 kHiveConnectorName = &quot;hive&quot;   // HiveConnector.h:92</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e20">依赖/创建 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></dd>
+<dd data-edge="e21">依赖/创建 <a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="HiveDataSink">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HiveDataSink</h4>
+<pre>: public DataSink             // connectors/hive/
+    HiveDataSink.h:493
+# writerFactory_ : shared_ptr&lt;WriterFactory&gt;   //
+    HiveDataSink.cpp:418
++ getWriterFactory(insertHandle-&gt;storageFormat())   //
+    HiveDataSink.cpp:419
++ 分区写入句柄 HiveInsertTableHandle   //
+    HiveDataSink.h:232</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">父类 <a href="#c-n2" data-node="DataSink «abstract»">DataSink «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e21">被依赖/创建于 <a href="#c-n10" data-node="HiveConnector">HiveConnector</a></dd>
+<dd data-edge="e26">依赖/创建 <a href="#c-n22" data-node="Writer «abstract»">Writer «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n13" data-node="SplitReader">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>SplitReader</h4>
+<pre>+ create(split, tableHandle, …) «static»   //
+    connectors/hive/SplitReader.h:57
++ configureReaderOptions(randomSkip)   // :73
++ prepareSplit(metadataFilter, runtimeStats)   // :80
++ next(size, output) : uint64   // :84
+# baseReader_ : unique_ptr&lt;dwio::common::Reader&gt;   //
+    SplitReader.cpp:281
+# baseRowReader_ : unique_ptr&lt;dwio::common::RowReader&gt;
+    // SplitReader.h:178
++ iceberg 表式 → IcebergSplitReader   //
+    SplitReader.cpp:92</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e6">被持有于 <a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a> <span class="lbl">“splitReader_ 1”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e25">依赖/创建 <a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a> <span class="lbl">“getReaderFactory()-&gt;createReader() :281”</span></dd>
+</dl>
+</article>
+<h3 class="group">C. GFV 增项：外部流输入连接器（velox4j / gluten）</h3>
+<article class="cls" id="c-n14" data-node="ExternalStreamConnector">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ExternalStreamConnector</h4>
+<pre>velox4j:src/main/cpp/main/velox4j/connector/
+    ExternalStream.h:136
++ createDataSource() → ExternalStreamDataSource   //
+    :142
++ createDataSink() → VELOX_NYI()   // :159
+kConnectorName = &quot;external-stream&quot;   //
+    ExternalStream.h:169</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">父类 <a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e27">依赖/创建 <a href="#c-n15" data-node="ExternalStreamDataSource">ExternalStreamDataSource</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="ExternalStreamDataSource">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ExternalStreamDataSource</h4>
+<pre>velox4j:…/connector/ExternalStream.h:92
+# streams_ : queue&lt;shared_ptr&lt;ExternalStream&gt;&gt;   //
+    :132
+# current_ : shared_ptr&lt;ExternalStream&gt;   // :133
++ next(size, future)   // ExternalStream.cc:113
++ addDynamicFilter() → VELOX_NYI()   // :109</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e9">父类 <a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e27">被依赖/创建于 <a href="#c-n14" data-node="ExternalStreamConnector">ExternalStreamConnector</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n16" data-node="ValueStreamConnector">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ValueStreamConnector</h4>
+<pre>gluten:cpp/velox/operators/plannodes/
+    RowVectorStream.h:174
++ canAddDynamicFilter() : bool   // :182
++ createDataSource() → ValueStreamDataSource   // :186
++ createDataSink() → VELOX_UNSUPPORTED   // :199
+kValueStreamConnectorName = &quot;value-stream&quot;   // :209</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">父类 <a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e28">依赖/创建 <a href="#c-n17" data-node="ValueStreamDataSource">ValueStreamDataSource</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="ValueStreamDataSource">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ValueStreamDataSource</h4>
+<pre>gluten:…/plannodes/RowVectorStream.h:62
++ addSplit(split)   // RowVectorStream.cc:124
++ next(size, future)   // RowVectorStream.cc:141
++ applyDynamicFilters(input)   //
+    RowVectorStream.cc:190</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e10">父类 <a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e28">被依赖/创建于 <a href="#c-n16" data-node="ValueStreamConnector">ValueStreamConnector</a></dd>
+</dl>
+</article>
+<h3 class="group">D. dwio 读写抽象与格式实现（dwio/）</h3>
+<article class="cls" id="c-n18" data-node="Reader «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>Reader</h4>
+<pre>+ numberOfRows() : optional&lt;uint64&gt; = 0   // dwio/
+    common/Reader.h:180
++ columnStatistics(index) = 0   // :187
++ rowType() : RowTypePtr   // :194
++ typeWithId()   // :200
++ createRowReader(options) : unique_ptr&lt;RowReader&gt; = 0
+    // :207</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">子类 <a href="#c-n24" data-node="ParquetReader">ParquetReader</a></dd>
+<dd data-edge="e12">子类 <a href="#c-n25" data-node="DwrfReader">DwrfReader</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e25">被依赖/创建于 <a href="#c-n13" data-node="SplitReader">SplitReader</a> <span class="lbl">“getReaderFactory()-&gt;createReader() :281”</span></dd>
+<dd data-edge="e29">被依赖/创建于 <a href="#c-n19" data-node="ReaderFactory «abstract»">ReaderFactory «abstract»</a></dd>
+<dd data-edge="e30">依赖/创建 <a href="#c-n23" data-node="RowReader «abstract»">RowReader «abstract»</a> <span class="lbl">“createRowReader() :207”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="ReaderFactory «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>ReaderFactory</h4>
+<pre># format_ : FileFormat           // dwio/common/
+    ReaderFactory.h:64
++ createReader(BufferedInput, ReaderOptions) = 0   //
+    :59
++ registerReaderFactory(factory)   //
+    ReaderFactory.cpp:33
++ getReaderFactory(format)   // ReaderFactory.cpp:51
+入参 BufferedInput：CachedBufferedInput /
+    DirectBufferedInput
+  // hive/HiveConnectorUtil.cpp:757 :770</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e29">依赖/创建 <a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="ScanSpec">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ScanSpec</h4>
+<pre># fieldName_ / channel_        // dwio/common/
+    ScanSpec.h:55 :174
++ setFilter(filter) / addFilter(filter)   // :66 :70
++ setProjectOut(bool) / projectOut()   // :160 :156
++ resetCachedValues(doReorder)   // :275
++ getChildByChannel(channel)   // :286
++ setConstantValue(v)   // :104</pre>
+</article>
+<article class="cls" id="c-n21" data-node="SelectiveColumnReader «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>SelectiveColumnReader</h4>
+<pre>+ read(offset, rows, incomingNulls) = 0   // dwio/
+    common/SelectiveColumnReader.h:170
++ getValues(rows, result) = 0   // :180
++ skip(numValues) / seekTo(offset)   // :173 :191
++ filterRowGroups(...)   // :385
++ resetFilterCaches()   // :162</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e31">被依赖/创建于 <a href="#c-n25" data-node="DwrfReader">DwrfReader</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="Writer «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>Writer</h4>
+<pre>+ write(VectorPtr) = 0            // dwio/common/
+    Writer.h:54
++ flush() = 0   // :58
++ finish() : bool = 0   // :71
++ close() = 0   // :76
++ abort() = 0   // :80
+工厂 WriterFactory::createWriter()   //
+    WriterFactory.h:51</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e13">子类 <a href="#c-n26" data-node="ParquetWriter">ParquetWriter</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">被依赖/创建于 <a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="ParquetReader">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ParquetReader</h4>
+<pre>: public dwio::common::Reader     // dwio/parquet/
+    reader/ParquetReader.h:84
++ numberOfRows() / columnStatistics()   // :92 :94
++ createRowReader() → ParquetRowReader   // :104 :40
+工厂 ParquetReaderFactory   // :113
+注册 registerParquetReaderFactory()   // dwio/parquet/
+    RegisterParquetReader.cpp:23</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">父类 <a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="DwrfReader">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>DwrfReader</h4>
+<pre>: public dwio::common::Reader     // dwio/dwrf/reader/
+    DwrfReader.h:224
++ create(input, options) «static»   // :338
+行读 DwrfRowReader   // :45
+工厂 DwrfReaderFactory   // :355
+ORC 入口 OrcReaderFactory → DwrfReader::create   //
+    dwio/orc/reader/OrcReader.h:24 :33</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">父类 <a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e31">依赖/创建 <a href="#c-n21" data-node="SelectiveColumnReader «abstract»">SelectiveColumnReader «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="RowReader «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>RowReader</h4>
+<pre>+ next(size, result, mutation) : uint64 = 0   // dwio/
+    common/Reader.h:58
++ nextRowNumber() / nextReadSize(size)   // :73 :81
++ updateRuntimeStats(stats) = 0   // :88
++ resetFilterCaches() = 0   // :94
++ estimatedRowSize() : optional&lt;size_t&gt; = 0   // :101
++ allPrefetchIssued() / prefetchUnits()   // :105 :138</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e30">被依赖/创建于 <a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a> <span class="lbl">“createRowReader() :207”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="ParquetWriter">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ParquetWriter</h4>
+<pre>: public dwio::common::Writer     // dwio/parquet/
+    writer/Writer.h:151
+工厂 ParquetWriterFactory   // :215
+DWRF 写入 dwrf/writer/Writer.h:54   // OrcWriterFactory
+    dwrf/writer/Writer.cpp:998
+TEXT 写入 TextWriter（仅写无读）   // dwio/text/writer/
+    TextWriter.h:54</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e13">父类 <a href="#c-n22" data-node="Writer «abstract»">Writer «abstract»</a></dd>
+</dl>
+</article>
+<h3 class="group">E. 序列化器体系（vector/VectorStream.h、serializers/、row/）</h3>
+<article class="cls" id="c-n27" data-node="VectorSerde «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 E</span></header>
+<h4>VectorSerde</h4>
+<pre>+ Kind {kPresto, kCompactRow, kUnsafeRow}    // vector/
+    VectorStream.h:203
++ kind() : Kind   // :236
++ estimateSerializedSize(vector, ranges, sizes,
+    scratch)   // :240
++ createIterativeSerializer(type, rows, arena,
+    options)   // :286
++ createBatchSerializer(...)   // :297
++ deserialize(source, pool, type, result, …)   // :301
+    :320
++ registerVectorSerde() / registerNamedVectorSerde()
+    // :357</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">子类 <a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></dd>
+<dd data-edge="e15">子类 <a href="#c-n30" data-node="CompactRowVectorSerde">CompactRowVectorSerde</a></dd>
+<dd data-edge="e16">子类 <a href="#c-n31" data-node="UnsafeRowVectorSerde">UnsafeRowVectorSerde</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="IterativeVectorSerializer «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 E</span></header>
+<h4>IterativeVectorSerializer</h4>
+<pre>+ append(vector, ranges, scratch)    // vector/
+    VectorStream.h:67
++ append(vector)   // :87
++ maxSerializedSize() = 0   // :119
++ flush(OutputStream*) = 0   // :122
++ clear() / runtimeStats()   // :125 :141</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e17">子类 <a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e32">被依赖/创建于 <a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="PrestoVectorSerde">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>PrestoVectorSerde</h4>
+<pre>: public VectorSerde                // serializers/
+    PrestoSerializer.h:49
++ PrestoOptions{compressionKind,
+    minCompressionRatio=0.8}   // :58
++ createIterativeSerializer →
+    PrestoIterativeVectorSerializer
+    // PrestoIterativeVectorSerializer.h:24
++ createBatchSerializer → PrestoBatchVectorSerializer
+    // PrestoBatchVectorSerializer.h:23
++ registerVectorSerde() «static»   //
+    PrestoSerializer.cpp:256</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">父类 <a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e32">依赖/创建 <a href="#c-n28" data-node="IterativeVectorSerializer «abstract»">IterativeVectorSerializer «abstract»</a></dd>
+<dd data-edge="e33">依赖/创建 <a href="#c-n32" data-node="BatchVectorSerializer «abstract»">BatchVectorSerializer «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n30" data-node="CompactRowVectorSerde">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>CompactRowVectorSerde</h4>
+<pre>: public VectorSerde(kCompactRow)     // serializers/
+    CompactRowSerializer.h:23
++ createIterativeSerializer → RowSerializer&lt;CompactRow&gt;
+    // CompactRowSerializer.cpp:27
++ estimateSerializedSize / deserialize   //
+    CompactRowSerializer.h:27 :40
++ registerNamedVectorSerde()   //
+    CompactRowSerializer.cpp:160</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">父类 <a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e34">依赖/创建 <a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a> <span class="lbl">“RowSerializer&lt;CompactRow&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n31" data-node="UnsafeRowVectorSerde">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>UnsafeRowVectorSerde</h4>
+<pre>: public VectorSerde(kUnsafeRow)     // serializers/
+    UnsafeRowSerializer.h:22
++ createIterativeSerializer →
+    RowSerializer&lt;UnsafeRowFast&gt;
+    // UnsafeRowSerializer.cpp:36
++ estimateSerializedSize / deserialize   //
+    UnsafeRowSerializer.h:26 :40
++ registerNamedVectorSerde()   //
+    UnsafeRowSerializer.cpp:86</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e16">父类 <a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e35">依赖/创建 <a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a> <span class="lbl">“RowSerializer&lt;UnsafeRowFast&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="BatchVectorSerializer «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 E</span></header>
+<h4>BatchVectorSerializer</h4>
+<pre>+ serialize(vector, ranges, scratch, stream) = 0   //
+    vector/VectorStream.h:156
++ estimateSerializedSize(vector, ranges, sizes,
+    scratch)   // :170</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e33">被依赖/创建于 <a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n33" data-node="RowSerializer&lt;Serializer&gt;">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>RowSerializer&lt;Serializer&gt;</h4>
+<pre>: public IterativeVectorSerializer    // serializers/
+    RowSerializer.h:45
++ append(vector, ranges, scratch) / append(vector)   //
+    :52 :94
++ maxSerializedSize() / flush(out)   // :122 :136
++ serializeRanges(ranges, out)   // :197
+内含 RowIteratorImpl / RowDeserializer   // :271 :309
+Serializer = row::UnsafeRowFast（Spark UnsafeRow）   //
+    row/UnsafeRowFast.h:23</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e17">父类 <a href="#c-n28" data-node="IterativeVectorSerializer «abstract»">IterativeVectorSerializer «abstract»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e36">关联到 <a href="#c-n34" data-node="row::CompactRow">row::CompactRow</a> <span class="lbl">“Serializer = row::CompactRow”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e34">被依赖/创建于 <a href="#c-n30" data-node="CompactRowVectorSerde">CompactRowVectorSerde</a> <span class="lbl">“RowSerializer&lt;CompactRow&gt;”</span></dd>
+<dd data-edge="e35">被依赖/创建于 <a href="#c-n31" data-node="UnsafeRowVectorSerde">UnsafeRowVectorSerde</a> <span class="lbl">“RowSerializer&lt;UnsafeRowFast&gt;”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n34" data-node="row::CompactRow">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>row::CompactRow</h4>
+<pre>+ CompactRow(RowVectorPtr)         // row/
+    CompactRow.h:25
++ serializedRowSizes(rows, sizes)   // :30
++ fixedRowSize(rowType) «static»   // :36
++ serialize(index, buffer) : int32   // :44
++ deserialize(data, rowType, pool) «static»   // :60</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e36">被关联于 <a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a> <span class="lbl">“Serializer = row::CompactRow”</span></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">37 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></td><td><a href="#c-n10" data-node="HiveConnector">HiveConnector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n3" data-node="ConnectorSplit «struct»">ConnectorSplit «struct»</a></td><td><a href="#c-n7" data-node="HiveConnectorSplit «struct»">HiveConnectorSplit «struct»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n5" data-node="ConnectorTableHandle «abstract»">ConnectorTableHandle «abstract»</a></td><td><a href="#c-n8" data-node="HiveTableHandle">HiveTableHandle</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="ColumnHandle «abstract»">ColumnHandle «abstract»</a></td><td><a href="#c-n9" data-node="HiveColumnHandle">HiveColumnHandle</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n2" data-node="DataSink «abstract»">DataSink «abstract»</a></td><td><a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td><a href="#c-n13" data-node="SplitReader">SplitReader</a></td><td>splitReader_ 1</td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></td><td><a href="#c-n14" data-node="ExternalStreamConnector">ExternalStreamConnector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></td><td><a href="#c-n16" data-node="ValueStreamConnector">ValueStreamConnector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></td><td><a href="#c-n15" data-node="ExternalStreamDataSource">ExternalStreamDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></td><td><a href="#c-n17" data-node="ValueStreamDataSource">ValueStreamDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></td><td><a href="#c-n24" data-node="ParquetReader">ParquetReader</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></td><td><a href="#c-n25" data-node="DwrfReader">DwrfReader</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n22" data-node="Writer «abstract»">Writer «abstract»</a></td><td><a href="#c-n26" data-node="ParquetWriter">ParquetWriter</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></td><td><a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></td><td><a href="#c-n30" data-node="CompactRowVectorSerde">CompactRowVectorSerde</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n27" data-node="VectorSerde «abstract»">VectorSerde «abstract»</a></td><td><a href="#c-n31" data-node="UnsafeRowVectorSerde">UnsafeRowVectorSerde</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="IterativeVectorSerializer «abstract»">IterativeVectorSerializer «abstract»</a></td><td><a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></td><td><a href="#c-n0" data-node="DataSource «abstract»">DataSource «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="Connector «abstract»">Connector «abstract»</a></td><td><a href="#c-n2" data-node="DataSink «abstract»">DataSink «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n10" data-node="HiveConnector">HiveConnector</a></td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n10" data-node="HiveConnector">HiveConnector</a></td><td><a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td><a href="#c-n8" data-node="HiveTableHandle">HiveTableHandle</a></td><td>hiveTableHandle_ :111</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td><a href="#c-n7" data-node="HiveConnectorSplit «struct»">HiveConnectorSplit «struct»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n11" data-node="HiveDataSource">HiveDataSource</a></td><td><a href="#c-n9" data-node="HiveColumnHandle">HiveColumnHandle</a></td><td>columnHandles :124</td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n13" data-node="SplitReader">SplitReader</a></td><td><a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></td><td>getReaderFactory()-&gt;createReader() :281</td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n12" data-node="HiveDataSink">HiveDataSink</a></td><td><a href="#c-n22" data-node="Writer «abstract»">Writer «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e27"><td>28</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n14" data-node="ExternalStreamConnector">ExternalStreamConnector</a></td><td><a href="#c-n15" data-node="ExternalStreamDataSource">ExternalStreamDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e28"><td>29</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n16" data-node="ValueStreamConnector">ValueStreamConnector</a></td><td><a href="#c-n17" data-node="ValueStreamDataSource">ValueStreamDataSource</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e29"><td>30</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n19" data-node="ReaderFactory «abstract»">ReaderFactory «abstract»</a></td><td><a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e30"><td>31</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n18" data-node="Reader «abstract»">Reader «abstract»</a></td><td><a href="#c-n23" data-node="RowReader «abstract»">RowReader «abstract»</a></td><td>createRowReader() :207</td></tr>
+<tr class="edge-row" data-edge="e31"><td>32</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n25" data-node="DwrfReader">DwrfReader</a></td><td><a href="#c-n21" data-node="SelectiveColumnReader «abstract»">SelectiveColumnReader «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e32"><td>33</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></td><td><a href="#c-n28" data-node="IterativeVectorSerializer «abstract»">IterativeVectorSerializer «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e33"><td>34</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n29" data-node="PrestoVectorSerde">PrestoVectorSerde</a></td><td><a href="#c-n32" data-node="BatchVectorSerializer «abstract»">BatchVectorSerializer «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e34"><td>35</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n30" data-node="CompactRowVectorSerde">CompactRowVectorSerde</a></td><td><a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a></td><td>RowSerializer&lt;CompactRow&gt;</td></tr>
+<tr class="edge-row" data-edge="e35"><td>36</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n31" data-node="UnsafeRowVectorSerde">UnsafeRowVectorSerde</a></td><td><a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a></td><td>RowSerializer&lt;UnsafeRowFast&gt;</td></tr>
+<tr class="edge-row" data-edge="e36"><td>37</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n33" data-node="RowSerializer&lt;Serializer&gt;">RowSerializer&lt;Serializer&gt;</a></td><td><a href="#c-n34" data-node="row::CompactRow">row::CompactRow</a></td><td>Serializer = row::CompactRow</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 5481, "H": 2288, "panels": [{"name": "A", "letter": "A", "title": "A. 连接器抽象（connectors/Connector.h）", "rect": [26, 92, 3182, 361]}, {"name": "B", "letter": "B", "title": "B. Hive 连接器实现（connectors/hive/）", "rect": [26, 483, 2675, 597]}, {"name": "E", "letter": "C", "title": "C. GFV 增项：外部流输入连接器（velox4j / gluten）", "rect": [3248, 92, 1757, 259]}, {"name": "C", "letter": "D", "title": "D. dwio 读写抽象与格式实现（dwio/）", "rect": [3248, 381, 1795, 765]}, {"name": "D", "letter": "E", "title": "E. 序列化器体系（vector/VectorStream.h、serializers/、row/）", "rect": [3248, 1176, 2207, 1086]}], "nodes": [{"id": "n0", "name": "DataSource «abstract»", "title": "DataSource", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ addSplit(split) = 0                 // connectors/", "    Connector.h:269", "+ next(size, future) : optional<RowVectorPtr> = 0   //", "    :276", "+ addDynamicFilter(outputChannel, filter) = 0   // :284", "+ getCompletedBytes() / getCompletedRows() = 0   //", "    :289 :292", "+ runtimeStats() : map<string, RuntimeCounter> = 0   //", "    :294", "+ snapshotState(id) / commit(id) / abortCheckpoint(id)", "    // :296 :303 :307", "+ allPrefetchIssued() / setFromDataSource(src) /", "    cancel()   // :312 :320 :348"], "x": 70, "y": 152, "w": 425, "h": 257}, {"id": "n1", "name": "Connector «abstract»", "title": "Connector", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["# id_ : string                      // connectors/", "    Connector.h:571", "+ canAddDynamicFilter() : bool = false   // :586", "+ createDataSource(outputType, tableHandle,", "    columnHandles, ctx) = 0   // :596", "+ supportsSplitPreload() : bool = false   // :608", "+ createDataSink(inputType, insertHandle, ctx,", "    commitStrategy) = 0   // :668", "+ getTracker(scanId, loadQuantum) «static»   // :678", "+ 注册：registerConnectorFactory() / getConnector()   //", "    :720 :747"], "x": 521, "y": 152, "w": 424, "h": 223}, {"id": "n2", "name": "DataSink «abstract»", "title": "DataSink", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ appendData(RowVectorPtr) = 0         // connectors/", "    Connector.h:217", "+ finish() : bool = 0   // :224", "+ close() : vector<string> = 0   // :229", "+ abort() = 0   // :233", "+ stats() : Stats = 0   // :236   Stats 定义 :198", "+ snapshot(id) / commit(id) / restoreState(records)   /", "    / :239 :248 :256", "+ setWatermark(watermarkMs)   // :253"], "x": 971, "y": 152, "w": 425, "h": 189}, {"id": "n3", "name": "ConnectorSplit «struct»", "title": "ConnectorSplit", "st": ["struct"], "kind": "struct", "panel": "A", "lines": ["# connectorId : string      // connectors/", "    Connector.h:61", "# splitWeight : int64 = 0   // :62", "# cacheable : bool = true   // :63", "+ dataSource : unique_ptr<AsyncSource<DataSource>>   //", "    :65 预加载", "+ toString()   // :82"], "x": 1422, "y": 152, "w": 425, "h": 155}, {"id": "n4", "name": "ColumnHandle «abstract»", "title": "ColumnHandle", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ name() : string              // connectors/", "    Connector.h:95", "+ serialize() / serializeBase(name)   // :99 :102", "= ColumnHandlePtr = shared_ptr<const ColumnHandle>   //", "    :105"], "x": 1873, "y": 152, "w": 425, "h": 121}, {"id": "n5", "name": "ConnectorTableHandle «abstract»", "title": "ConnectorTableHandle", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["# connectorId_ : string  // connectors/Connector.h:140", "+ name() : string   // :125", "+ supportsIndexLookup() = false   // :130"], "x": 2324, "y": 152, "w": 418, "h": 87}, {"id": "n6", "name": "ConnectorInsertTableHandle «abstract»", "title": "ConnectorInsertTableHandle", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ supportsMultiThreading() = false   // connectors/", "    Connector.h:152", "+ supportsRowKind() = false   // :161", "+ toString() = 0   // :165"], "x": 2768, "y": 152, "w": 396, "h": 104}, {"id": "n7", "name": "HiveConnectorSplit «struct»", "title": "HiveConnectorSplit", "st": ["struct"], "kind": "struct", "panel": "B", "lines": ["+ filePath : string       // connectors/hive/", "    HiveConnectorSplit.h:46", "+ fileFormat : FileFormat   // :47", "+ start / length : uint64   // :48 :49", "+ partitionKeys : map<string, optional<string>>   //", "    :55", "+ tableBucketNumber / customSplitInfo / infoColumns   /", "    / :57 :58 :67", "+ properties : optional<FileProperties>   // :71"], "x": 499, "y": 543, "w": 425, "h": 189}, {"id": "n8", "name": "HiveTableHandle", "title": "HiveTableHandle", "st": [], "kind": "class", "panel": "B", "lines": ["# tableName_ : string        // connectors/hive/", "    TableHandle.h:186", "# filterPushdownEnabled_ : bool   // :187", "# subfieldFilters_ : SubfieldFilters   // :188", "# remainingFilter_ : TypedExprPtr   // :189", "# dataColumns_ : RowTypePtr   // :190"], "x": 950, "y": 543, "w": 374, "h": 138}, {"id": "n9", "name": "HiveColumnHandle", "title": "HiveColumnHandle", "st": [], "kind": "class", "panel": "B", "lines": ["+ ColumnType {kPartitionKey, kRegular, kSynthesized,", "    kRowIndex, kRowId}   // TableHandle.h:28", "# dataType_ / hiveType_ : TypePtr   // :53 :54  须", "    equivalent :63", "# requiredSubfields_ : vector<Subfield>   // :55 :100", "+ isPartitionKey()   // :104"], "x": 1350, "y": 543, "w": 410, "h": 138}, {"id": "n10", "name": "HiveConnector", "title": "HiveConnector", "st": [], "kind": "class", "panel": "B", "lines": ["+ connectorConfig() = hiveConfig_->config()   //", "    connectors/hive/HiveConnector.h:36", "+ canAddDynamicFilter() = true   // :42", "+ supportsSplitPreload() = true   // :59", "+ createDataSource() → HiveDataSource   //", "    HiveConnector.cpp:73", "+ createDataSink() → HiveDataSink   //", "    HiveConnector.cpp:90", "工厂 kHiveConnectorName = \"hive\"   // HiveConnector.h:92"], "x": 1786, "y": 543, "w": 427, "h": 189}, {"id": "n11", "name": "HiveDataSource", "title": "HiveDataSource", "st": [], "kind": "class", "panel": "B", "lines": ["# split_ : shared_ptr<HiveConnectorSplit>     //", "    connectors/hive/HiveDataSource.h:110", "# scanSpec_ : shared_ptr<ScanSpec>   // :112", "# splitReader_ : unique_ptr<SplitReader>   // :114", "# readerOutputType_ : RowTypePtr   // :119", "# remainingFilterExprSet_ : unique_ptr<ExprSet>   //", "    :167", "+ addSplit()   // HiveDataSource.cpp:300", "+ next(size, future)   // HiveDataSource.cpp:369", "+ addDynamicFilter()   // HiveDataSource.cpp:464"], "x": 70, "y": 543, "w": 403, "h": 206}, {"id": "n12", "name": "HiveDataSink", "title": "HiveDataSink", "st": [], "kind": "class", "panel": "B", "lines": [": public DataSink             // connectors/hive/", "    HiveDataSink.h:493", "# writerFactory_ : shared_ptr<WriterFactory>   //", "    HiveDataSink.cpp:418", "+ getWriterFactory(insertHandle->storageFormat())   //", "    HiveDataSink.cpp:419", "+ 分区写入句柄 HiveInsertTableHandle   //", "    HiveDataSink.h:232"], "x": 2239, "y": 543, "w": 418, "h": 172}, {"id": "n13", "name": "SplitReader", "title": "SplitReader", "st": [], "kind": "class", "panel": "B", "lines": ["+ create(split, tableHandle, …) «static»   //", "    connectors/hive/SplitReader.h:57", "+ configureReaderOptions(randomSkip)   // :73", "+ prepareSplit(metadataFilter, runtimeStats)   // :80", "+ next(size, output) : uint64   // :84", "# baseReader_ : unique_ptr<dwio::common::Reader>   //", "    SplitReader.cpp:281", "# baseRowReader_ : unique_ptr<dwio::common::RowReader>", "    // SplitReader.h:178", "+ iceberg 表式 → IcebergSplitReader   //", "    SplitReader.cpp:92"], "x": 70, "y": 813, "w": 418, "h": 223}, {"id": "n14", "name": "ExternalStreamConnector", "title": "ExternalStreamConnector", "st": [], "kind": "class", "panel": "E", "lines": ["velox4j:src/main/cpp/main/velox4j/connector/", "    ExternalStream.h:136", "+ createDataSource() → ExternalStreamDataSource   //", "    :142", "+ createDataSink() → VELOX_NYI()   // :159", "kConnectorName = \"external-stream\"   //", "    ExternalStream.h:169"], "x": 3292, "y": 152, "w": 403, "h": 155}, {"id": "n15", "name": "ExternalStreamDataSource", "title": "ExternalStreamDataSource", "st": [], "kind": "class", "panel": "E", "lines": ["velox4j:…/connector/ExternalStream.h:92", "# streams_ : queue<shared_ptr<ExternalStream>>   //", "    :132", "# current_ : shared_ptr<ExternalStream>   // :133", "+ next(size, future)   // ExternalStream.cc:113", "+ addDynamicFilter() → VELOX_NYI()   // :109"], "x": 3721, "y": 152, "w": 396, "h": 138}, {"id": "n16", "name": "ValueStreamConnector", "title": "ValueStreamConnector", "st": [], "kind": "class", "panel": "E", "lines": ["gluten:cpp/velox/operators/plannodes/", "    RowVectorStream.h:174", "+ canAddDynamicFilter() : bool   // :182", "+ createDataSource() → ValueStreamDataSource   // :186", "+ createDataSink() → VELOX_UNSUPPORTED   // :199", "kValueStreamConnectorName = \"value-stream\"   // :209"], "x": 4143, "y": 152, "w": 418, "h": 138}, {"id": "n17", "name": "ValueStreamDataSource", "title": "ValueStreamDataSource", "st": [], "kind": "class", "panel": "E", "lines": ["gluten:…/plannodes/RowVectorStream.h:62", "+ addSplit(split)   // RowVectorStream.cc:124", "+ next(size, future)   // RowVectorStream.cc:141", "+ applyDynamicFilters(input)   //", "    RowVectorStream.cc:190"], "x": 4587, "y": 152, "w": 374, "h": 121}, {"id": "n18", "name": "Reader «abstract»", "title": "Reader", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ numberOfRows() : optional<uint64> = 0   // dwio/", "    common/Reader.h:180", "+ columnStatistics(index) = 0   // :187", "+ rowType() : RowTypePtr   // :194", "+ typeWithId()   // :200", "+ createRowReader(options) : unique_ptr<RowReader> = 0", "    // :207"], "x": 3292, "y": 441, "w": 418, "h": 155}, {"id": "n19", "name": "ReaderFactory «abstract»", "title": "ReaderFactory", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["# format_ : FileFormat           // dwio/common/", "    ReaderFactory.h:64", "+ createReader(BufferedInput, ReaderOptions) = 0   //", "    :59", "+ registerReaderFactory(factory)   //", "    ReaderFactory.cpp:33", "+ getReaderFactory(format)   // ReaderFactory.cpp:51", "入参 BufferedInput：CachedBufferedInput /", "    DirectBufferedInput", "  // hive/HiveConnectorUtil.cpp:757 :770"], "x": 3736, "y": 441, "w": 410, "h": 206}, {"id": "n20", "name": "ScanSpec", "title": "ScanSpec", "st": [], "kind": "class", "panel": "C", "lines": ["# fieldName_ / channel_        // dwio/common/", "    ScanSpec.h:55 :174", "+ setFilter(filter) / addFilter(filter)   // :66 :70", "+ setProjectOut(bool) / projectOut()   // :160 :156", "+ resetCachedValues(doReorder)   // :275", "+ getChildByChannel(channel)   // :286", "+ setConstantValue(v)   // :104"], "x": 4172, "y": 441, "w": 403, "h": 155}, {"id": "n21", "name": "SelectiveColumnReader «abstract»", "title": "SelectiveColumnReader", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ read(offset, rows, incomingNulls) = 0   // dwio/", "    common/SelectiveColumnReader.h:170", "+ getValues(rows, result) = 0   // :180", "+ skip(numValues) / seekTo(offset)   // :173 :191", "+ filterRowGroups(...)   // :385", "+ resetFilterCaches()   // :162"], "x": 4601, "y": 441, "w": 388, "h": 138}, {"id": "n22", "name": "Writer «abstract»", "title": "Writer", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ write(VectorPtr) = 0            // dwio/common/", "    Writer.h:54", "+ flush() = 0   // :58", "+ finish() : bool = 0   // :71", "+ close() = 0   // :76", "+ abort() = 0   // :80", "工厂 WriterFactory::createWriter()   //", "    WriterFactory.h:51"], "x": 3292, "y": 711, "w": 381, "h": 172}, {"id": "n23", "name": "RowReader «abstract»", "title": "RowReader", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ next(size, result, mutation) : uint64 = 0   // dwio/", "    common/Reader.h:58", "+ nextRowNumber() / nextReadSize(size)   // :73 :81", "+ updateRuntimeStats(stats) = 0   // :88", "+ resetFilterCaches() = 0   // :94", "+ estimatedRowSize() : optional<size_t> = 0   // :101", "+ allPrefetchIssued() / prefetchUnits()   // :105 :138"], "x": 4581, "y": 711, "w": 418, "h": 155}, {"id": "n24", "name": "ParquetReader", "title": "ParquetReader", "st": [], "kind": "class", "panel": "C", "lines": [": public dwio::common::Reader     // dwio/parquet/", "    reader/ParquetReader.h:84", "+ numberOfRows() / columnStatistics()   // :92 :94", "+ createRowReader() → ParquetRowReader   // :104 :40", "工厂 ParquetReaderFactory   // :113", "注册 registerParquetReaderFactory()   // dwio/parquet/", "    RegisterParquetReader.cpp:23"], "x": 3699, "y": 711, "w": 412, "h": 155}, {"id": "n25", "name": "DwrfReader", "title": "DwrfReader", "st": [], "kind": "class", "panel": "C", "lines": [": public dwio::common::Reader     // dwio/dwrf/reader/", "    DwrfReader.h:224", "+ create(input, options) «static»   // :338", "行读 DwrfRowReader   // :45", "工厂 DwrfReaderFactory   // :355", "ORC 入口 OrcReaderFactory → DwrfReader::create   //", "    dwio/orc/reader/OrcReader.h:24 :33"], "x": 4137, "y": 711, "w": 418, "h": 155}, {"id": "n26", "name": "ParquetWriter", "title": "ParquetWriter", "st": [], "kind": "class", "panel": "C", "lines": [": public dwio::common::Writer     // dwio/parquet/", "    writer/Writer.h:151", "工厂 ParquetWriterFactory   // :215", "DWRF 写入 dwrf/writer/Writer.h:54   // OrcWriterFactory", "    dwrf/writer/Writer.cpp:998", "TEXT 写入 TextWriter（仅写无读）   // dwio/text/writer/", "    TextWriter.h:54"], "x": 3292, "y": 947, "w": 420, "h": 155}, {"id": "n27", "name": "VectorSerde «abstract»", "title": "VectorSerde", "st": ["abstract"], "kind": "abstract", "panel": "D", "lines": ["+ Kind {kPresto, kCompactRow, kUnsafeRow}    // vector/", "    VectorStream.h:203", "+ kind() : Kind   // :236", "+ estimateSerializedSize(vector, ranges, sizes,", "    scratch)   // :240", "+ createIterativeSerializer(type, rows, arena,", "    options)   // :286", "+ createBatchSerializer(...)   // :297", "+ deserialize(source, pool, type, result, …)   // :301", "    :320", "+ registerVectorSerde() / registerNamedVectorSerde()", "    // :357"], "x": 4119.833333333333, "y": 1236, "w": 425, "h": 240}, {"id": "n28", "name": "IterativeVectorSerializer «abstract»", "title": "IterativeVectorSerializer", "st": ["abstract"], "kind": "abstract", "panel": "D", "lines": ["+ append(vector, ranges, scratch)    // vector/", "    VectorStream.h:67", "+ append(vector)   // :87", "+ maxSerializedSize() = 0   // :119", "+ flush(OutputStream*) = 0   // :122", "+ clear() / runtimeStats()   // :125 :141"], "x": 3292, "y": 1540, "w": 367, "h": 138}, {"id": "n29", "name": "PrestoVectorSerde", "title": "PrestoVectorSerde", "st": [], "kind": "class", "panel": "D", "lines": [": public VectorSerde                // serializers/", "    PrestoSerializer.h:49", "+ PrestoOptions{compressionKind,", "    minCompressionRatio=0.8}   // :58", "+ createIterativeSerializer →", "    PrestoIterativeVectorSerializer", "    // PrestoIterativeVectorSerializer.h:24", "+ createBatchSerializer → PrestoBatchVectorSerializer", "    // PrestoBatchVectorSerializer.h:23", "+ registerVectorSerde() «static»   //", "    PrestoSerializer.cpp:256"], "x": 3685, "y": 1540, "w": 410, "h": 223}, {"id": "n30", "name": "CompactRowVectorSerde", "title": "CompactRowVectorSerde", "st": [], "kind": "class", "panel": "D", "lines": [": public VectorSerde(kCompactRow)     // serializers/", "    CompactRowSerializer.h:23", "+ createIterativeSerializer → RowSerializer<CompactRow>", "    // CompactRowSerializer.cpp:27", "+ estimateSerializedSize / deserialize   //", "    CompactRowSerializer.h:27 :40", "+ registerNamedVectorSerde()   //", "    CompactRowSerializer.cpp:160"], "x": 4121, "y": 1540, "w": 425, "h": 172}, {"id": "n31", "name": "UnsafeRowVectorSerde", "title": "UnsafeRowVectorSerde", "st": [], "kind": "class", "panel": "D", "lines": [": public VectorSerde(kUnsafeRow)     // serializers/", "    UnsafeRowSerializer.h:22", "+ createIterativeSerializer →", "    RowSerializer<UnsafeRowFast>", "    // UnsafeRowSerializer.cpp:36", "+ estimateSerializedSize / deserialize   //", "    UnsafeRowSerializer.h:26 :40", "+ registerNamedVectorSerde()   //", "    UnsafeRowSerializer.cpp:86"], "x": 4572, "y": 1540, "w": 403, "h": 189}, {"id": "n32", "name": "BatchVectorSerializer «abstract»", "title": "BatchVectorSerializer", "st": ["abstract"], "kind": "abstract", "panel": "D", "lines": ["+ serialize(vector, ranges, scratch, stream) = 0   //", "    vector/VectorStream.h:156", "+ estimateSerializedSize(vector, ranges, sizes,", "    scratch)   // :170"], "x": 5001, "y": 1540, "w": 410, "h": 104}, {"id": "n33", "name": "RowSerializer<Serializer>", "title": "RowSerializer<Serializer>", "st": [], "kind": "class", "panel": "D", "lines": [": public IterativeVectorSerializer    // serializers/", "    RowSerializer.h:45", "+ append(vector, ranges, scratch) / append(vector)   //", "    :52 :94", "+ maxSerializedSize() / flush(out)   // :122 :136", "+ serializeRanges(ranges, out)   // :197", "内含 RowIteratorImpl / RowDeserializer   // :271 :309", "Serializer = row::UnsafeRowFast（Spark UnsafeRow）   //", "    row/UnsafeRowFast.h:23"], "x": 3292, "y": 1827, "w": 425, "h": 189}, {"id": "n34", "name": "row::CompactRow", "title": "row::CompactRow", "st": [], "kind": "class", "panel": "D", "lines": ["+ CompactRow(RowVectorPtr)         // row/", "    CompactRow.h:25", "+ serializedRowSizes(rows, sizes)   // :30", "+ fixedRowSize(rowType) «static»   // :36", "+ serialize(index, buffer) : int32   // :44", "+ deserialize(data, rowType, pool) «static»   // :60"], "x": 3292, "y": 2080, "w": 403, "h": 138}], "edges": [{"id": "e0", "kind": "inh", "src": "Connector «abstract»", "dst": "HiveConnector", "label": ""}, {"id": "e1", "kind": "inh", "src": "ConnectorSplit «struct»", "dst": "HiveConnectorSplit «struct»", "label": ""}, {"id": "e2", "kind": "inh", "src": "ConnectorTableHandle «abstract»", "dst": "HiveTableHandle", "label": ""}, {"id": "e3", "kind": "inh", "src": "ColumnHandle «abstract»", "dst": "HiveColumnHandle", "label": ""}, {"id": "e4", "kind": "inh", "src": "DataSource «abstract»", "dst": "HiveDataSource", "label": ""}, {"id": "e5", "kind": "inh", "src": "DataSink «abstract»", "dst": "HiveDataSink", "label": ""}, {"id": "e6", "kind": "comp", "src": "HiveDataSource", "dst": "SplitReader", "label": "splitReader_ 1"}, {"id": "e7", "kind": "inh", "src": "Connector «abstract»", "dst": "ExternalStreamConnector", "label": ""}, {"id": "e8", "kind": "inh", "src": "Connector «abstract»", "dst": "ValueStreamConnector", "label": ""}, {"id": "e9", "kind": "inh", "src": "DataSource «abstract»", "dst": "ExternalStreamDataSource", "label": ""}, {"id": "e10", "kind": "inh", "src": "DataSource «abstract»", "dst": "ValueStreamDataSource", "label": ""}, {"id": "e11", "kind": "inh", "src": "Reader «abstract»", "dst": "ParquetReader", "label": ""}, {"id": "e12", "kind": "inh", "src": "Reader «abstract»", "dst": "DwrfReader", "label": ""}, {"id": "e13", "kind": "inh", "src": "Writer «abstract»", "dst": "ParquetWriter", "label": ""}, {"id": "e14", "kind": "inh", "src": "VectorSerde «abstract»", "dst": "PrestoVectorSerde", "label": ""}, {"id": "e15", "kind": "inh", "src": "VectorSerde «abstract»", "dst": "CompactRowVectorSerde", "label": ""}, {"id": "e16", "kind": "inh", "src": "VectorSerde «abstract»", "dst": "UnsafeRowVectorSerde", "label": ""}, {"id": "e17", "kind": "inh", "src": "IterativeVectorSerializer «abstract»", "dst": "RowSerializer<Serializer>", "label": ""}, {"id": "e18", "kind": "dep", "src": "Connector «abstract»", "dst": "DataSource «abstract»", "label": ""}, {"id": "e19", "kind": "dep", "src": "Connector «abstract»", "dst": "DataSink «abstract»", "label": ""}, {"id": "e20", "kind": "dep", "src": "HiveConnector", "dst": "HiveDataSource", "label": ""}, {"id": "e21", "kind": "dep", "src": "HiveConnector", "dst": "HiveDataSink", "label": ""}, {"id": "e22", "kind": "assoc", "src": "HiveDataSource", "dst": "HiveTableHandle", "label": "hiveTableHandle_ :111"}, {"id": "e23", "kind": "assoc", "src": "HiveDataSource", "dst": "HiveConnectorSplit «struct»", "label": ""}, {"id": "e24", "kind": "assoc", "src": "HiveDataSource", "dst": "HiveColumnHandle", "label": "columnHandles :124"}, {"id": "e25", "kind": "dep", "src": "SplitReader", "dst": "Reader «abstract»", "label": "getReaderFactory()->createReader() :281"}, {"id": "e26", "kind": "dep", "src": "HiveDataSink", "dst": "Writer «abstract»", "label": ""}, {"id": "e27", "kind": "dep", "src": "ExternalStreamConnector", "dst": "ExternalStreamDataSource", "label": ""}, {"id": "e28", "kind": "dep", "src": "ValueStreamConnector", "dst": "ValueStreamDataSource", "label": ""}, {"id": "e29", "kind": "dep", "src": "ReaderFactory «abstract»", "dst": "Reader «abstract»", "label": ""}, {"id": "e30", "kind": "dep", "src": "Reader «abstract»", "dst": "RowReader «abstract»", "label": "createRowReader() :207"}, {"id": "e31", "kind": "dep", "src": "DwrfReader", "dst": "SelectiveColumnReader «abstract»", "label": ""}, {"id": "e32", "kind": "dep", "src": "PrestoVectorSerde", "dst": "IterativeVectorSerializer «abstract»", "label": ""}, {"id": "e33", "kind": "dep", "src": "PrestoVectorSerde", "dst": "BatchVectorSerializer «abstract»", "label": ""}, {"id": "e34", "kind": "dep", "src": "CompactRowVectorSerde", "dst": "RowSerializer<Serializer>", "label": "RowSerializer<CompactRow>"}, {"id": "e35", "kind": "dep", "src": "UnsafeRowVectorSerde", "dst": "RowSerializer<Serializer>", "label": "RowSerializer<UnsafeRowFast>"}, {"id": "e36", "kind": "assoc", "src": "RowSerializer<Serializer>", "dst": "row::CompactRow", "label": "Serializer = row::CompactRow"}], "title": "第9章 连接器、文件格式与序列化 类图", "subtitle": "源码锚点：repos/velox  velox/connectors/、velox/dwio/、velox/serializers/、velox/row/（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

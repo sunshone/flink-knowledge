@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 4 章 Plan 表示与接入 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 4 章 Plan 表示与接入</h1>
+<p class="lead">本章讲 velox 内核中承载“逻辑计划”的表示与接入层：<code>PlanNode</code> 树表示算子语义，<code>ITypedExpr</code> 树表示表达式，<code>PlanFragment</code> 表示片段级执行提示，<code>QueryCtx</code>/<code>QueryConfig</code> 表示查询级上下文。覆盖 <code>core/</code> 下的 <code>PlanNode</code>、<code>PlanFragment</code>、<code>ITypedExpr</code>、<code>Expressions</code>、<code>QueryCtx</code>、<code>QueryConfig</code>、<code>ExpressionEvaluator</code> 等文件，<code>substrait/</code> 的 Substrait 双向转换器，<code>parse/</code> 的 DuckDB SQL 解析路径与类型推导钩子，以及 <code>common/serialization/</code> 的 <code>ISerializable</code> 接口与注册表。本层只“表示”计划，不做优化、不做执行，<code>exec/</code> 把 <code>PlanFragment</code> 翻译成 Driver/Operator。GFV 的实际入口不是 Substrait，而是 velox4j 的 Java <code>PlanNode</code> 镜像经 JSON 传入后用 <code>ISerializable::deserialize</code> 还原。</p>
+
+<h2 id="s1">4.1 定位与范围</h2>
+<ul class="points">
+  <li>锚点基线：锚点基于 repos/velox 分支 <code>gluten-20260829</code>，路径相对 <code>repos/velox/velox/</code>（如 <code>core/PlanNode.h:154</code>）；跨仓库锚点带前缀 <code>gluten:</code>（相对 repos/gluten）、<code>velox4j:</code>（相对 repos/velox4j）。</li>
+  <li>定位：承载“逻辑计划”的数据结构层——<code>PlanNode</code> 树（算子语义）、<code>ITypedExpr</code> 树（表达式）、<code>PlanFragment</code>（片段级执行提示）、<code>QueryCtx</code>/<code>QueryConfig</code>（查询级上下文）。</li>
+  <li>边界：本层只“表示”计划，不做优化、不做执行；<code>exec/</code> 把 <code>PlanFragment</code> 翻译成 Driver/Operator（<code>exec/Task.h:77</code>，见第7章）。</li>
+  <li>接入面一：Substrait 协议转换，<code>substrait/</code> 提供 Substrait→Velox 与 Velox→Substrait 双向转换器。</li>
+  <li>接入面二：folly::dynamic JSON 序列化，<code>common/serialization/</code> 提供 <code>ISerializable</code> 接口与按名字查找的创建函数注册表。</li>
+  <li>辅助面：<code>parse/</code> 提供 SQL→<code>PlanNode</code> 的 DuckDB 路径与“隐式类型表达式→<code>ITypedExpr</code>”的类型推导钩子；不是 GFV 运行时路径。</li>
+  <li>GFV 实际入口：gluten-flink 主代码不使用 Substrait，而是构造 velox4j 的 Java <code>PlanNode</code> 镜像，经 JSON 传入 velox4j 后用 <code>ISerializable::deserialize</code> 还原（详见 4.8）。</li>
+  <li>说明：本章不含常量折叠/表达式化简的实现——<code>core/Expressions.cpp</code> 只有序列化代码（<code>core/Expressions.cpp:57</code>），相关能力不在本层（见 4.4 与 4.9）。</li>
+</ul>
+
+<h2 id="s2">4.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>core/PlanNode.h</code>、<code>core/PlanNode.cpp</code></td><td><code>PlanNode</code> 抽象基类、全部具体节点、各节点内嵌 Builder、访问者；节点序列化/反序列化</td><td><code>PlanNode</code>、<code>ValuesNode</code>、<code>FilterNode</code>、<code>ProjectNode</code>、<code>TableScanNode</code>、<code>AggregationNode</code>、<code>HashJoinNode</code>、<code>ExchangeNode</code>、<code>PlanNodeVisitor</code></td></tr>
+    <tr><td><code>core/PlanFragment.h</code>、<code>core/PlanFragment.cpp</code></td><td>片段级执行提示（根节点、执行策略、分组执行叶子集合）</td><td><code>PlanFragment</code>、<code>ExecutionStrategy</code></td></tr>
+    <tr><td><code>core/ITypedExpr.h</code></td><td>强类型表达式基类：类型、子表达式、hash、相等、访问者</td><td><code>ITypedExpr</code>、<code>TypedExprPtr</code></td></tr>
+    <tr><td><code>core/Expressions.h</code>、<code>core/Expressions.cpp</code></td><td><code>ITypedExpr</code> 的 8 个子类、<code>TypedExprs</code> 判别工具、表达式访问者；序列化</td><td><code>InputTypedExpr</code>、<code>ConstantTypedExpr</code>、<code>CallTypedExpr</code>、<code>FieldAccessTypedExpr</code>、<code>DereferenceTypedExpr</code>、<code>ConcatTypedExpr</code>、<code>LambdaTypedExpr</code>、<code>CastTypedExpr</code>、<code>TypedExprs</code></td></tr>
+    <tr><td><code>core/QueryCtx.h</code>、<code>core/QueryCtx.cpp</code></td><td>查询级上下文与线程级执行上下文</td><td><code>QueryCtx</code>、<code>QueryCtx::MemoryReclaimer</code>、<code>ExecCtx</code></td></tr>
+    <tr><td><code>core/QueryConfig.h</code>、<code>core/QueryConfig.cpp</code></td><td>查询配置键常量与带默认值的访问器</td><td><code>QueryConfig</code></td></tr>
+    <tr><td><code>core/ExpressionEvaluator.h</code></td><td>向连接器等暴露的表达式求值接口</td><td><code>ExpressionEvaluator</code></td></tr>
+    <tr><td><code>core/CoreTypeSystem.h</code></td><td>仅定义 UDF 字符串输出缓冲 <code>StringWriter</code>（供函数库使用）</td><td><code>StringWriter</code></td></tr>
+    <tr><td><code>substrait/SubstraitParser.h/.cpp</code></td><td>Substrait 类型解析、字段引用解析、函数名映射</td><td><code>SubstraitParser</code></td></tr>
+    <tr><td><code>substrait/SubstraitToVeloxPlan.h/.cpp</code></td><td>Substrait Plan/Rel → Velox <code>PlanNode</code></td><td><code>SubstraitVeloxPlanConverter</code></td></tr>
+    <tr><td><code>substrait/SubstraitToVeloxExpr.h/.cpp</code></td><td>Substrait Expression → Velox <code>ITypedExpr</code></td><td><code>SubstraitVeloxExprConverter</code></td></tr>
+    <tr><td><code>substrait/VeloxToSubstraitPlan.h/.cpp</code> 等</td><td>反向转换：Velox PlanNode/表达式/类型 → Substrait</td><td><code>VeloxToSubstraitPlanConvertor</code>、<code>VeloxToSubstraitExprConvertor</code>、<code>VeloxToSubstraitTypeConvertor</code></td></tr>
+    <tr><td><code>substrait/SubstraitExtensionCollector.h</code></td><td>为函数签名分配扩展 ID 并写入 Plan 的 extensions</td><td><code>SubstraitExtensionCollector</code></td></tr>
+    <tr><td><code>substrait/VeloxSubstraitSignature.h</code></td><td>类型与 Substrait 签名字符串互转</td><td><code>VeloxSubstraitSignature</code></td></tr>
+    <tr><td><code>substrait/VariantToVectorConverter.h</code></td><td>由 variant 列表构造常量 Vector（仅标量类型）</td><td><code>setVectorFromVariants</code></td></tr>
+    <tr><td><code>parse/IExpr.h</code>、<code>parse/Expressions.h/.cpp</code></td><td>隐式类型表达式 <code>IExpr</code> 层次与类型推导 <code>inferTypes</code></td><td><code>IExpr</code>、<code>CallExpr</code>、<code>ConstantExpr</code>、<code>CastExpr</code>、<code>LambdaExpr</code>、<code>Expressions</code></td></tr>
+    <tr><td><code>parse/QueryPlanner.h/.cpp</code></td><td>借助 DuckDB 解析 SQL 并转成 Velox <code>PlanNode</code>（测试/工具用）</td><td><code>DuckDbQueryPlanner</code></td></tr>
+    <tr><td><code>parse/ExpressionsParser.h/.cpp</code></td><td>表达式字符串解析入口，转调 duckdb 解析器</td><td><code>parseExpr</code></td></tr>
+    <tr><td><code>parse/TypeResolver.h/.cpp</code></td><td>安装类型推导钩子：special form 与标量函数的返回类型解析</td><td><code>registerTypeResolver</code>、<code>resolveScalarFunctionType</code></td></tr>
+    <tr><td><code>common/serialization/Serializable.h</code></td><td><code>ISerializable</code> 接口与 serialize/deserialize 模板族</td><td><code>ISerializable</code></td></tr>
+    <tr><td><code>common/serialization/Registry.h</code></td><td>通用“键→创建函数”注册表模板</td><td><code>Registry&lt;KeyType, FunctionSignature&gt;</code></td></tr>
+    <tr><td><code>common/serialization/DeserializationRegistry.h/.cpp</code></td><td>三个进程级注册表单例与 <code>registerDeserializer</code> 辅助</td><td><code>DeserializationRegistryType</code> 等</td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>测试用计划构造工具：<code>exec/tests/utils/PlanBuilder.h:76</code>（<code>PlanBuilder</code>）与各节点的内嵌 Builder（如 <code>core/PlanNode.h:321</code>），单测见 <code>core/tests/PlanNodeBuilderTest.cpp:30</code>。</li>
+  <li>本章所称 PlanNodeBuilder 即各节点内嵌的 <code>Builder</code> 类（如 <code>core/PlanNode.h:321</code>），仓库内没有同名的独立类。</li>
+</ul>
+
+<h2 id="s3">4.3 核心概念</h2>
+<dl class="terms">
+  <dt><code>PlanNode</code></dt><dd>一个算子的不可变逻辑表示，持有 id、输出类型与源节点列表；<code>core/PlanNode.h:154</code>。</dd>
+  <dt><code>PlanNodeId</code></dt><dd>节点的字符串标识，序列化时写入 <code>obj["id"]</code>；<code>core/PlanNode.h:160</code>、<code>core/PlanNode.cpp:3051</code>。</dd>
+  <dt><code>PlanFragment</code></dt><dd>根 <code>PlanNode</code> 加执行策略与分组执行叶子集合，用于构造 Task；<code>core/PlanFragment.h:42</code>。</dd>
+  <dt><code>ExecutionStrategy</code></dt><dd><code>kUngrouped</code>（任意 driver 处理任意 split）或 <code>kGrouped</code>（每个 split 组只在一个 driver 处理）；<code>core/PlanFragment.h:27</code>。</dd>
+  <dt><code>ITypedExpr</code></dt><dd>强类型表达式（字面量、函数调用、字段访问等），<code>PlanNode</code> 的 projections/filter 等字段以其指针 <code>TypedExprPtr</code> 表示；<code>core/ITypedExpr.h:29</code>、<code>core/ITypedExpr.h:26</code>。</dd>
+  <dt><code>TypedExprs</code></dt><dd>只含静态判别/转型工具（<code>isConstant</code>/<code>asConstant</code> 等），不是表达式类；<code>core/Expressions.h:700</code>。</dd>
+  <dt><code>PlanNodeVisitor</code></dt><dd>每种节点一个 <code>visit(const XNode&amp;, ctx)</code> 纯虚重载，另有 <code>visit(const PlanNode&amp;)</code> 兜底；<code>core/PlanNode.h:4903</code>、<code>core/PlanNode.h:5005</code>。</dd>
+  <dt><code>QueryCtx</code></dt><dd>查询级共享上下文——查询内存池、执行器、<code>QueryConfig</code>、连接器会话属性、溢写/追踪字节计数、仲裁状态；<code>core/QueryCtx.h:33</code>。</dd>
+  <dt><code>QueryConfig</code></dt><dd><code>ConfigBase</code> 的只读包装，构造时校验，不允许运行中修改；<code>core/QueryConfig.h:28</code>。</dd>
+  <dt><code>ExecCtx</code></dt><dd>单线程执行状态，持有 <code>QueryCtx</code> 指针、内存池与表达式求值优化开关快照；<code>core/QueryCtx.h:233</code>。</dd>
+  <dt><code>ISerializable</code></dt><dd>以 folly::dynamic 为载体的序列化接口，<code>serialize()</code> 纯虚，反序列化靠按 <code>obj["name"]</code> 查注册表；<code>common/serialization/Serializable.h:84</code>、<code>common/serialization/Serializable.h:180</code>。</dd>
+  <dt><code>SubstraitVeloxPlanConverter</code></dt><dd>把 Substrait Plan 转为 Velox <code>PlanNode</code> 的转换器（velox 侧类名，注意不是 <code>SubstraitToVeloxPlanConverter</code>）；<code>substrait/SubstraitToVeloxPlan.h:28</code>。</dd>
+  <dt><code>IExpr</code></dt><dd>隐式类型表达式（未做类型推导），<code>parse/Expressions.h:40</code> 的 <code>inferTypes</code> 把它变成 <code>ITypedExpr</code>；<code>parse/IExpr.h:28</code>。</dd>
+</dl>
+
+<h2 id="s4">4.4 关键类详解</h2>
+<h3><code>PlanNode</code>（<code>core/PlanNode.h:154</code>）</h3>
+<ul class="points">
+  <li>职责：所有计划节点的抽象基类，继承 <code>ISerializable</code>；<code>core/PlanNode.h:154</code>。</li>
+  <li>核心接口：<code>outputType()</code> 与 <code>sources()</code> 为纯虚；<code>core/PlanNode.h:168</code>、<code>core/PlanNode.h:170</code>。</li>
+  <li>标识与文本：<code>id()</code>、<code>name()</code>（纯虚，用于 toString）、<code>toString(detailed, recursive, addContext)</code>、<code>toSummaryString</code>；<code>core/PlanNode.h:160</code>、<code>core/PlanNode.h:249</code>、<code>core/PlanNode.h:230</code>、<code>core/PlanNode.h:242</code>。</li>
+  <li>访问者入口：<code>accept(visitor, context)</code>，默认实现调用 <code>visit(const PlanNode&amp;)</code> 兜底重载；<code>core/PlanNode.h:182</code>、<code>core/PlanNode.cpp:2957</code>。</li>
+  <li>执行提示：<code>requiresExchangeClient()</code>、<code>requiresSplits()</code>、<code>canSpill(const QueryConfig&amp;)</code>、<code>supportsBarrier()</code>，默认均为 false；<code>core/PlanNode.h:190</code>、<code>core/PlanNode.h:198</code>、<code>core/PlanNode.h:204</code>、<code>core/PlanNode.h:212</code>。</li>
+  <li>树工具：<code>findFirstNode(node, predicate)</code> 递归查找、<code>leafPlanNodeIds()</code> 收集叶子 id；<code>core/PlanNode.h:253</code>、<code>core/PlanNode.h:217</code>。</li>
+  <li>序列化：<code>serialize()</code> 写 name（<code>"{}Node"</code> 格式）、id、递归的 sources；<code>registerSerDe()</code> 向带 context 注册表登记 28 个节点的 <code>create</code>；<code>core/PlanNode.cpp:3048</code>、<code>core/PlanNode.cpp:3013</code>。</li>
+  <li>不变量：<code>id_</code> 为 const，节点字段在构造后不可变；<code>core/PlanNode.h:300</code>。</li>
+  <li>构造方式：直接构造，或用各节点内嵌 Builder（链式设值，<code>build()</code> 校验必填项）；<code>core/PlanNode.h:321</code>、<code>core/PlanNode.h:352</code>。</li>
+</ul>
+<h3>典型 PlanNode 分类</h3>
+<table class="grid">
+  <thead><tr><th>类别</th><th>代表类</th><th>要点</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td>叶子/常量行</td><td><code>ValuesNode</code></td><td>内嵌 RowVector 列表，<code>outputType</code> 取 <code>values_[0]</code> 的 ROW 类型，空时为 <code>ROW({})</code></td><td><code>core/PlanNode.h:305</code>、<code>core/PlanNode.h:407</code></td></tr>
+    <tr><td>叶子/扫描</td><td><code>TableScanNode</code></td><td>持 <code>ConnectorTableHandle</code> 与输出列 assignments；<code>requiresSplits()</code> 为 true</td><td><code>core/PlanNode.h:875</code>、<code>core/PlanNode.h:964</code></td></tr>
+    <tr><td>过滤</td><td><code>FilterNode</code></td><td>单个表达式，构造时校验必须为 BOOLEAN；输出类型等于源输出</td><td><code>core/PlanNode.h:617</code>、<code>core/PlanNode.h:668</code></td></tr>
+    <tr><td>投影</td><td><code>AbstractProjectNode</code> → <code>ProjectNode</code></td><td><code>names_</code> 与 <code>projections_</code> 等长，<code>makeOutputType</code> 推导输出类型</td><td><code>core/PlanNode.h:705</code>、<code>core/PlanNode.h:806</code></td></tr>
+    <tr><td>聚合</td><td><code>AggregationNode</code></td><td>Step 四阶段 <code>kPartial</code>/<code>kFinal</code>/<code>kIntermediate</code>/<code>kSingle</code>；<code>groupingKeys</code>、<code>aggregates</code></td><td><code>core/PlanNode.h:998</code>、<code>core/PlanNode.h:1000</code></td></tr>
+    <tr><td>连接</td><td><code>AbstractJoinNode</code> → <code>HashJoinNode</code> / <code>MergeJoinNode</code> / <code>NestedLoopJoinNode</code> / <code>IndexLookupJoinNode</code></td><td><code>joinType</code>、左右键、可选 filter；<code>HashJoinNode</code> 另有 <code>nullAware</code></td><td><code>core/PlanNode.h:2779</code>、<code>core/PlanNode.h:2949</code>、<code>core/PlanNode.h:3068</code></td></tr>
+    <tr><td>交换</td><td><code>ExchangeNode</code> → <code>MergeExchangeNode</code>；<code>PartitionedOutputNode</code>；<code>LocalPartitionNode</code>；<code>LocalMergeNode</code></td><td><code>ExchangeNode</code> 是需要 <code>ExchangeClient</code> 的叶子节点</td><td><code>core/PlanNode.h:1896</code>、<code>core/PlanNode.h:1955</code>、<code>core/PlanNode.h:2419</code></td></tr>
+    <tr><td>写出</td><td><code>TableWriteNode</code>、<code>TableWriteMergeNode</code></td><td><code>columns</code>/<code>columnNames</code> 子集 + <code>InsertTableHandle</code>，可附带 <code>AggregationNode</code></td><td><code>core/PlanNode.h:1311</code>、<code>core/PlanNode.h:1522</code></td></tr>
+    <tr><td>窗口</td><td><code>WindowNode</code>、<code>RowNumberNode</code>、<code>TopNRowNumberNode</code>、<code>MarkDistinctNode</code></td><td><code>WindowNode</code> 持 <code>windowFunctions_</code> 与 <code>canSpill</code></td><td><code>core/PlanNode.h:4248</code>、<code>core/PlanNode.h:4418</code></td></tr>
+    <tr><td>排序/限行</td><td><code>OrderByNode</code>、<code>TopNNode</code>、<code>LimitNode</code></td><td>—</td><td><code>core/PlanNode.h:3522</code>、<code>core/PlanNode.h:3662</code>、<code>core/PlanNode.h:3789</code></td></tr>
+    <tr><td>其他</td><td><code>ExpandNode</code>、<code>GroupIdNode</code>、<code>UnnestNode</code>、<code>EnforceSingleRowNode</code>、<code>AssignUniqueIdNode</code>、<code>ArrowStreamNode</code>、<code>TraceScanNode</code></td><td>—</td><td><code>core/PlanNode.h:1631</code>、<code>core/PlanNode.h:1734</code>、<code>core/PlanNode.h:3919</code></td></tr>
+    <tr><td>状态流扩展（GFV 增项，定义在 <code>core/</code> 之外）</td><td><code>PlanNode</code> → <code>experimental/stateful</code> 下的 16 个节点：<code>StatefulPlanNode</code>、<code>WatermarkAssignerNode</code>、<code>StreamJoinNode</code>、<code>StreamWindowAggregationNode</code>、<code>StreamRankNode</code>、<code>StreamTopNNode</code> 等；<code>TableScanNode</code> → <code>TableScanNodeWithWatermark</code></td><td><code>StatefulPlanNode</code> 包装任意 <code>PlanNode</code>（<code>node_</code>）并持有 <code>targets_</code>，<code>outputType</code>/<code>name</code>/<code>requiresSplits</code> 转发给被包装节点</td><td><code>experimental/stateful/StatefulPlanNode.h:23</code>、<code>experimental/stateful/StatefulPlanNode.h:202</code>、<code>experimental/stateful/SchemaWithRowKindNode.h:36</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li><code>JoinType</code> 枚举含 <code>kInner</code>/<code>kLeft</code>/<code>kRight</code> 等及 semi/anti 变体，定义于 <code>core/PlanNode.h:2655</code>。</li>
+  <li><code>canSpill</code> 依赖配置：<code>HashJoinNode</code> 返回“非 null-aware 反连接带 filter”且 <code>joinSpillEnabled()</code>；<code>core/PlanNode.h:3040</code>。</li>
+  <li><code>canSpill</code> 依赖节点内容：<code>AggregationNode</code> 对含 distinct 聚合的情况返回 false；<code>core/PlanNode.cpp:269</code>。</li>
+</ul>
+<h3><code>PlanFragment</code>（<code>core/PlanFragment.h:42</code>）</h3>
+<ul class="points">
+  <li>职责：描述“如何执行”一段计划，是构造 Task 的输入；<code>core/PlanFragment.h:41</code>。</li>
+  <li>成员：<code>planNode</code>（根节点）、<code>executionStrategy</code>（默认 <code>kUngrouped</code>）、<code>numSplitGroups</code>（默认 0）、<code>groupedExecutionLeafNodeIds</code>；<code>core/PlanFragment.h:44</code>。</li>
+  <li>判定：<code>isGroupedExecution()</code> 只看策略；<code>leafNodeRunsGroupedExecution(id)</code> 查叶子集合；<code>core/PlanFragment.h:55</code>、<code>core/PlanFragment.h:60</code>。</li>
+  <li><code>canSpill</code>：要求 <code>spillEnabled()</code> 且树中至少一个节点 <code>canSpill</code>；<code>core/PlanFragment.cpp:21</code>。</li>
+  <li><code>supportsBarrier</code>：树中所有节点都 <code>supportsBarrier</code> 才为 true；<code>core/PlanFragment.cpp:31</code>。</li>
+  <li>不变量：<code>PlanFragment</code> 不是 <code>ISerializable</code>，没有 serialize；序列化只发生在 <code>PlanNode</code>/<code>ITypedExpr</code> 层（见 4.5 第 3 步）。</li>
+</ul>
+<h3><code>ITypedExpr</code> 与子类（<code>core/ITypedExpr.h:29</code>）</h3>
+<ul class="points">
+  <li>基类成员：<code>type_</code> 与 <code>inputs_</code>；<code>type()</code>、<code>inputs()</code>；<code>core/ITypedExpr.h:91</code>、<code>core/ITypedExpr.h:36</code>、<code>core/ITypedExpr.h:42</code>。</li>
+  <li>纯虚接口：<code>rewriteInputNames(mapping)</code>（lambda 参数绑定）、<code>accept(visitor, ctx)</code>、<code>toString()</code>、<code>localHash()</code>、<code>operator==</code>；<code>core/ITypedExpr.h:52</code>、<code>core/ITypedExpr.h:57</code>、<code>core/ITypedExpr.h:61</code>。</li>
+  <li>hash 组合：type kind、<code>localHash</code> 与所有子表达式 hash；<code>core/ITypedExpr.h:65</code>。</li>
+  <li>序列化：<code>serializeBase</code> 写 name、type、inputs；<code>registerSerDe</code> 登记 8 个子类的 <code>create</code>；<code>core/Expressions.cpp:39</code>、<code>core/Expressions.cpp:57</code>。</li>
+</ul>
+<table class="grid">
+  <thead><tr><th>子类</th><th>语义</th><th>关键成员/约束</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>InputTypedExpr</code></td><td>代表“输入行”本身，供 lambda 参数绑定；只有类型无输入</td><td>构造只收 <code>TypePtr</code></td><td><code>core/Expressions.h:25</code></td></tr>
+    <tr><td><code>ConstantTypedExpr</code></td><td>常量：标量存 variant，复杂类型存常量 Vector</td><td><code>value_</code> / <code>valueVector_</code>；<code>inputs()</code> 恒为空</td><td><code>core/Expressions.h:175</code>、<code>core/Expressions.h:122</code></td></tr>
+    <tr><td><code>CallTypedExpr</code></td><td>函数调用或 special form（名如 "if"）</td><td><code>name_</code> 为函数名</td><td><code>core/Expressions.h:285</code></td></tr>
+    <tr><td><code>FieldAccessTypedExpr</code></td><td>按名访问顶层列或 ROW 字段</td><td><code>name_</code>；<code>isInputColumn_</code> 标记是否顶层列</td><td><code>core/Expressions.h:394</code>、<code>core/Expressions.h:385</code></td></tr>
+    <tr><td><code>DereferenceTypedExpr</code></td><td>按下标访问 ROW 字段</td><td><code>index_</code>；构造禁止直接作用于 <code>InputTypedExpr</code></td><td><code>core/Expressions.h:467</code>、<code>core/Expressions.h:404</code></td></tr>
+    <tr><td><code>ConcatTypedExpr</code></td><td>把多个输入拼成一个 ROW（lambda 多参数打包）</td><td><code>toType(names, inputs)</code> 推导类型</td><td><code>core/Expressions.h:473</code>、<code>core/Expressions.h:535</code></td></tr>
+    <tr><td><code>LambdaTypedExpr</code></td><td>lambda：签名 + 函数体</td><td><code>signature_</code>、<code>body_</code>；类型为 <code>FunctionType</code></td><td><code>core/Expressions.h:615</code>、<code>core/Expressions.h:552</code></td></tr>
+    <tr><td><code>CastTypedExpr</code></td><td>类型转换</td><td><code>nullOnFailure_</code>；要求恰好 1 个输入</td><td><code>core/Expressions.h:694</code>、<code>core/Expressions.h:636</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>表达式访问者：<code>ITypedExprVisitor</code> 每个子类一个 visit，<code>DefaultTypedExprVisitor</code> 默认继续访问子表达式；<code>core/Expressions.h:740</code>、<code>core/Expressions.h:782</code>。</li>
+  <li>常量折叠/化简（核实结论）：<code>core/Expressions.cpp</code> 仅含序列化，无折叠或化简函数；<code>core/Expressions.cpp:57</code>。</li>
+  <li><code>inferTypes</code> 不做折叠：只把隐式类型表达式转成 <code>ITypedExpr</code>，复杂类型常量转为带常量 Vector 的 <code>ConstantTypedExpr</code>；<code>parse/Expressions.cpp:268</code>。</li>
+  <li><code>expression.eval_simplified</code> 控制 exec 侧“简化表达式求值路径”，与计划树化简无关（细节归第5章，待核实）；<code>core/QueryConfig.h:58</code>、<code>expression/Expr.cpp:1984</code>。</li>
+</ul>
+<h3><code>TypedExprs</code>（<code>core/Expressions.h:700</code>）</h3>
+<ul class="points">
+  <li>职责：静态判别与转型工具：<code>isFieldAccess</code>/<code>asFieldAccess</code>、<code>isConstant</code>/<code>asConstant</code>、<code>isLambda</code>/<code>asLambda</code>；<code>core/Expressions.h:703</code>、<code>core/Expressions.h:714</code>、<code>core/Expressions.h:725</code>。</li>
+  <li>不含任何构造或化简逻辑。</li>
+</ul>
+<h3><code>PlanNodeVisitor</code>（<code>core/PlanNode.h:4903</code>）</h3>
+<ul class="points">
+  <li>职责：按节点具体类型分派的访问者接口，每种节点一个 const 纯虚 <code>visit</code>；<code>core/PlanNode.h:4907</code>。</li>
+  <li>兜底重载：<code>visit(const PlanNode&amp;, ctx)</code> 用于自定义扩展节点；<code>core/PlanNode.h:5005</code>。</li>
+  <li>辅助：<code>visitSources(node, ctx)</code> 递归访问源节点；<code>core/PlanNode.h:5009</code>。</li>
+</ul>
+<h3><code>QueryCtx</code>（<code>core/QueryCtx.h:33</code>）</h3>
+<ul class="points">
+  <li>职责：查询级共享上下文，与 <code>Task::start()</code> 配合时须由调用方保证 executor 生命周期长于 Task；<code>core/QueryCtx.h:39</code>。</li>
+  <li>创建：<code>QueryCtx::create(executor, QueryConfig&amp;&amp;, connectorConfigs, cache, pool, spillExecutor, queryId)</code>，内部调用 <code>maybeSetReclaimer</code>；<code>core/QueryCtx.cpp:25</code>、<code>core/QueryCtx.cpp:42</code>。</li>
+  <li>内存池：未传入 pool 时以 <code>addRootPool(generatePoolName(queryId), kMaxMemory)</code> 建根池；<code>core/QueryCtx.h:198</code>。</li>
+  <li>池名：<code>"query.{queryId}.{seq}"</code>，seq 为进程内递增序号；<code>core/QueryCtx.cpp:65</code>。</li>
+  <li>仲裁：池尚无 reclaimer 时安装 <code>QueryCtx::MemoryReclaimer</code>；<code>core/QueryCtx.cpp:72</code>、<code>core/QueryCtx.h:158</code>。</li>
+  <li>溢写限额：<code>updateSpilledBytesAndCheckLimit</code> 累计超过 <code>maxSpillBytes()</code> 即抛 <code>SPILL_LIMIT_EXCEEDED</code>；<code>core/QueryCtx.cpp:81</code>。</li>
+  <li>配置入口：<code>queryConfig()</code>、<code>connectorSessionProperties(connectorId)</code>（未注册的 connector 返回空配置）；<code>core/QueryCtx.h:74</code>、<code>core/QueryCtx.h:78</code>。</li>
+  <li>不变量：析构时不得处于仲裁中（<code>VELOX_CHECK(!underArbitration_)</code>）；<code>core/QueryCtx.h:35</code>。</li>
+</ul>
+<h3><code>QueryConfig</code>（<code>core/QueryConfig.h:28</code>）</h3>
+<ul class="points">
+  <li>职责：包装 <code>config::ConfigBase</code>，定义配置键常量与访问器；按查询创建，无单例，不允许运行中修改；<code>core/QueryConfig.h:24</code>。</li>
+  <li>构造：两个构造函数（拷贝/移动 map）都调用 <code>validateConfig</code>；<code>core/QueryConfig.cpp:25</code>、<code>core/QueryConfig.cpp:32</code>。</li>
+  <li>校验：若设置了 <code>session_timezone</code>，必须能被 <code>tz::getTimeZoneID</code> 识别，否则抛用户错误；<code>core/QueryConfig.cpp:37</code>。</li>
+  <li>取值模式：访问器一律 <code>get&lt;T&gt;(kKey, default)</code>，默认值写在源码里（见 4.6）；<code>core/QueryConfig.h:740</code>。</li>
+  <li>覆盖：<code>testingOverrideConfigUnsafe</code> 仅供测试；<code>core/QueryConfig.cpp:51</code>。</li>
+</ul>
+<h3><code>ExecCtx</code>（<code>core/QueryCtx.h:233</code>）</h3>
+<ul class="points">
+  <li>职责：“一个查询执行线程”的状态，构造参数为内存池与 <code>QueryCtx</code> 指针；<code>core/QueryCtx.h:235</code>。</li>
+  <li><code>OptimizationParams</code>：构造时从 <code>QueryConfig</code> 快照表达式求值优化开关（缓存、字典 memoization、peeling、共享子表达式复用、延迟加载）；<code>core/QueryCtx.h:244</code>。</li>
+  <li>资源池：<code>SelectivityVector</code>、<code>DecodedVector</code>、<code>VectorPool</code> 复用池，仅当 <code>exprEvalCacheEnabled</code> 时创建 <code>VectorPool</code>；<code>core/QueryCtx.h:239</code>。</li>
+  <li>成员：<code>pool_</code>、<code>queryCtx_</code>、<code>optimizationParams_</code> 均 const；<code>core/QueryCtx.h:395</code>。</li>
+</ul>
+<h3><code>ExpressionEvaluator</code>（<code>core/ExpressionEvaluator.h:35</code>）</h3>
+<ul class="points">
+  <li>职责：向连接器等模块暴露表达式编译与求值能力（如评估下推过滤）；<code>core/ExpressionEvaluator.h:28</code>。</li>
+  <li>接口：<code>compile(ITypedExpr)</code> 返回 <code>exec::ExprSet</code>、<code>evaluate(exprSet, rows, input, result)</code>、<code>pool()</code>；<code>core/ExpressionEvaluator.h:41</code>。</li>
+  <li>线程约束：非线程安全，跨线程传递允许但须串行使用；<code>core/ExpressionEvaluator.h:30</code>。</li>
+  <li>实现：<code>exec::SimpleExpressionEvaluator</code>，由 <code>Operator</code> 与 <code>AggregateInfo</code> 创建；<code>expression/Expr.h:895</code>、<code>exec/Operator.cpp:62</code>。</li>
+</ul>
+<h3><code>SubstraitVeloxPlanConverter</code>（<code>substrait/SubstraitToVeloxPlan.h:28</code>）</h3>
+<ul class="points">
+  <li>职责：把 Substrait Plan/Rel 转为 Velox <code>PlanNode</code>，并产出叶子节点的 <code>SplitInfo</code> 映射；<code>substrait/SubstraitToVeloxPlan.h:49</code>。</li>
+  <li>入口：<code>toVeloxPlan(const ::substrait::Plan&amp;)</code>；<code>substrait/SubstraitToVeloxPlan.h:85</code>。</li>
+  <li>成员：<code>substraitParser_</code>、<code>exprConverter_</code>、<code>functionMap_</code>、<code>splitInfoMap_</code>；<code>substrait/SubstraitToVeloxPlan.h:143</code>、<code>substrait/SubstraitToVeloxPlan.h:158</code>、<code>substrait/SubstraitToVeloxPlan.h:165</code>。</li>
+  <li>节点计数：<code>planNodeId_</code> 初值 0，每生成一个节点加一；<code>substrait/SubstraitToVeloxPlan.h:161</code>、<code>substrait/SubstraitToVeloxPlan.cpp:580</code>。</li>
+  <li>支持的 Rel：Aggregate、Project、Filter、Read、Fetch、Sort，其他抛 <code>VELOX_NYI</code>；<code>substrait/SubstraitToVeloxPlan.cpp:518</code>。</li>
+  <li>不支持：本转换器不含 Join/Exchange 转换（在 <code>substrait/SubstraitToVeloxPlan.cpp</code> 中 grep join/exchange 无匹配）。</li>
+  <li>对照：gluten 副本额外分派 <code>has_join()</code>/<code>has_nested_loop_join()</code> 并构造 <code>HashJoinNode</code>；<code>gluten:cpp/velox/substrait/SubstraitToVeloxPlan.cc:1907</code>、<code>gluten:cpp/velox/substrait/SubstraitToVeloxPlan.cc:489</code>。</li>
+</ul>
+<h3><code>SubstraitVeloxExprConverter</code>（<code>substrait/SubstraitToVeloxExpr.h:28</code>）</h3>
+<ul class="points">
+  <li>职责：把 Substrait Expression 转为 Velox <code>ITypedExpr</code>；<code>substrait/SubstraitToVeloxExpr.h:28</code>。</li>
+  <li>构造：<code>(memory::MemoryPool*, functionMap)</code>，内部持一个 <code>SubstraitParser</code>；<code>substrait/SubstraitToVeloxExpr.h:33</code>、<code>substrait/SubstraitToVeloxExpr.h:77</code>。</li>
+  <li>分派：按 RexTypeCase 分 Literal/ScalarFunction/Selection/Cast/IfThen，其余 NYI；<code>substrait/SubstraitToVeloxExpr.cpp:335</code>。</li>
+  <li>字段引用：Selection 解析为 <code>FieldAccessTypedExpr(type, InputTypedExpr, 列名)</code>，列越界抛错；<code>substrait/SubstraitToVeloxExpr.cpp:160</code>。</li>
+</ul>
+<h3><code>SubstraitParser</code> 与类型映射（<code>substrait/SubstraitParser.h:34</code>）</h3>
+<ul class="points">
+  <li>职责：类型解析、引用段解析、函数名查找与映射；velox 侧没有独立类 <code>SubstraitTypeParser</code>，类型映射在 <code>parseType</code> 内；<code>substrait/SubstraitParser.h:41</code>。</li>
+  <li>类型映射：bool→<code>BOOLEAN</code>、i8→<code>TINYINT</code>、i16→<code>SMALLINT</code>、i32→<code>INTEGER</code>、i64→<code>BIGINT</code>、fp32→<code>REAL</code>、fp64→<code>DOUBLE</code>、string→<code>VARCHAR</code>、binary→<code>VARBINARY</code>、date→<code>DATE</code>；<code>substrait/SubstraitParser.cpp:27</code>。</li>
+  <li>复合类型：struct→<code>ROW</code>、list→<code>ARRAY</code>、map→<code>MAP</code>（递归解析子类型）；<code>substrait/SubstraitParser.cpp:45</code>、<code>substrait/SubstraitParser.cpp:56</code>、<code>substrait/SubstraitParser.cpp:61</code>。</li>
+  <li>用户定义类型：<code>userDefined</code> 一律映射为 <code>UNKNOWN</code>；<code>substrait/SubstraitParser.cpp:68</code>。</li>
+  <li>其他类型：default 分支抛 <code>VELOX_NYI</code>；<code>substrait/SubstraitParser.cpp:75</code>。</li>
+  <li>函数名映射：<code>substraitVeloxFunctionMap_</code> 仅含 add→<code>plus</code>、subtract→<code>minus</code>、modulus→<code>mod</code>、not_equal→<code>neq</code>、equal→<code>eq</code>；<code>substrait/SubstraitParser.h:89</code>。</li>
+</ul>
+<h3>反向转换器（Velox → Substrait）</h3>
+<ul class="points">
+  <li><code>VeloxToSubstraitPlanConvertor::toSubstrait(arena, planNode)</code> 支持 Filter、Values、Project、Aggregation、OrderBy、TopN、Limit，其他抛 <code>VELOX_UNSUPPORTED</code>；<code>substrait/VeloxToSubstraitPlan.h:41</code>、<code>substrait/VeloxToSubstraitPlan.cpp:102</code>。</li>
+  <li>依赖：持 <code>VeloxToSubstraitExprConvertor</code>、<code>VeloxToSubstraitTypeConvertor</code>、<code>SubstraitExtensionCollector</code>；<code>substrait/VeloxToSubstraitPlan.h:107</code>。</li>
+  <li><code>VeloxToSubstraitTypeConvertor</code> 提供 <code>toSubstraitType</code>；<code>substrait/VeloxToSubstraitType.cpp:23</code>。</li>
+</ul>
+<h3><code>ISerializable</code> 与注册表（<code>common/serialization/Serializable.h:84</code>）</h3>
+<ul class="points">
+  <li>接口：<code>virtual folly::dynamic serialize() const = 0</code>；<code>common/serialization/Serializable.h:86</code>。</li>
+  <li>静态 serialize 重载族：覆盖 <code>ISerializable</code> 派生类、string、int64/double/bool、int32、vector、<code>Optional</code>、map；<code>common/serialization/Serializable.h:92</code>、<code>common/serialization/Serializable.h:135</code>。</li>
+  <li>反序列化顺序：先 <code>deserializeAsUniquePtr&lt;T&gt;</code>，再查带 context 注册表，最后查无 context 注册表，均无则抛“未注册”用户错误；<code>common/serialization/Serializable.h:174</code>。</li>
+  <li>反序列化键：<code>obj["name"]</code>；<code>common/serialization/Serializable.h:180</code>。</li>
+  <li><code>Registry</code> 模板：<code>Register(key, creator)</code> 加锁写 <code>creatorMap_</code>，<code>Has(key)</code>，<code>Create(key, args...)</code>；<code>common/serialization/Registry.h:48</code>、<code>common/serialization/Registry.h:55</code>、<code>common/serialization/Registry.h:66</code>。</li>
+  <li>三个单例：<code>DeserializationRegistryType</code>、<code>DeserializationWithContextRegistryType</code>、<code>DeserializationRegistryUniquePtrType</code>，均为函数内 static；<code>common/serialization/DeserializationRegistry.h:28</code>、<code>common/serialization/DeserializationRegistry.cpp:20</code>。</li>
+  <li>注册时机：由宿主进程显式调用（velox4j 在初始化时调用 <code>PlanNode</code>/<code>StatefulPlanNode</code>/<code>ITypedExpr</code> 的 <code>registerSerDe</code>）；<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:216</code>。</li>
+</ul>
+<h3><code>parse/</code> 目录的职责（核实结果）</h3>
+<ul class="points">
+  <li><code>IExpr</code>：隐式类型表达式基类，子类有 <code>InputExpr</code>、<code>FieldAccessExpr</code>、<code>CallExpr</code>、<code>ConstantExpr</code>、<code>CastExpr</code>、<code>LambdaExpr</code>；<code>parse/IExpr.h:28</code>、<code>parse/Expressions.h:89</code>、<code>parse/Expressions.h:160</code>。</li>
+  <li>类型推导：<code>Expressions::inferTypes(expr, inputRow, lambdaInputTypes, pool, complexConstants)</code> 把 <code>IExpr</code> 树变成 <code>ITypedExpr</code> 树；<code>parse/Expressions.h:40</code>、<code>parse/Expressions.cpp:172</code>。</li>
+  <li>钩子：<code>setTypeResolverHook</code>、<code>setFieldAccessHook</code> 为进程级静态钩子；<code>parse/Expressions.h:48</code>、<code>parse/Expressions.h:56</code>、<code>parse/Expressions.cpp:29</code>。</li>
+  <li><code>TypeResolver</code>：<code>registerTypeResolver()</code> 把 <code>resolveType</code> 安装为钩子，先试 special form 再按函数签名解析；<code>parse/TypeResolver.cpp:76</code>、<code>parse/TypeResolver.cpp:65</code>。</li>
+  <li>函数签名解析：<code>resolveScalarFunctionType</code> 查不到函数名即抛“Scalar function doesn't exist”；<code>parse/TypeResolver.cpp:80</code>、<code>parse/TypeResolver.cpp:96</code>。</li>
+  <li>SQL 解析：<code>DuckDbQueryPlanner::plan</code> 先执行 <code>PRAGMA disable_optimizer</code>，再 <code>conn_.ExtractPlan(sql)</code>，最后 <code>toVeloxPlan</code>；<code>parse/QueryPlanner.cpp:1021</code>。</li>
+  <li>使用方：velox 仓库内除 <code>parse/</code> 自身外，只有测试代码引用 <code>DuckDbQueryPlanner</code>（grep 结果）：<code>exec/tests/SqlTest.cpp</code>、<code>expression/tests/ExpressionRunner.cpp</code>。</li>
+</ul>
+
+<h2 id="s5">4.5 关键流程</h2>
+<h3>流程 A：Substrait Plan → Velox PlanNode（<code>substrait/SubstraitToVeloxPlan.cpp:555</code>）</h3>
+<figure class="diagram" id="fig-flow-ch04">
+<div class="frame">
+<!--DIAGRAM:flow-ch04-->
+<svg class="diagram-svg" id="svg-flow-ch04" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 358 681" width="358" height="681" role="img" aria-label="svg-flow-ch04"><defs><marker id="svg-flow-ch04-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch04-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch04-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch04-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch04 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch04 .s{font-size:11px;fill:#64748b}#svg-flow-ch04 .b{font-size:14px;font-weight:600}#svg-flow-ch04 .h{font-size:12.5px;font-weight:600}#svg-flow-ch04 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="358" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch04-arrow)" stroke-linejoin="round"/><rect x="178.5" y="29.0" width="163.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="200.8" y="50.5"><tspan x="200.8" class="t">调用 toVeloxPlan</tspan></text><rect x="205.0" y="114.0" width="110.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="221.4" y="136.5"><tspan x="221.4" class="t">校验类型扩展</tspan></text><rect x="205.0" y="200.0" width="110.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="221.4" y="222.5"><tspan x="221.4" class="t">构造函数映射</tspan></text><rect x="192.5" y="286.0" width="135.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="308.5"><tspan x="208.5" class="t">创建表达式转换器</tspan></text><rect x="209.0" y="372.0" width="102.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="225.2" y="394.5"><tspan x="225.2" class="t">转换根 Rel</tspan></text><rect x="196.0" y="458.0" width="128.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="212.4" y="480.5"><tspan x="212.4" class="t">按类型分派 Rel</tspan></text><rect x="198.5" y="544.0" width="123.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="214.9" y="566.5"><tspan x="214.9" class="t">递归转换子输入</tspan></text><rect x="182.5" y="631.0" width="155.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="204.6" y="652.5"><tspan x="204.6" class="t">生成 ITypedExpr</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch04.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch04-->
+</div>
+<figcaption><b>图 4-1</b> 流程 A：Substrait Plan → Velox PlanNode</figcaption>
+</figure>
+<ol class="steps">
+  <li>调用方先把字节反序列化为 <code>::substrait::Plan</code>（protobuf），再调用 <code>toVeloxPlan(plan)</code>；<code>substrait/SubstraitToVeloxPlan.h:85</code>。</li>
+  <li><code>checkTypeExtension</code>：扩展中若含非 “UNKNOWN” 的类型扩展则失败；<code>substrait/SubstraitToVeloxPlan.cpp:769</code>。</li>
+  <li><code>constructFunctionMap</code>：遍历 extensions 的 <code>extension_function</code>，建立 function_anchor→name 映射；<code>substrait/SubstraitToVeloxPlan.cpp:755</code>。</li>
+  <li>创建 <code>SubstraitVeloxExprConverter(pool_, functionMap_)</code>；<code>substrait/SubstraitToVeloxPlan.cpp:564</code>。</li>
+  <li>要求 <code>relations_size()==1</code>，有 root 则转 <code>RelRoot</code>，否则转 <code>Rel</code>；<code>substrait/SubstraitToVeloxPlan.cpp:568</code>。</li>
+  <li><code>toVeloxPlan(const Rel&amp;)</code> 按 has_aggregate/project/filter/read/fetch/sort 逐一分派，Read 另建 <code>SplitInfo</code> 记入 <code>splitInfoMap_</code>；<code>substrait/SubstraitToVeloxPlan.cpp:518</code>。</li>
+  <li>子输入统一经 <code>convertSingleInput(rel)</code> 递归；<code>substrait/SubstraitToVeloxPlan.h:176</code>。</li>
+  <li>表达式经 <code>exprConverter_-&gt;toVeloxExpr(expr, inputType)</code>，按 Literal/ScalarFunction/Selection/Cast/IfThen 生成对应 <code>ITypedExpr</code>；<code>substrait/SubstraitToVeloxExpr.cpp:335</code>。</li>
+</ol>
+<h3>流程 B：Plan 序列化与反序列化</h3>
+<ol class="steps">
+  <li>序列化：<code>PlanNode::serialize</code> 写 name=id 节点名+“Node”、id、sources 递归；<code>core/PlanNode.cpp:3048</code>。</li>
+  <li>子类扩展：如 <code>FilterNode::serialize</code> 在基类对象上追加 <code>obj["filter"]</code>；<code>core/PlanNode.cpp:3097</code>。</li>
+  <li>表达式：<code>ITypedExpr::serializeBase</code> 写 name/type/inputs；<code>core/Expressions.cpp:39</code>。</li>
+  <li>注册：<code>PlanNode::registerSerDe</code> 向 <code>DeserializationWithContextRegistryForSharedPtr()</code> 登记各节点 create；<code>core/PlanNode.cpp:3013</code>。</li>
+  <li>反序列化：<code>ISerializable::deserialize&lt;core::PlanNode&gt;(obj, context)</code> 按 <code>obj["name"]</code> 查表调用 create；<code>common/serialization/Serializable.h:174</code>。</li>
+  <li>子源还原：create 内部用 <code>deserializeSingleSource(obj, context)</code> 递归还原 sources；<code>core/PlanNode.cpp:74</code>。</li>
+</ol>
+<h3>流程 C：GFV 跨进程/跨语言传递计划（velox4j 路径）</h3>
+<ol class="steps">
+  <li>planner 侧：<code>StreamExecCalc</code> 直接 new velox4j 的 <code>FilterNode</code>/<code>ProjectNode</code>，并包装进 <code>StatefulPlanNode</code>；<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:132</code>。</li>
+  <li>表达式：<code>RexNodeConverter.toTypedExpr</code> 把 <code>RexLiteral</code>→<code>ConstantTypedExpr</code>、<code>RexInputRef</code>→<code>FieldAccessTypedExpr</code>、<code>RexCall</code>→<code>RexCallConverterFactory</code>；<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:169</code>。</li>
+  <li>运行时：<code>GlutenOneInputOperator</code> 用 <code>VeloxQueryConfig.getConfig</code> 构造 <code>Query</code>，交给 <code>session.queryOps().execute(query)</code>；<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:145</code>。</li>
+  <li>JNI：<code>JniApi</code> 把 <code>Query</code> 序列化为 JSON 字符串传入 native；<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/jni/JniApi.java:75</code>。</li>
+  <li>还原：<code>createQueryExecutor</code> 用 <code>folly::parseJson</code> 解析后 <code>ISerializable::deserialize&lt;Query&gt;</code>；<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:124</code>。</li>
+  <li>拆解：<code>Query::create</code> 内部用 <code>ISerializable::deserialize&lt;core::PlanNode&gt;</code> 还原计划；<code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:61</code>。</li>
+  <li>建片段：<code>SerialTask</code> 构造 <code>PlanFragment{plan, kUngrouped, 1, {}}</code>；<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:49</code>。</li>
+  <li>建上下文：<code>QueryCtx::create(nullptr, QueryConfig{query_-&gt;queryConfig()-&gt;toMap()}, connectorConfig, cache, pool, nullptr, queryId)</code>；<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:51</code>。</li>
+  <li>建 Task：<code>exec::Task::create(..., ExecutionMode::kSerial)</code>，不支持串行执行则失败；<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:64</code>。</li>
+</ol>
+<h3>流程 D：SQL → PlanNode（parse/，测试/工具路径）</h3>
+<ol class="steps">
+  <li><code>DuckDbQueryPlanner::plan(sql)</code> 关闭 DuckDB 优化器后抽取计划；<code>parse/QueryPlanner.cpp:1021</code>。</li>
+  <li>递归把 DuckDB <code>LogicalOperator</code> 转成 Values/Filter/Project/Aggregation/OrderBy/HashJoin 等节点；<code>parse/QueryPlanner.cpp:704</code>。</li>
+  <li>表达式由 <code>toVeloxExpression</code> 直接构造 <code>ConstantTypedExpr</code>/<code>CastTypedExpr</code>/<code>CallTypedExpr</code>；<code>parse/QueryPlanner.cpp:192</code>。</li>
+</ol>
+
+<h2 id="s6">4.6 配置项与开关</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>session_timezone</code></td><td>""</td><td>用户会话时区名；<code>QueryConfig</code> 构造时校验可识别</td><td><code>core/QueryConfig.h:741</code>、<code>core/QueryConfig.cpp:37</code></td></tr>
+    <tr><td><code>adjust_timestamp_to_session_timezone</code></td><td>false</td><td>是否按会话时区调整时间戳</td><td><code>core/QueryConfig.h:737</code></td></tr>
+    <tr><td><code>expression.eval_simplified</code></td><td>false</td><td>使用简化的表达式求值路径</td><td><code>core/QueryConfig.h:745</code></td></tr>
+    <tr><td><code>enable_expression_evaluation_cache</code></td><td>true</td><td>表达式求值缓存（<code>VectorPool</code>、字典 memoization 等）总开关</td><td><code>core/QueryConfig.h:941</code></td></tr>
+    <tr><td><code>max_shared_subexpr_results_cached</code></td><td>10</td><td>单个共享子表达式缓存结果的最大不同输入数</td><td><code>core/QueryConfig.h:957</code></td></tr>
+    <tr><td><code>query_max_memory_per_node</code></td><td>"0B"</td><td>查询在单节点可用的最大内存（容量字符串）</td><td><code>core/QueryConfig.h:600</code></td></tr>
+    <tr><td><code>max_partial_aggregation_memory</code></td><td>1&lt;&lt;24 字节</td><td>部分聚合内存上限</td><td><code>core/QueryConfig.h:606</code></td></tr>
+    <tr><td><code>spill_enabled</code></td><td>false</td><td>溢写总开关，<code>PlanFragment::canSpill</code> 先检查它</td><td><code>core/QueryConfig.h:749</code>、<code>core/PlanFragment.cpp:22</code></td></tr>
+    <tr><td><code>aggregation_spill_enabled</code></td><td>true</td><td>聚合算子可溢写</td><td><code>core/QueryConfig.h:753</code></td></tr>
+    <tr><td><code>join_spill_enabled</code></td><td>true</td><td>连接算子可溢写（<code>HashJoinNode::canSpill</code> 读取）</td><td><code>core/QueryConfig.h:757</code>、<code>core/PlanNode.h:3046</code></td></tr>
+    <tr><td><code>order_by_spill_enabled</code></td><td>true</td><td>排序算子可溢写</td><td><code>core/QueryConfig.h:765</code></td></tr>
+    <tr><td><code>window_spill_enabled</code></td><td>true</td><td>窗口算子可溢写</td><td><code>core/QueryConfig.h:769</code></td></tr>
+    <tr><td><code>max_spill_bytes</code></td><td>100GB（100UL&lt;&lt;30）</td><td>单查询本地溢写上限，超出抛 <code>SPILL_LIMIT_EXCEEDED</code></td><td><code>core/QueryConfig.h:641</code>、<code>core/QueryCtx.cpp:83</code></td></tr>
+    <tr><td><code>max_spill_level</code></td><td>1</td><td>溢写递归层数上限</td><td><code>core/QueryConfig.h:785</code></td></tr>
+    <tr><td><code>spill_compression_codec</code></td><td>"none"</td><td>溢写数据压缩编码</td><td><code>core/QueryConfig.h:810</code></td></tr>
+    <tr><td><code>hash_adaptivity_enabled</code></td><td>true</td><td>为 false 时 group by 强制使用通用哈希表模式</td><td><code>core/QueryConfig.h:703</code>、<code>core/QueryConfig.h:187</code></td></tr>
+    <tr><td><code>adaptive_filter_reordering_enabled</code></td><td>true</td><td>过滤条件自适应重排</td><td><code>core/QueryConfig.h:717</code></td></tr>
+    <tr><td><code>driver_cpu_time_slice_limit_ms</code></td><td>0</td><td>driver 线程不让步连续运行的 CPU 时间片上限（毫秒），0 表示不限制</td><td><code>core/QueryConfig.h:965</code>、<code>core/QueryConfig.h:394</code></td></tr>
+    <tr><td><code>max_split_preload_per_driver</code></td><td>2</td><td>每个 driver 预加载的 split 数</td><td><code>core/QueryConfig.h:961</code></td></tr>
+    <tr><td><code>track_operator_cpu_usage</code></td><td>true</td><td>是否统计算子 CPU 用量</td><td><code>core/QueryConfig.h:916</code></td></tr>
+    <tr><td><code>shuffle_compression_codec</code></td><td>"none"</td><td>shuffle 数据压缩编码</td><td><code>core/QueryConfig.h:1011</code></td></tr>
+    <tr><td><code>debug.validate_output_from_operators</code></td><td>false</td><td>调试：校验算子输出</td><td><code>core/QueryConfig.h:937</code></td></tr>
+    <tr><td><code>query_trace_enabled</code></td><td>false</td><td>查询追踪总开关</td><td><code>core/QueryConfig.h:842</code></td></tr>
+  </tbody>
+</table>
+<p>说明：默认值均取自访问器的 <code>get&lt;T&gt;(key, default)</code> 第二参数；GFV 实际设置的键见 4.8。</p>
+
+<h2 id="s7">4.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>第2章 类型系统</strong>（本章依赖第2章）：<code>PlanNode::outputType()</code> 返回 <code>RowTypePtr</code>；<code>ITypedExpr::type()</code>；<code>SubstraitParser::parseType</code> 产出 Velox Type。</li>
+  <li><strong>第3章 向量与编码</strong>（本章依赖第3章）：<code>ValuesNode::values_</code> 持 <code>RowVector</code>；<code>ConstantTypedExpr::valueVector_</code> 持常量 Vector。</li>
+  <li><strong>第5章 表达式编译与求值</strong>（第5章消费本章）：<code>ITypedExpr</code> 经 <code>core::ExpressionEvaluator::compile</code> 变成 <code>exec::ExprSet</code>；<code>ExecCtx</code> 携带求值优化开关。</li>
+  <li><strong>第6章 函数库与注册机制</strong>（本章依赖第6章）：<code>SubstraitParser::findVeloxFunction</code> 做函数名映射；<code>parse::resolveScalarFunctionType</code> 按签名解析返回类型。</li>
+  <li><strong>第7章 执行引擎</strong>（第7章消费本章）：<code>PlanFragment</code> + <code>QueryCtx</code> → <code>exec::Task::create</code>；<code>PlanNode::canSpill</code>/<code>supportsBarrier</code> 为调度提示。</li>
+  <li><strong>第8章 内存管理与溢写/仲裁</strong>（本章提供入口，第8章实现）：<code>QueryCtx::pool()</code>、<code>MemoryReclaimer</code>、<code>updateSpilledBytesAndCheckLimit</code>；<code>spill_*</code> 配置。</li>
+  <li><strong>第9章 连接器、文件格式与序列化</strong>（本章依赖第9章）：<code>TableScanNode::tableHandle()</code>/<code>assignments()</code>；<code>InsertTableHandle</code>；Substrait <code>ReadRel</code>→<code>HiveTableHandle</code>。</li>
+  <li><strong>第10章 上游基线与 GFV 增项边界</strong>（第10章界定归属）：<code>experimental/stateful</code> 的 <code>StatefulPlanNode</code> 等扩展节点；velox4j <code>Query</code> 的 JSON 封装。</li>
+</ul>
+
+<h2 id="s8">4.8 GFV 关注点</h2>
+<ul class="points">
+  <li>结论一：gluten-flink 主代码（planner/runtime）不使用 Substrait，grep <code>substrait</code> 在 <code>gluten-flink/</code> 的 main 源码无匹配。</li>
+  <li>结论二：gluten 自带一份 Substrait 转换器 <code>gluten::SubstraitToVeloxPlanConverter</code>，由其 Spark 运行时 <code>VeloxRuntime</code> 使用；<code>gluten:cpp/velox/substrait/SubstraitToVeloxPlan.h:84</code>。</li>
+  <li>Spark 路径入口：<code>VeloxRuntime::parsePlan</code> 解析 protobuf，<code>createResultIterator</code> 经 <code>VeloxPlanConverter</code> 转计划；<code>gluten:cpp/velox/compute/VeloxRuntime.cc:378</code>、<code>gluten:cpp/velox/compute/VeloxRuntime.cc:478</code>。</li>
+  <li>Spark 路径时区：<code>WholeStageResultIterator</code> 从 <code>spark.sql.session.timeZone</code> 读 <code>session_timezone</code> 并把 <code>adjust_timestamp</code> 置 true；<code>gluten:cpp/velox/compute/WholeStageResultIterator.cc:571</code>、<code>gluten:cpp/core/config/GlutenConfig.h:37</code>。</li>
+  <li>GFV 计划构造：Flink <code>ExecNode</code> 的 <code>translateToPlanInternal</code> 直接构造 velox4j <code>PlanNode</code>；<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:139</code>。</li>
+  <li>GFV 表达式映射：<code>RexCall</code> 经 <code>RexCallConverterFactory</code> 取转换器；<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>。</li>
+  <li>GFV 会话配置：<code>VeloxQueryConfig</code> 仅在 <code>StreamingRuntimeContext</code> 下生效，固定 <code>adjust_timestamp_to_session_timezone=true</code>；<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:39</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:44</code>。</li>
+  <li>时区传递：<code>table.local-time-zone</code> 为 default 或未设置时用 JVM 默认时区，否则原样传入 <code>session_timezone</code>；<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:45</code>。</li>
+  <li>流聚合参数：<code>streaming_aggregation_min_output_batch_rows</code> 固定为 1；<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:55</code>。</li>
+  <li>连接器配置：<code>VeloxConnectorConfig</code> 传 <code>task_index</code>、<code>parallelism</code>、<code>query_uuid</code>；<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxConnectorConfig.java:48</code>。</li>
+  <li>执行模式：GFV 每个 Flink 算子子任务对应一个 velox <code>SerialTask</code>/<code>StatefulTask</code>，片段策略为 <code>kUngrouped</code>、Task 以 <code>kSerial</code> 模式创建；<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:50</code>、<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:69</code>、<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:46</code>。</li>
+  <li>状态算子扩展：<code>StatefulPlanNode</code> 包装任意 <code>PlanNode</code> 并挂 <code>targets</code>，由 velox4j 初始化时注册 serde；<code>experimental/stateful/StatefulPlanNode.h:23</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:212</code>。</li>
+  <li>函数预设：velox4j 的 <code>initForFlink</code> 先调用 <code>initForSpark</code> 再注册 flinksql 函数；<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:233</code>。</li>
+</ul>
+
+<h2 id="s9">4.9 常见陷阱</h2>
+<ol class="steps">
+  <li>陷阱：以为 velox 侧有类 <code>SubstraitToVeloxPlanConverter</code>。正确：velox 侧类名是 <code>SubstraitVeloxPlanConverter</code>（<code>substrait/SubstraitToVeloxPlan.h:28</code>）；<code>SubstraitToVeloxPlanConverter</code> 是 gluten 的副本（<code>gluten:cpp/velox/substrait/SubstraitToVeloxPlan.h:84</code>）。</li>
+  <li>陷阱：以为 velox 侧转换器能转 Join/Exchange。正确：只支持 Aggregate/Project/Filter/Read/Fetch/Sort，其他 NYI（<code>substrait/SubstraitToVeloxPlan.cpp:542</code>）；Join 由 gluten 副本处理（<code>gluten:cpp/velox/substrait/SubstraitToVeloxPlan.cc:1907</code>）。</li>
+  <li>陷阱：以为 <code>PlanFragment</code> 可以序列化传递。正确：<code>PlanFragment</code> 不是 <code>ISerializable</code>（<code>core/PlanFragment.h:42</code>），跨进程只能传 <code>PlanNode</code>/<code>ITypedExpr</code> 的 JSON，再在目标侧重建 <code>PlanFragment</code> 与 <code>QueryCtx</code>。</li>
+  <li>陷阱：序列化后忘记调用 <code>registerSerDe</code> 就反序列化。正确：反序列化前必须由宿主调用 <code>PlanNode::registerSerDe</code> 与 <code>ITypedExpr::registerSerDe</code>（<code>core/PlanNode.cpp:3013</code>、<code>core/Expressions.cpp:57</code>），否则抛“未注册”错误（<code>common/serialization/Serializable.h:196</code>）。</li>
+  <li>陷阱：自定义 <code>PlanNode</code> 子类未在 <code>registerSerDe</code> 登记，也没有在 visitor 中处理。正确：登记 <code>create</code> 并让访问者实现 <code>visit(const PlanNode&amp;)</code> 兜底（<code>core/PlanNode.h:5005</code>）。</li>
+  <li>陷阱：<code>session_timezone</code> 填了无法识别的时区名。正确：<code>QueryConfig</code> 构造即校验（<code>core/QueryConfig.cpp:37</code>），应在创建前保证名称合法。</li>
+  <li>陷阱：把 <code>spill_enabled</code> 默认当成 true。正确：默认 false（<code>core/QueryConfig.h:749</code>），而各算子的 <code>*_spill_enabled</code> 默认 true；两者需同时满足（<code>core/PlanFragment.cpp:21</code>）。</li>
+  <li>陷阱：以为 <code>FilterNode</code> 接受任意类型表达式。正确：构造时要求 BOOLEAN（<code>core/PlanNode.h:617</code>）。</li>
+  <li>陷阱：用 <code>DereferenceTypedExpr</code> 直接访问顶层列。正确：构造禁止作用于 <code>InputTypedExpr</code>（<code>core/Expressions.h:404</code>），顶层列用 <code>FieldAccessTypedExpr</code>。</li>
+  <li>陷阱：把“编译通过”当成“计划可串行执行”。正确：Task 创建后还要检查 <code>supportSerialExecutionMode</code>（<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:73</code>）。</li>
+  <li>陷阱：期望在 <code>core/</code> 找常量折叠。正确：<code>core/Expressions.cpp</code> 只有序列化（<code>core/Expressions.cpp:57</code>），折叠/化简不在本层。</li>
+</ol>
+
+<h2 id="s10">4.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch04-plan-representation.html">第 4 章类图（交互式查看页）</a>（原图路径 <code>/root/gfv/knowledgeBase/velox-kernel-ch04-plan-representation.html</code>）。</p>
+<ul class="points">
+  <li>全图 35 个节点、34 条边，分 A–E 五个面板、两列排布：左列自上而下为 A/B/C，右列自上而下为 D/E。</li>
+  <li>面板 A（<code>PlanNode</code> 层次与访问者）：<code>ISerializable</code> → <code>PlanNode</code> → Values/Filter/AbstractProject→Project/TableScan/Aggregation/TableWrite/Exchange/AbstractJoin→HashJoin；实线三角为继承，对应 <code>core/PlanNode.h:154</code> 起的类声明。</li>
+  <li>面板 A 的虚线：<code>PlanNode</code> → <code>PlanNodeVisitor</code> 标 <code>accept()</code>（<code>core/PlanNode.h:182</code>）；<code>PlanNode</code> → <code>Registry</code> 标 <code>registerSerDe()</code>（<code>core/PlanNode.cpp:3013</code>）；<code>FilterNode</code> → <code>ITypedExpr</code> 标 <code>filter_</code> 成员（<code>core/PlanNode.h:702</code>）。</li>
+  <li>面板 A 的状态流扩展（GFV 增项）：<code>StatefulPlanNode</code> 直接继承 <code>PlanNode</code>（<code>experimental/stateful/StatefulPlanNode.h:23</code>），并以关联边指回 <code>PlanNode</code>，表示 <code>node_</code> 包装任意 <code>PlanNode</code>；<code>TableScanNodeWithWatermark</code> 继承 <code>TableScanNode</code>（<code>experimental/stateful/StatefulPlanNode.h:202</code>）；便签列出 <code>experimental/stateful</code> 中其余 15 个直接继承 <code>PlanNode</code> 的节点。</li>
+  <li>面板 D（表达式树与计划片段）：<code>ISerializable</code> → <code>ITypedExpr</code> → 8 个子类（<code>core/Expressions.h:25</code> 起）；<code>PlanFragment</code> 以组合边指向 <code>PlanNode</code>（<code>planNode</code> 成员，<code>core/PlanFragment.h:44</code>）。</li>
+  <li>面板 B（运行上下文）：<code>ExecCtx</code> 组合 <code>QueryCtx</code>（指针成员，<code>core/QueryCtx.h:396</code>），<code>QueryCtx</code> 组合 <code>QueryConfig</code>（值成员，<code>core/QueryCtx.h:222</code>）。</li>
+  <li>面板 B 的入边：<code>HashJoinNode</code> → <code>QueryConfig</code> 的虚线表示 <code>canSpill(queryConfig)</code>（<code>core/PlanNode.h:3040</code>）。</li>
+  <li>面板 E（Substrait 接入）：<code>SubstraitVeloxPlanConverter</code> 组合 <code>SubstraitVeloxExprConverter</code> 与 <code>SubstraitParser</code>（<code>substrait/SubstraitToVeloxPlan.h:143</code>、<code>substrait/SubstraitToVeloxPlan.h:158</code>）；两条虚线分别指向 <code>PlanNode</code> 与 <code>ITypedExpr</code>，表示“转换产出”。</li>
+  <li>面板 E 右侧：反向转换器 <code>VeloxToSubstraitPlanConvertor</code> 组合 <code>VeloxToSubstraitTypeConvertor</code>（<code>substrait/VeloxToSubstraitPlan.h:111</code>）。</li>
+  <li>面板 C（序列化注册表与 parse）：<code>Registry</code> 模板与三个注册表单例（<code>common/serialization/Registry.h:48</code>、<code>common/serialization/DeserializationRegistry.h:28</code>）；<code>Expressions</code>(parse) → <code>ITypedExpr</code> 的虚线标 <code>inferTypes()</code>（<code>parse/Expressions.h:40</code>）。</li>
+  <li>面板 C 的 <code>DuckDbQueryPlanner</code> 为独立节点（无连线）：其 <code>plan(sql)</code> 产出 <code>PlanNode</code> 的事实见 4.5 流程 D。</li>
+  <li>读图提示：继承/组合边只在面板内参与分层；跨面板的继承边 <code>ISerializable</code> → <code>ITypedExpr</code> 与组合边 <code>PlanFragment</code> → <code>PlanNode</code> 画在行间隙；跨列虚线沿列间空隙或画布顶部走线。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch04-plan-representation.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

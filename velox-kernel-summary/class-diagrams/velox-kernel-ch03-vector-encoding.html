@@ -1,0 +1,1225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第3章 向量与编码 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第3章 向量与编码 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/vector/、velox/buffer/（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch03-vector-encoding.md">ch03-vector-encoding.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="3861" height="1321" viewBox="0 0 3861 1321" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="3861" height="1321" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="2676" height="629" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 向量类层次与包装编码（vector/BaseVector.h、SimpleVector.h、FlatVector.h、LazyVector.h、ComplexVector.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="26" y="751" width="1213" height="544" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="775" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. 生命周期与缓冲区（vector/VectorPool.h、buffer/Buffer.h）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="2742" y="92" width="1093" height="259" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="2758" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. 解码与行选择（vector/DecodedVector.h、SelectivityVector.h）</text>
+</g>
+<g id="panel-E" class="panel">
+<rect x="2742" y="381" width="1057" height="427" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="2758" y="405" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. Arrow 互操作（vector/arrow/Abi.h、Bridge.h）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第3章 向量与编码 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/vector/、velox/buffer/（基线分支 gluten-20260829）</text>
+<rect x="3101" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="3121.0" y1="48.0" x2="3181.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="3181,41 3173,54 3189,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="3197" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="3261.0" y1="48.0" x2="3321.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3261,48 3267,42 3273,48 3267,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="3337" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="3431.0" y1="48.0" x2="3491.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3491.0,48.0 3480.0,53.0 3480.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="3507" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="3571.0" y1="48.0" x2="3631.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3631.0,48.0 3620.0,53.0 3620.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="3647" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="3737" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="3781" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="BaseVector «abstract»">
+<rect x="538" y="152" width="425" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="538" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="538" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="750" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">BaseVector «abstract»</text>
+<text x="548" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># type_ : TypePtr   # typeKind_ : TypeKind</text>
+<text x="548" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># encoding_ : VectorEncoding::Simple  // FLAT/CONSTANT…</text>
+<text x="548" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># nulls_ : BufferPtr   # rawNulls_ : const uint64_t*</text>
+<text x="548" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># pool_ : MemoryPool*   # length_ : vector_size_t</text>
+<text x="548" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create&lt;T&gt;(type, size, pool) «static»   //</text>
+<text x="548" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    BaseVector.h:737</text>
+<text x="548" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ copy(src, rows) / slice() / append(other)</text>
+<text x="548" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ wrappedVector() / loadedVector() / validate()</text>
+</g>
+<g id="n1" class="node" data-node="SimpleVector&lt;T&gt; «abstract»">
+<rect x="345" y="388" width="403" height="104" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="345" y="388" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="345" y="408" width="403" height="8" fill="#dbe7f6"/>
+<text x="546" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleVector&lt;T&gt; «abstract»</text>
+<text x="355" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># isSorted_ : optional&lt;bool&gt;</text>
+<text x="355" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># stats_ : SimpleVectorStats&lt;T&gt;{min, max}</text>
+<text x="355" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ valueAt(idx) : const T = 0   // SimpleVector.h:150</text>
+<text x="355" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ compare() / hashValueAt()  // null → kNullHash</text>
+</g>
+<g id="n2" class="node" data-node="FlatVector&lt;T&gt;">
+<rect x="70" y="573" width="323" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="573" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="593" width="323" height="8" fill="#dbe7f6"/>
+<text x="232" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FlatVector&lt;T&gt;</text>
+<text x="80" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># values_ : BufferPtr   # rawValues_ : T*</text>
+<text x="80" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># stringBuffers_ : vector&lt;BufferPtr&gt;</text>
+<text x="80" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ set(idx, v) / setNoCopy(idx, sv)</text>
+<text x="80" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ copyRanges(src, ranges)</text>
+</g>
+<g id="n3" class="node" data-node="ConstantVector&lt;T&gt;">
+<rect x="419" y="573" width="293" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="419" y="573" width="293" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="419" y="593" width="293" height="8" fill="#dbe7f6"/>
+<text x="566" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConstantVector&lt;T&gt;</text>
+<text x="429" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># value_ : T   # isNull_ : bool</text>
+<text x="429" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># valueVector_ : VectorPtr   # index_</text>
+<text x="429" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- setNull() → VELOX_FAIL  // 不可写</text>
+<text x="429" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ wrapInfo() : index_ 的 BufferView</text>
+</g>
+<g id="n4" class="node" data-node="DictionaryVector&lt;T&gt;">
+<rect x="738" y="573" width="322" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="738" y="573" width="322" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="738" y="593" width="322" height="8" fill="#dbe7f6"/>
+<text x="899" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DictionaryVector&lt;T&gt;</text>
+<text x="748" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># indices_ : BufferPtr   # rawIndices_</text>
+<text x="748" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># dictionaryValues_ : VectorPtr  // 被包装</text>
+<text x="748" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ valueAt(idx) = values[indices[idx]]</text>
+<text x="748" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ wrappedVector() 穿透到底层</text>
+</g>
+<g id="n5" class="node" data-node="SequenceVector&lt;T&gt;">
+<rect x="1086" y="573" width="303" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1086" y="573" width="303" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1086" y="593" width="303" height="8" fill="#dbe7f6"/>
+<text x="1238" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SequenceVector&lt;T&gt;</text>
+<text x="1096" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># sequenceValues_ : VectorPtr</text>
+<text x="1096" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># sequenceLengths_ : BufferPtr  // 游程</text>
+<text x="1096" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ valueAtFast(idx)  // 非线程安全</text>
+</g>
+<g id="n6" class="node" data-node="BiasVector&lt;T&gt;">
+<rect x="1415" y="573" width="329" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1415" y="573" width="329" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1415" y="593" width="329" height="8" fill="#dbe7f6"/>
+<text x="1580" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">BiasVector&lt;T&gt;</text>
+<text x="1425" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># values_ : BufferPtr(窄整型)   # bias_ : T</text>
+<text x="1425" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// bias = min + ceil((max-min)/2)</text>
+<text x="1425" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ valueAt(idx) = bias_ + values[idx]</text>
+</g>
+<g id="n7" class="node" data-node="LazyVector">
+<rect x="774" y="388" width="359" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="774" y="388" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="774" y="408" width="359" height="8" fill="#dbe7f6"/>
+<text x="954" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LazyVector</text>
+<text x="784" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># loader_ : unique_ptr&lt;VectorLoader&gt;</text>
+<text x="784" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># allLoaded_ : tsan_atomic&lt;bool&gt;   # vector_ :</text>
+<text x="784" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    VectorPtr</text>
+<text x="784" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ loadedVector() 首次访问触发加载</text>
+<text x="784" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ensureLoadedRows(vector, rows) «static»</text>
+</g>
+<g id="n8" class="node" data-node="VectorLoader «interface»">
+<rect x="1770" y="573" width="257" height="87" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1770" y="573" width="257" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1770" y="593" width="257" height="8" fill="#dbe7f6"/>
+<text x="1898" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorLoader «interface»</text>
+<text x="1780" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ load(rows, hook, size, result)</text>
+<text x="1780" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ loadInternal(...) = 0  // :205</text>
+<text x="1780" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// LazyVector.h:177  仅调用一次</text>
+</g>
+<g id="n9" class="node" data-node="RowVector">
+<rect x="70" y="388" width="249" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="388" width="249" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="408" width="249" height="8" fill="#dbe7f6"/>
+<text x="194" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RowVector</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># children_ : vector&lt;VectorPtr&gt;</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># childrenSize_ : size_t</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ children()   + childAt(i)</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createEmpty() «static»</text>
+</g>
+<g id="n10" class="node" data-node="ArrayVectorBase">
+<rect x="1159" y="388" width="293" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1159" y="388" width="293" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1159" y="408" width="293" height="8" fill="#dbe7f6"/>
+<text x="1306" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArrayVectorBase</text>
+<text x="1169" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># offsets_ / sizes_ : BufferPtr</text>
+<text x="1169" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># rawOffsets_ / rawSizes_</text>
+<text x="1169" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ offsetAt(i)   + sizeAt(i)</text>
+<text x="1169" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ mutableOffsets(n) / mutableSizes(n)</text>
+</g>
+<g id="n11" class="node" data-node="ArrayVector">
+<rect x="2053" y="573" width="271" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2053" y="573" width="271" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2053" y="593" width="271" height="8" fill="#dbe7f6"/>
+<text x="2188" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArrayVector</text>
+<text x="2063" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># elements_ : VectorPtr   // :541</text>
+<text x="2063" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ elements()   + setElements(v)</text>
+<text x="2063" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ containsNullAt(i)  // 递归判 null</text>
+</g>
+<g id="n12" class="node" data-node="MapVector">
+<rect x="2350" y="573" width="308" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2350" y="573" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2350" y="593" width="308" height="8" fill="#dbe7f6"/>
+<text x="2504" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MapVector</text>
+<text x="2360" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># keys_ / values_ : VectorPtr   // :730</text>
+<text x="2360" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ mapKeys()   + mapValues()</text>
+<text x="2360" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setKeysAndValues(keys, values)</text>
+</g>
+<g id="n13" class="node" data-node="DecodedVector">
+<rect x="2786" y="152" width="396" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2786" y="152" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2786" y="172" width="396" height="8" fill="#dbe7f6"/>
+<text x="2984" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DecodedVector</text>
+<text x="2796" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># baseVector_ : BaseVector*   # data_ : const void*</text>
+<text x="2796" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># indices_ : const vector_size_t*</text>
+<text x="2796" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># nulls_ : const uint64_t*</text>
+<text x="2796" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ decode(vector, rows, loadLazy = true)</text>
+<text x="2796" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isIdentityMapping()   + isConstantMapping()</text>
+<text x="2796" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ data&lt;T&gt;()   + index(idx)   + valueAt&lt;T&gt;(idx)</text>
+<text x="2796" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ wrap(data, pool, size)  // 按原编码回包</text>
+</g>
+<g id="n14" class="node" data-node="SelectivityVector">
+<rect x="3208" y="152" width="337" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3208" y="152" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3208" y="172" width="337" height="8" fill="#dbe7f6"/>
+<text x="3376" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SelectivityVector</text>
+<text x="3218" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># bits_ : vector&lt;uint64_t&gt;   // 1 = 选中</text>
+<text x="3218" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># size_   # begin_ / end_   # allSelected_</text>
+<text x="3218" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setValid(idx, valid)</text>
+<text x="3218" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ select() / deselect() / intersect()</text>
+<text x="3218" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ applyToSelected(func)   + countSelected()</text>
+</g>
+<g id="n15" class="node" data-node="LocalDecodedVector">
+<rect x="3571" y="152" width="220" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3571" y="152" width="220" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3571" y="172" width="220" height="8" fill="#dbe7f6"/>
+<text x="3681" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LocalDecodedVector</text>
+<text x="3581" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// expression/EvalCtx.h:770</text>
+<text x="3581" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ get() : DecodedVector*</text>
+<text x="3581" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">~析构时归还 ExecCtx 池</text>
+</g>
+<g id="n16" class="node" data-node="Buffer «abstract»">
+<rect x="70" y="811" width="388" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="811" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="831" width="388" height="8" fill="#dbe7f6"/>
+<text x="264" y="830" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Buffer «abstract»</text>
+<text x="80" y="857" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># pool_ : MemoryPool*   # data_ : uint8_t* const</text>
+<text x="80" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># size_ / capacity_ : uint64_t  // 字节数</text>
+<text x="80" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># referenceCount_ : atomic&lt;int32_t&gt;</text>
+<text x="80" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ unique()   + isMutable() = !isView() &amp;&amp; unique()</text>
+<text x="80" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ as&lt;T&gt;() / asMutable&lt;T&gt;()</text>
+<text x="80" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ slice&lt;T&gt;() «static»  // 零拷贝视图</text>
+</g>
+<g id="n17" class="node" data-node="AlignedBuffer">
+<rect x="70" y="1013" width="345" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1013" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1033" width="345" height="8" fill="#dbe7f6"/>
+<text x="242" y="1032" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">AlignedBuffer</text>
+<text x="80" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocate&lt;T&gt;(n, pool, init, exact) «static»</text>
+<text x="80" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reallocate&lt;T&gt;(&amp;buf, n) «static»</text>
+<text x="80" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kAlignment = 64   kEndGuard 越界哨兵</text>
+<text x="80" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 从 MemoryPool allocate / free</text>
+</g>
+<g id="n18" class="node" data-node="BufferView&lt;Releaser&gt;">
+<rect x="441" y="1013" width="308" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="441" y="1013" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="441" y="1033" width="308" height="8" fill="#dbe7f6"/>
+<text x="595" y="1032" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">BufferView&lt;Releaser&gt;</text>
+<text x="451" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># releaser_ : Releaser const</text>
+<text x="451" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isView() = true   // 只读视图</text>
+<text x="451" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(data, size, releaser) «static»</text>
+</g>
+<g id="n19" class="node" data-node="MemoryPool «interface»">
+<rect x="70" y="1181" width="273" height="70" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1181" width="273" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1201" width="273" height="8" fill="#dbe7f6"/>
+<text x="206" y="1200" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryPool «interface»</text>
+<text x="80" y="1227" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocate(size) / reallocate(...)</text>
+<text x="80" y="1244" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ free(ptr, size)   // 细节见第 8 章</text>
+</g>
+<g id="n20" class="node" data-node="VectorPool">
+<rect x="484" y="811" width="327" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="484" y="811" width="327" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="484" y="831" width="327" height="8" fill="#dbe7f6"/>
+<text x="648" y="830" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorPool</text>
+<text x="494" y="857" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># pool_ : MemoryPool*</text>
+<text x="494" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># vectors_ : array&lt;TypePool, 11&gt;</text>
+<text x="494" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ get(type, size) : VectorPtr</text>
+<text x="494" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ release(vector) : bool  // 仅 flat 且独占</text>
+<text x="494" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kMaxRecycleSize = 64K   kNumPerType = 10</text>
+</g>
+<g id="n21" class="node" data-node="TypePool">
+<rect x="775" y="1013" width="257" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="775" y="1013" width="257" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="775" y="1033" width="257" height="8" fill="#dbe7f6"/>
+<text x="904" y="1032" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TypePool</text>
+<text x="785" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># size : int32_t</text>
+<text x="785" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># vectors : array&lt;VectorPtr, 10&gt;</text>
+<text x="785" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ maybePushBack(v)   + pop(...)</text>
+</g>
+<g id="n22" class="node" data-node="StringViewBufferHolder">
+<rect x="837" y="811" width="358" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="837" y="811" width="358" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="837" y="831" width="358" height="8" fill="#dbe7f6"/>
+<text x="1016" y="830" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StringViewBufferHolder</text>
+<text x="847" y="857" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># stringBuffers_ : vector&lt;BufferPtr&gt;</text>
+<text x="847" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOwnedValue(v) : StringView  // 拷贝非内联串</text>
+<text x="847" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ moveBuffers()</text>
+</g>
+<g id="n23" class="node" data-node="arrow::Bridge «functions»">
+<rect x="2786" y="441" width="374" height="138" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2786" y="441" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2786" y="461" width="374" height="8" fill="#dbe7f6"/>
+<text x="2973" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">arrow::Bridge «functions»</text>
+<text x="2796" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ exportToArrow(vector, ArrowArray&amp;, pool, opts)</text>
+<text x="2796" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ exportToArrow(vector, ArrowSchema&amp;, opts)</text>
+<text x="2796" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ importFromArrow(schema) : TypePtr</text>
+<text x="2796" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ importFromArrowAsViewer(schema, array, pool)</text>
+<text x="2796" y="555" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ importFromArrowAsOwner(schema, array, pool)</text>
+<text x="2796" y="572" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">ArrowOptions: flattenDictionary=false 等</text>
+</g>
+<g id="n24" class="node" data-node="ArrowSchema">
+<rect x="3186" y="441" width="279" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3186" y="441" width="279" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3186" y="461" width="279" height="8" fill="#dbe7f6"/>
+<text x="3326" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArrowSchema</text>
+<text x="3196" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// arrow/Abi.h:37  C Data Interface</text>
+<text x="3196" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">format / name / flags / n_children</text>
+<text x="3196" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">children / dictionary / release()</text>
+</g>
+<g id="n25" class="node" data-node="ArrowArray">
+<rect x="3491" y="441" width="264" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3491" y="441" width="264" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3491" y="461" width="264" height="8" fill="#dbe7f6"/>
+<text x="3623" y="460" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArrowArray</text>
+<text x="3501" y="487" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// arrow/Abi.h:53</text>
+<text x="3501" y="504" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">length / null_count / offset</text>
+<text x="3501" y="521" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">n_buffers / buffers / n_children</text>
+<text x="3501" y="538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">children / dictionary / release()</text>
+</g>
+<g id="n26" class="node note" data-node="零拷贝与拷贝（vector/arrow/Bridge.cpp）">
+<rect x="2786" y="643" width="395" height="121" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="3167,643 3167,657 3181,657" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="2798" y="663" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">零拷贝与拷贝（vector/arrow/Bridge.cpp）</text>
+<text x="2796" y="689" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">定宽 flat 导出直接复用 values()  → 零拷贝   // :710</text>
+<text x="2796" y="706" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">short decimal / timestamp 导出需转换拷贝   // :680</text>
+<text x="2796" y="723" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">字符串默认导出需 memcpy；StringView 格式共享  // :818</text>
+<text x="2796" y="740" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">导入用 BufferView 引用 Arrow 缓冲区   // :505</text>
+<text x="2796" y="757" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">velox4j 导出前先 flattenVector + slice（Arrow.cc:49）</text>
+<rect x="2786" y="643" width="395" height="121" fill="transparent"/>
+</g>
+<g id="e0" class="edge inh" data-src="BaseVector «abstract»" data-dst="SimpleVector&lt;T&gt; «abstract»">
+<polygon points="750.0,324.0 742.0,337.0 758.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="750.0" y1="337.0" x2="750.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="750.0" y1="364.0" x2="546.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="364.0" x2="546.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e1" class="edge inh" data-src="SimpleVector&lt;T&gt; «abstract»" data-dst="FlatVector&lt;T&gt;">
+<polygon points="546.5,492.0 538.5,505.0 554.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="546.5" y1="505.0" x2="546.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="549.0" x2="231.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="231.5" y1="549.0" x2="231.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e2" class="edge inh" data-src="SimpleVector&lt;T&gt; «abstract»" data-dst="ConstantVector&lt;T&gt;">
+<polygon points="546.5,492.0 538.5,505.0 554.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="546.5" y1="505.0" x2="546.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="549.0" x2="565.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="565.5" y1="549.0" x2="565.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e3" class="edge inh" data-src="SimpleVector&lt;T&gt; «abstract»" data-dst="DictionaryVector&lt;T&gt;">
+<polygon points="546.5,492.0 538.5,505.0 554.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="546.5" y1="505.0" x2="546.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="549.0" x2="899.0" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="899.0" y1="549.0" x2="899.0" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e4" class="edge inh" data-src="SimpleVector&lt;T&gt; «abstract»" data-dst="SequenceVector&lt;T&gt;">
+<polygon points="546.5,492.0 538.5,505.0 554.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="546.5" y1="505.0" x2="546.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="549.0" x2="1237.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1237.5" y1="549.0" x2="1237.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e5" class="edge inh" data-src="SimpleVector&lt;T&gt; «abstract»" data-dst="BiasVector&lt;T&gt;">
+<polygon points="546.5,492.0 538.5,505.0 554.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="546.5" y1="505.0" x2="546.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="546.5" y1="549.0" x2="1579.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1579.5" y1="549.0" x2="1579.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e6" class="edge comp" data-src="LazyVector" data-dst="VectorLoader «interface»" data-label="loader_ 1">
+<polygon points="953.5,509.0 947.5,519.0 953.5,529.0 959.5,519.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="953.5" y1="529.0" x2="953.5" y2="535.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="953.5" y1="535.0" x2="1898.5" y2="535.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="1898.5" y1="535.0" x2="1898.5" y2="573.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="1898.5,573.0 1893.5,562.0 1903.5,562.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="1432" y="517" width="68" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1436" y="530" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">loader_ 1</text>
+</g>
+<g id="e7" class="edge inh" data-src="BaseVector «abstract»" data-dst="LazyVector">
+<polygon points="750.0,324.0 742.0,337.0 758.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="750.0" y1="337.0" x2="750.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="750.0" y1="364.0" x2="953.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="953.5" y1="364.0" x2="953.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge inh" data-src="BaseVector «abstract»" data-dst="RowVector">
+<polygon points="750.0,324.0 742.0,337.0 758.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="750.0" y1="337.0" x2="750.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="750.0" y1="364.0" x2="194.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="194.5" y1="364.0" x2="194.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e9" class="edge inh" data-src="BaseVector «abstract»" data-dst="ArrayVectorBase">
+<polygon points="750.0,324.0 742.0,337.0 758.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="750.0" y1="337.0" x2="750.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="750.0" y1="364.0" x2="1305.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1305.5" y1="364.0" x2="1305.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e10" class="edge inh" data-src="ArrayVectorBase" data-dst="ArrayVector">
+<polygon points="1305.5,492.0 1297.5,505.0 1313.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="1305.5" y1="505.0" x2="1305.5" y2="521.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1305.5" y1="521.0" x2="2188.5" y2="521.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2188.5" y1="521.0" x2="2188.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e11" class="edge inh" data-src="ArrayVectorBase" data-dst="MapVector">
+<polygon points="1305.5,492.0 1297.5,505.0 1313.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="1305.5" y1="505.0" x2="1305.5" y2="521.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1305.5" y1="521.0" x2="2504.0" y2="521.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2504.0" y1="521.0" x2="2504.0" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e12" class="edge assoc" data-src="DecodedVector" data-dst="BaseVector «abstract»" data-label="base_/indices_/nulls_ 指向被解码向量">
+<polyline points="2786.0,229.5 1874.2,229.5 1874.2,238.0 962.5,238.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="962.5,238.0 973.5,233.1 973.5,242.9" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="2210" y="210" width="240" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2214" y="222" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">base_/indices_/nulls_ 指向被解码向量</text>
+</g>
+<g id="e13" class="edge assoc" data-src="DecodedVector" data-dst="SelectivityVector">
+<polyline points="3182.0,229.5 3195.0,229.5 3195.0,212.5 3208.0,212.5" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3208.0,212.5 3197.0,217.4 3197.0,207.6" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e14" class="edge dep" data-src="LocalDecodedVector" data-dst="DecodedVector" data-label="借用 / 归还">
+<polyline points="3681.0,239.0 3681.0,319.0 2984.0,319.0 2984.0,307.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2984.0,307.0 2988.9,318.0 2979.1,318.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3294" y="299" width="76" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3298" y="312" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">借用 / 归还</text>
+</g>
+<g id="e15" class="edge inh" data-src="Buffer «abstract»" data-dst="AlignedBuffer">
+<polygon points="264.0,949.0 256.0,962.0 272.0,962.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="264.0" y1="962.0" x2="264.0" y2="989.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="264.0" y1="989.0" x2="242.5" y2="989.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="242.5" y1="989.0" x2="242.5" y2="1013.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge inh" data-src="Buffer «abstract»" data-dst="BufferView&lt;Releaser&gt;">
+<polygon points="264.0,949.0 256.0,962.0 272.0,962.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="264.0" y1="962.0" x2="264.0" y2="989.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="264.0" y1="989.0" x2="595.0" y2="989.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="595.0" y1="989.0" x2="595.0" y2="1013.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e17" class="edge dep" data-src="AlignedBuffer" data-dst="MemoryPool «interface»">
+<polyline points="242.5,1117.0 242.5,1149.0 206.5,1149.0 206.5,1181.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="206.5,1181.0 201.6,1170.0 211.4,1170.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e18" class="edge comp" data-src="VectorPool" data-dst="TypePool" data-label="vectors_ 11">
+<polygon points="647.5,932.0 641.5,942.0 647.5,952.0 653.5,942.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="647.5" y1="952.0" x2="647.5" y2="989.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="647.5" y1="989.0" x2="903.5" y2="989.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="903.5" y1="989.0" x2="903.5" y2="1013.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="903.5,1013.0 898.5,1002.0 908.5,1002.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="782" y="971" width="82" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="786" y="984" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">vectors_ 11</text>
+</g>
+<g id="e19" class="edge assoc" data-src="StringViewBufferHolder" data-dst="Buffer «abstract»">
+<polyline points="1016.0,811.0 1016.0,799.0 199.3,799.0 199.3,811.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="199.3,811.0 194.4,800.0 204.3,800.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge dep" data-src="VectorPool" data-dst="FlatVector&lt;T&gt;" data-label="get(): 复用或新建 flat 向量">
+<polyline points="647.5,811.0 647.5,744.0 231.5,744.0 231.5,677.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="231.5,677.0 236.4,688.0 226.6,688.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="350" y="724" width="179" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="354" y="737" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">get(): 复用或新建 flat 向量</text>
+</g>
+<g id="e21" class="edge assoc" data-src="BaseVector «abstract»" data-dst="Buffer «abstract»" data-label="nulls_">
+<polyline points="537.5,238.0 12.0,238.0 12.0,880.0 70.0,880.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="70.0,880.0 59.0,885.0 59.0,875.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="19" y="550" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="23" y="563" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">nulls_</text>
+</g>
+<g id="e22" class="edge assoc" data-src="FlatVector&lt;T&gt;" data-dst="Buffer «abstract»" data-label="values_">
+<polyline points="166.9,573.0 166.9,561.0 328.7,561.0 328.7,811.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="328.7,811.0 323.7,800.0 333.6,800.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="336" y="677" width="55" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="340" y="690" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">values_</text>
+</g>
+<g id="e23" class="edge dep" data-src="arrow::Bridge «functions»" data-dst="ArrowSchema">
+<polyline points="3160.0,510.0 3173.0,510.0 3173.0,484.5 3186.0,484.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3186.0,484.5 3175.0,489.4 3175.0,479.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e24" class="edge dep" data-src="arrow::Bridge «functions»" data-dst="ArrowArray" data-label="读写数据">
+<polyline points="2973.0,441.0 2973.0,429.0 3623.0,429.0 3623.0,441.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3623.0,441.0 3618.1,430.0 3627.9,430.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3270" y="409" width="56" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3274" y="422" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">读写数据</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第3章 向量与编码 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/vector/、velox/buffer/（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>4 个面板，26 个类/接口/结构/枚举，1 个说明便签，25 条关系</td></tr><tr><th>画布</th><td>3861 × 1321 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 向量类层次与包装编码（vector/BaseVector.h、SimpleVector.h、FlatVector.h、LazyVector.h、ComplexVector.h）</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="BaseVector «abstract»">BaseVector</a>
+<a class="chip" href="#c-n9" data-node="RowVector">RowVector</a>
+<a class="chip" href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt;</a>
+<a class="chip" href="#c-n7" data-node="LazyVector">LazyVector</a>
+<a class="chip" href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a>
+<a class="chip" href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a>
+<a class="chip" href="#c-n3" data-node="ConstantVector&lt;T&gt;">ConstantVector&lt;T&gt;</a>
+<a class="chip" href="#c-n4" data-node="DictionaryVector&lt;T&gt;">DictionaryVector&lt;T&gt;</a>
+<a class="chip" href="#c-n5" data-node="SequenceVector&lt;T&gt;">SequenceVector&lt;T&gt;</a>
+<a class="chip" href="#c-n6" data-node="BiasVector&lt;T&gt;">BiasVector&lt;T&gt;</a>
+<a class="chip" href="#c-n8" data-node="VectorLoader «interface»">VectorLoader</a>
+<a class="chip" href="#c-n11" data-node="ArrayVector">ArrayVector</a>
+<a class="chip" href="#c-n12" data-node="MapVector">MapVector</a>
+</p></div>
+<div class="panel"><h4>B. 生命周期与缓冲区（vector/VectorPool.h、buffer/Buffer.h）</h4><p class="chips">
+<a class="chip" href="#c-n16" data-node="Buffer «abstract»">Buffer</a>
+<a class="chip" href="#c-n20" data-node="VectorPool">VectorPool</a>
+<a class="chip" href="#c-n22" data-node="StringViewBufferHolder">StringViewBufferHolder</a>
+<a class="chip" href="#c-n17" data-node="AlignedBuffer">AlignedBuffer</a>
+<a class="chip" href="#c-n18" data-node="BufferView&lt;Releaser&gt;">BufferView&lt;Releaser&gt;</a>
+<a class="chip" href="#c-n21" data-node="TypePool">TypePool</a>
+<a class="chip" href="#c-n19" data-node="MemoryPool «interface»">MemoryPool</a>
+</p></div>
+<div class="panel"><h4>C. 解码与行选择（vector/DecodedVector.h、SelectivityVector.h）</h4><p class="chips">
+<a class="chip" href="#c-n13" data-node="DecodedVector">DecodedVector</a>
+<a class="chip" href="#c-n14" data-node="SelectivityVector">SelectivityVector</a>
+<a class="chip" href="#c-n15" data-node="LocalDecodedVector">LocalDecodedVector</a>
+</p></div>
+<div class="panel"><h4>D. Arrow 互操作（vector/arrow/Abi.h、Bridge.h）</h4><p class="chips">
+<a class="chip" href="#c-n23" data-node="arrow::Bridge «functions»">arrow::Bridge</a>
+<a class="chip" href="#c-n24" data-node="ArrowSchema">ArrowSchema</a>
+<a class="chip" href="#c-n25" data-node="ArrowArray">ArrowArray</a>
+<a class="chip note" href="#c-n26" data-node="零拷贝与拷贝（vector/arrow/Bridge.cpp）">零拷贝与拷贝（vector/arrow/Bridge.cpp）</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">27 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 向量类层次与包装编码（vector/BaseVector.h、SimpleVector.h、FlatVector.h、LazyVector.h、ComplexVector.h）</h3>
+<article class="cls" id="c-n0" data-node="BaseVector «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>BaseVector</h4>
+<pre># type_ : TypePtr   # typeKind_ : TypeKind
+# encoding_ : VectorEncoding::Simple  // FLAT/CONSTANT…
+# nulls_ : BufferPtr   # rawNulls_ : const uint64_t*
+# pool_ : MemoryPool*   # length_ : vector_size_t
++ create&lt;T&gt;(type, size, pool) «static»   //
+    BaseVector.h:737
++ copy(src, rows) / slice() / append(other)
++ wrappedVector() / loadedVector() / validate()</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+<dd data-edge="e7">子类 <a href="#c-n7" data-node="LazyVector">LazyVector</a></dd>
+<dd data-edge="e8">子类 <a href="#c-n9" data-node="RowVector">RowVector</a></dd>
+<dd data-edge="e9">子类 <a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></dd>
+<dt>关联</dt>
+<dd data-edge="e12">被关联于 <a href="#c-n13" data-node="DecodedVector">DecodedVector</a> <span class="lbl">“base_/indices_/nulls_ 指向被解码向量”</span></dd>
+<dd data-edge="e21">关联到 <a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a> <span class="lbl">“nulls_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="RowVector">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>RowVector</h4>
+<pre># children_ : vector&lt;VectorPtr&gt;
+# childrenSize_ : size_t
++ children()   + childAt(i)
++ createEmpty() «static»</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">父类 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>SimpleVector&lt;T&gt;</h4>
+<pre># isSorted_ : optional&lt;bool&gt;
+# stats_ : SimpleVectorStats&lt;T&gt;{min, max}
++ valueAt(idx) : const T = 0   // SimpleVector.h:150
++ compare() / hashValueAt()  // null → kNullHash</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></dd>
+<dd data-edge="e1">子类 <a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a></dd>
+<dd data-edge="e2">子类 <a href="#c-n3" data-node="ConstantVector&lt;T&gt;">ConstantVector&lt;T&gt;</a></dd>
+<dd data-edge="e3">子类 <a href="#c-n4" data-node="DictionaryVector&lt;T&gt;">DictionaryVector&lt;T&gt;</a></dd>
+<dd data-edge="e4">子类 <a href="#c-n5" data-node="SequenceVector&lt;T&gt;">SequenceVector&lt;T&gt;</a></dd>
+<dd data-edge="e5">子类 <a href="#c-n6" data-node="BiasVector&lt;T&gt;">BiasVector&lt;T&gt;</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="LazyVector">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>LazyVector</h4>
+<pre># loader_ : unique_ptr&lt;VectorLoader&gt;
+# allLoaded_ : tsan_atomic&lt;bool&gt;   # vector_ :
+    VectorPtr
++ loadedVector() 首次访问触发加载
++ ensureLoadedRows(vector, rows) «static»</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">父类 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e6">持有 <a href="#c-n8" data-node="VectorLoader «interface»">VectorLoader «interface»</a> <span class="lbl">“loader_ 1”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="ArrayVectorBase">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ArrayVectorBase</h4>
+<pre># offsets_ / sizes_ : BufferPtr
+# rawOffsets_ / rawSizes_
++ offsetAt(i)   + sizeAt(i)
++ mutableOffsets(n) / mutableSizes(n)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e9">父类 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></dd>
+<dd data-edge="e10">子类 <a href="#c-n11" data-node="ArrayVector">ArrayVector</a></dd>
+<dd data-edge="e11">子类 <a href="#c-n12" data-node="MapVector">MapVector</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="FlatVector&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>FlatVector&lt;T&gt;</h4>
+<pre># values_ : BufferPtr   # rawValues_ : T*
+# stringBuffers_ : vector&lt;BufferPtr&gt;
++ set(idx, v) / setNoCopy(idx, sv)
++ copyRanges(src, ranges)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">父类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e22">关联到 <a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a> <span class="lbl">“values_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e20">被依赖/创建于 <a href="#c-n20" data-node="VectorPool">VectorPool</a> <span class="lbl">“get(): 复用或新建 flat 向量”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="ConstantVector&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ConstantVector&lt;T&gt;</h4>
+<pre># value_ : T   # isNull_ : bool
+# valueVector_ : VectorPtr   # index_
+- setNull() → VELOX_FAIL  // 不可写
++ wrapInfo() : index_ 的 BufferView</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">父类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="DictionaryVector&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>DictionaryVector&lt;T&gt;</h4>
+<pre># indices_ : BufferPtr   # rawIndices_
+# dictionaryValues_ : VectorPtr  // 被包装
++ valueAt(idx) = values[indices[idx]]
++ wrappedVector() 穿透到底层</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">父类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="SequenceVector&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SequenceVector&lt;T&gt;</h4>
+<pre># sequenceValues_ : VectorPtr
+# sequenceLengths_ : BufferPtr  // 游程
++ valueAtFast(idx)  // 非线程安全</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">父类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="BiasVector&lt;T&gt;">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>BiasVector&lt;T&gt;</h4>
+<pre># values_ : BufferPtr(窄整型)   # bias_ : T
+// bias = min + ceil((max-min)/2)
++ valueAt(idx) = bias_ + values[idx]</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">父类 <a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="VectorLoader «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 A</span></header>
+<h4>VectorLoader</h4>
+<pre>+ load(rows, hook, size, result)
++ loadInternal(...) = 0  // :205
+// LazyVector.h:177  仅调用一次</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e6">被持有于 <a href="#c-n7" data-node="LazyVector">LazyVector</a> <span class="lbl">“loader_ 1”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="ArrayVector">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ArrayVector</h4>
+<pre># elements_ : VectorPtr   // :541
++ elements()   + setElements(v)
++ containsNullAt(i)  // 递归判 null</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e10">父类 <a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="MapVector">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>MapVector</h4>
+<pre># keys_ / values_ : VectorPtr   // :730
++ mapKeys()   + mapValues()
++ setKeysAndValues(keys, values)</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">父类 <a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></dd>
+</dl>
+</article>
+<h3 class="group">B. 生命周期与缓冲区（vector/VectorPool.h、buffer/Buffer.h）</h3>
+<article class="cls" id="c-n16" data-node="Buffer «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 B</span></header>
+<h4>Buffer</h4>
+<pre># pool_ : MemoryPool*   # data_ : uint8_t* const
+# size_ / capacity_ : uint64_t  // 字节数
+# referenceCount_ : atomic&lt;int32_t&gt;
++ unique()   + isMutable() = !isView() &amp;&amp; unique()
++ as&lt;T&gt;() / asMutable&lt;T&gt;()
++ slice&lt;T&gt;() «static»  // 零拷贝视图</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">子类 <a href="#c-n17" data-node="AlignedBuffer">AlignedBuffer</a></dd>
+<dd data-edge="e16">子类 <a href="#c-n18" data-node="BufferView&lt;Releaser&gt;">BufferView&lt;Releaser&gt;</a></dd>
+<dt>关联</dt>
+<dd data-edge="e19">被关联于 <a href="#c-n22" data-node="StringViewBufferHolder">StringViewBufferHolder</a></dd>
+<dd data-edge="e21">被关联于 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a> <span class="lbl">“nulls_”</span></dd>
+<dd data-edge="e22">被关联于 <a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a> <span class="lbl">“values_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="VectorPool">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>VectorPool</h4>
+<pre># pool_ : MemoryPool*
+# vectors_ : array&lt;TypePool, 11&gt;
++ get(type, size) : VectorPtr
++ release(vector) : bool  // 仅 flat 且独占
+kMaxRecycleSize = 64K   kNumPerType = 10</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e18">持有 <a href="#c-n21" data-node="TypePool">TypePool</a> <span class="lbl">“vectors_ 11”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e20">依赖/创建 <a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a> <span class="lbl">“get(): 复用或新建 flat 向量”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="StringViewBufferHolder">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>StringViewBufferHolder</h4>
+<pre># stringBuffers_ : vector&lt;BufferPtr&gt;
++ getOwnedValue(v) : StringView  // 拷贝非内联串
++ moveBuffers()</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e19">关联到 <a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="AlignedBuffer">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>AlignedBuffer</h4>
+<pre>+ allocate&lt;T&gt;(n, pool, init, exact) «static»
++ reallocate&lt;T&gt;(&amp;buf, n) «static»
+kAlignment = 64   kEndGuard 越界哨兵
+// 从 MemoryPool allocate / free</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">父类 <a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e17">依赖/创建 <a href="#c-n19" data-node="MemoryPool «interface»">MemoryPool «interface»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n18" data-node="BufferView&lt;Releaser&gt;">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>BufferView&lt;Releaser&gt;</h4>
+<pre># releaser_ : Releaser const
++ isView() = true   // 只读视图
++ create(data, size, releaser) «static»</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e16">父类 <a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n21" data-node="TypePool">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>TypePool</h4>
+<pre># size : int32_t
+# vectors : array&lt;VectorPtr, 10&gt;
++ maybePushBack(v)   + pop(...)</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e18">被持有于 <a href="#c-n20" data-node="VectorPool">VectorPool</a> <span class="lbl">“vectors_ 11”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="MemoryPool «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 B</span></header>
+<h4>MemoryPool</h4>
+<pre>+ allocate(size) / reallocate(...)
++ free(ptr, size)   // 细节见第 8 章</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e17">被依赖/创建于 <a href="#c-n17" data-node="AlignedBuffer">AlignedBuffer</a></dd>
+</dl>
+</article>
+<h3 class="group">C. 解码与行选择（vector/DecodedVector.h、SelectivityVector.h）</h3>
+<article class="cls" id="c-n13" data-node="DecodedVector">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>DecodedVector</h4>
+<pre># baseVector_ : BaseVector*   # data_ : const void*
+# indices_ : const vector_size_t*
+# nulls_ : const uint64_t*
++ decode(vector, rows, loadLazy = true)
++ isIdentityMapping()   + isConstantMapping()
++ data&lt;T&gt;()   + index(idx)   + valueAt&lt;T&gt;(idx)
++ wrap(data, pool, size)  // 按原编码回包</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e12">关联到 <a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a> <span class="lbl">“base_/indices_/nulls_ 指向被解码向量”</span></dd>
+<dd data-edge="e13">关联到 <a href="#c-n14" data-node="SelectivityVector">SelectivityVector</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e14">被依赖/创建于 <a href="#c-n15" data-node="LocalDecodedVector">LocalDecodedVector</a> <span class="lbl">“借用 / 归还”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="SelectivityVector">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SelectivityVector</h4>
+<pre># bits_ : vector&lt;uint64_t&gt;   // 1 = 选中
+# size_   # begin_ / end_   # allSelected_
++ setValid(idx, valid)
++ select() / deselect() / intersect()
++ applyToSelected(func)   + countSelected()</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e13">被关联于 <a href="#c-n13" data-node="DecodedVector">DecodedVector</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="LocalDecodedVector">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>LocalDecodedVector</h4>
+<pre>// expression/EvalCtx.h:770
++ get() : DecodedVector*
+~析构时归还 ExecCtx 池</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e14">依赖/创建 <a href="#c-n13" data-node="DecodedVector">DecodedVector</a> <span class="lbl">“借用 / 归还”</span></dd>
+</dl>
+</article>
+<h3 class="group">D. Arrow 互操作（vector/arrow/Abi.h、Bridge.h）</h3>
+<article class="cls" id="c-n23" data-node="arrow::Bridge «functions»">
+<header><span class="tag">接口 «functions»</span><span class="where">面板 D</span></header>
+<h4>arrow::Bridge</h4>
+<pre>+ exportToArrow(vector, ArrowArray&amp;, pool, opts)
++ exportToArrow(vector, ArrowSchema&amp;, opts)
++ importFromArrow(schema) : TypePtr
++ importFromArrowAsViewer(schema, array, pool)
++ importFromArrowAsOwner(schema, array, pool)
+ArrowOptions: flattenDictionary=false 等</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">依赖/创建 <a href="#c-n24" data-node="ArrowSchema">ArrowSchema</a></dd>
+<dd data-edge="e24">依赖/创建 <a href="#c-n25" data-node="ArrowArray">ArrowArray</a> <span class="lbl">“读写数据”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="ArrowSchema">
+<header><span class="tag">结构体</span><span class="where">面板 D</span></header>
+<h4>ArrowSchema</h4>
+<pre>// arrow/Abi.h:37  C Data Interface
+format / name / flags / n_children
+children / dictionary / release()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">被依赖/创建于 <a href="#c-n23" data-node="arrow::Bridge «functions»">arrow::Bridge «functions»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="ArrowArray">
+<header><span class="tag">结构体</span><span class="where">面板 D</span></header>
+<h4>ArrowArray</h4>
+<pre>// arrow/Abi.h:53
+length / null_count / offset
+n_buffers / buffers / n_children
+children / dictionary / release()</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e24">被依赖/创建于 <a href="#c-n23" data-node="arrow::Bridge «functions»">arrow::Bridge «functions»</a> <span class="lbl">“读写数据”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n26" data-node="零拷贝与拷贝（vector/arrow/Bridge.cpp）">
+<header><span class="tag">说明</span><span class="where">面板 D</span></header>
+<h4>零拷贝与拷贝（vector/arrow/Bridge.cpp）</h4>
+<pre>定宽 flat 导出直接复用 values()  → 零拷贝   // :710
+short decimal / timestamp 导出需转换拷贝   // :680
+字符串默认导出需 memcpy；StringView 格式共享  // :818
+导入用 BufferView 引用 Arrow 缓冲区   // :505
+velox4j 导出前先 flattenVector + slice（Arrow.cc:49）</pre>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">25 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td><a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td><a href="#c-n3" data-node="ConstantVector&lt;T&gt;">ConstantVector&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td><a href="#c-n4" data-node="DictionaryVector&lt;T&gt;">DictionaryVector&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td><a href="#c-n5" data-node="SequenceVector&lt;T&gt;">SequenceVector&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SimpleVector&lt;T&gt; «abstract»">SimpleVector&lt;T&gt; «abstract»</a></td><td><a href="#c-n6" data-node="BiasVector&lt;T&gt;">BiasVector&lt;T&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n7" data-node="LazyVector">LazyVector</a></td><td><a href="#c-n8" data-node="VectorLoader «interface»">VectorLoader «interface»</a></td><td>loader_ 1</td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td><a href="#c-n7" data-node="LazyVector">LazyVector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td><a href="#c-n9" data-node="RowVector">RowVector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td><a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></td><td><a href="#c-n11" data-node="ArrayVector">ArrayVector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n10" data-node="ArrayVectorBase">ArrayVectorBase</a></td><td><a href="#c-n12" data-node="MapVector">MapVector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n13" data-node="DecodedVector">DecodedVector</a></td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td>base_/indices_/nulls_ 指向被解码向量</td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n13" data-node="DecodedVector">DecodedVector</a></td><td><a href="#c-n14" data-node="SelectivityVector">SelectivityVector</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n15" data-node="LocalDecodedVector">LocalDecodedVector</a></td><td><a href="#c-n13" data-node="DecodedVector">DecodedVector</a></td><td>借用 / 归还</td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></td><td><a href="#c-n17" data-node="AlignedBuffer">AlignedBuffer</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></td><td><a href="#c-n18" data-node="BufferView&lt;Releaser&gt;">BufferView&lt;Releaser&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="AlignedBuffer">AlignedBuffer</a></td><td><a href="#c-n19" data-node="MemoryPool «interface»">MemoryPool «interface»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n20" data-node="VectorPool">VectorPool</a></td><td><a href="#c-n21" data-node="TypePool">TypePool</a></td><td>vectors_ 11</td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n22" data-node="StringViewBufferHolder">StringViewBufferHolder</a></td><td><a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n20" data-node="VectorPool">VectorPool</a></td><td><a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a></td><td>get(): 复用或新建 flat 向量</td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n0" data-node="BaseVector «abstract»">BaseVector «abstract»</a></td><td><a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></td><td>nulls_</td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n2" data-node="FlatVector&lt;T&gt;">FlatVector&lt;T&gt;</a></td><td><a href="#c-n16" data-node="Buffer «abstract»">Buffer «abstract»</a></td><td>values_</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n23" data-node="arrow::Bridge «functions»">arrow::Bridge «functions»</a></td><td><a href="#c-n24" data-node="ArrowSchema">ArrowSchema</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n23" data-node="arrow::Bridge «functions»">arrow::Bridge «functions»</a></td><td><a href="#c-n25" data-node="ArrowArray">ArrowArray</a></td><td>读写数据</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 3861, "H": 1321, "panels": [{"name": "A", "letter": "A", "title": "A. 向量类层次与包装编码（vector/BaseVector.h、SimpleVector.h、FlatVector.h、LazyVector.h、ComplexVector.h）", "rect": [26, 92, 2676, 629]}, {"name": "D", "letter": "B", "title": "B. 生命周期与缓冲区（vector/VectorPool.h、buffer/Buffer.h）", "rect": [26, 751, 1213, 544]}, {"name": "C", "letter": "C", "title": "C. 解码与行选择（vector/DecodedVector.h、SelectivityVector.h）", "rect": [2742, 92, 1093, 259]}, {"name": "E", "letter": "D", "title": "D. Arrow 互操作（vector/arrow/Abi.h、Bridge.h）", "rect": [2742, 381, 1057, 427]}], "nodes": [{"id": "n0", "name": "BaseVector «abstract»", "title": "BaseVector", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["# type_ : TypePtr   # typeKind_ : TypeKind", "# encoding_ : VectorEncoding::Simple  // FLAT/CONSTANT…", "# nulls_ : BufferPtr   # rawNulls_ : const uint64_t*", "# pool_ : MemoryPool*   # length_ : vector_size_t", "+ create<T>(type, size, pool) «static»   //", "    BaseVector.h:737", "+ copy(src, rows) / slice() / append(other)", "+ wrappedVector() / loadedVector() / validate()"], "x": 537.5, "y": 152, "w": 425, "h": 172}, {"id": "n1", "name": "SimpleVector<T> «abstract»", "title": "SimpleVector<T>", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["# isSorted_ : optional<bool>", "# stats_ : SimpleVectorStats<T>{min, max}", "+ valueAt(idx) : const T = 0   // SimpleVector.h:150", "+ compare() / hashValueAt()  // null → kNullHash"], "x": 345, "y": 388, "w": 403, "h": 104}, {"id": "n2", "name": "FlatVector<T>", "title": "FlatVector<T>", "st": [], "kind": "class", "panel": "A", "lines": ["# values_ : BufferPtr   # rawValues_ : T*", "# stringBuffers_ : vector<BufferPtr>", "+ set(idx, v) / setNoCopy(idx, sv)", "+ copyRanges(src, ranges)"], "x": 70, "y": 573, "w": 323, "h": 104}, {"id": "n3", "name": "ConstantVector<T>", "title": "ConstantVector<T>", "st": [], "kind": "class", "panel": "A", "lines": ["# value_ : T   # isNull_ : bool", "# valueVector_ : VectorPtr   # index_", "- setNull() → VELOX_FAIL  // 不可写", "+ wrapInfo() : index_ 的 BufferView"], "x": 419, "y": 573, "w": 293, "h": 104}, {"id": "n4", "name": "DictionaryVector<T>", "title": "DictionaryVector<T>", "st": [], "kind": "class", "panel": "A", "lines": ["# indices_ : BufferPtr   # rawIndices_", "# dictionaryValues_ : VectorPtr  // 被包装", "+ valueAt(idx) = values[indices[idx]]", "+ wrappedVector() 穿透到底层"], "x": 738, "y": 573, "w": 322, "h": 104}, {"id": "n5", "name": "SequenceVector<T>", "title": "SequenceVector<T>", "st": [], "kind": "class", "panel": "A", "lines": ["# sequenceValues_ : VectorPtr", "# sequenceLengths_ : BufferPtr  // 游程", "+ valueAtFast(idx)  // 非线程安全"], "x": 1086, "y": 573, "w": 303, "h": 87}, {"id": "n6", "name": "BiasVector<T>", "title": "BiasVector<T>", "st": [], "kind": "class", "panel": "A", "lines": ["# values_ : BufferPtr(窄整型)   # bias_ : T", "// bias = min + ceil((max-min)/2)", "+ valueAt(idx) = bias_ + values[idx]"], "x": 1415, "y": 573, "w": 329, "h": 87}, {"id": "n7", "name": "LazyVector", "title": "LazyVector", "st": [], "kind": "class", "panel": "A", "lines": ["# loader_ : unique_ptr<VectorLoader>", "# allLoaded_ : tsan_atomic<bool>   # vector_ :", "    VectorPtr", "+ loadedVector() 首次访问触发加载", "+ ensureLoadedRows(vector, rows) «static»"], "x": 774, "y": 388, "w": 359, "h": 121}, {"id": "n8", "name": "VectorLoader «interface»", "title": "VectorLoader", "st": ["interface"], "kind": "iface", "panel": "A", "lines": ["+ load(rows, hook, size, result)", "+ loadInternal(...) = 0  // :205", "// LazyVector.h:177  仅调用一次"], "x": 1770, "y": 573, "w": 257, "h": 87}, {"id": "n9", "name": "RowVector", "title": "RowVector", "st": [], "kind": "class", "panel": "A", "lines": ["# children_ : vector<VectorPtr>", "# childrenSize_ : size_t", "+ children()   + childAt(i)", "+ createEmpty() «static»"], "x": 70, "y": 388, "w": 249, "h": 104}, {"id": "n10", "name": "ArrayVectorBase", "title": "ArrayVectorBase", "st": [], "kind": "class", "panel": "A", "lines": ["# offsets_ / sizes_ : BufferPtr", "# rawOffsets_ / rawSizes_", "+ offsetAt(i)   + sizeAt(i)", "+ mutableOffsets(n) / mutableSizes(n)"], "x": 1159, "y": 388, "w": 293, "h": 104}, {"id": "n11", "name": "ArrayVector", "title": "ArrayVector", "st": [], "kind": "class", "panel": "A", "lines": ["# elements_ : VectorPtr   // :541", "+ elements()   + setElements(v)", "+ containsNullAt(i)  // 递归判 null"], "x": 2053, "y": 573, "w": 271, "h": 87}, {"id": "n12", "name": "MapVector", "title": "MapVector", "st": [], "kind": "class", "panel": "A", "lines": ["# keys_ / values_ : VectorPtr   // :730", "+ mapKeys()   + mapValues()", "+ setKeysAndValues(keys, values)"], "x": 2350, "y": 573, "w": 308, "h": 87}, {"id": "n13", "name": "DecodedVector", "title": "DecodedVector", "st": [], "kind": "class", "panel": "C", "lines": ["# baseVector_ : BaseVector*   # data_ : const void*", "# indices_ : const vector_size_t*", "# nulls_ : const uint64_t*", "+ decode(vector, rows, loadLazy = true)", "+ isIdentityMapping()   + isConstantMapping()", "+ data<T>()   + index(idx)   + valueAt<T>(idx)", "+ wrap(data, pool, size)  // 按原编码回包"], "x": 2786, "y": 152, "w": 396, "h": 155}, {"id": "n14", "name": "SelectivityVector", "title": "SelectivityVector", "st": [], "kind": "class", "panel": "C", "lines": ["# bits_ : vector<uint64_t>   // 1 = 选中", "# size_   # begin_ / end_   # allSelected_", "+ setValid(idx, valid)", "+ select() / deselect() / intersect()", "+ applyToSelected(func)   + countSelected()"], "x": 3208, "y": 152, "w": 337, "h": 121}, {"id": "n15", "name": "LocalDecodedVector", "title": "LocalDecodedVector", "st": [], "kind": "class", "panel": "C", "lines": ["// expression/EvalCtx.h:770", "+ get() : DecodedVector*", "~析构时归还 ExecCtx 池"], "x": 3571, "y": 152, "w": 220, "h": 87}, {"id": "n16", "name": "Buffer «abstract»", "title": "Buffer", "st": ["abstract"], "kind": "abstract", "panel": "D", "lines": ["# pool_ : MemoryPool*   # data_ : uint8_t* const", "# size_ / capacity_ : uint64_t  // 字节数", "# referenceCount_ : atomic<int32_t>", "+ unique()   + isMutable() = !isView() && unique()", "+ as<T>() / asMutable<T>()", "+ slice<T>() «static»  // 零拷贝视图"], "x": 70, "y": 811, "w": 388, "h": 138}, {"id": "n17", "name": "AlignedBuffer", "title": "AlignedBuffer", "st": [], "kind": "class", "panel": "D", "lines": ["+ allocate<T>(n, pool, init, exact) «static»", "+ reallocate<T>(&buf, n) «static»", "kAlignment = 64   kEndGuard 越界哨兵", "// 从 MemoryPool allocate / free"], "x": 70, "y": 1013, "w": 345, "h": 104}, {"id": "n18", "name": "BufferView<Releaser>", "title": "BufferView<Releaser>", "st": [], "kind": "class", "panel": "D", "lines": ["# releaser_ : Releaser const", "+ isView() = true   // 只读视图", "+ create(data, size, releaser) «static»"], "x": 441, "y": 1013, "w": 308, "h": 87}, {"id": "n19", "name": "MemoryPool «interface»", "title": "MemoryPool", "st": ["interface"], "kind": "iface", "panel": "D", "lines": ["+ allocate(size) / reallocate(...)", "+ free(ptr, size)   // 细节见第 8 章"], "x": 70, "y": 1181, "w": 273, "h": 70}, {"id": "n20", "name": "VectorPool", "title": "VectorPool", "st": [], "kind": "class", "panel": "D", "lines": ["# pool_ : MemoryPool*", "# vectors_ : array<TypePool, 11>", "+ get(type, size) : VectorPtr", "+ release(vector) : bool  // 仅 flat 且独占", "kMaxRecycleSize = 64K   kNumPerType = 10"], "x": 484, "y": 811, "w": 327, "h": 121}, {"id": "n21", "name": "TypePool", "title": "TypePool", "st": [], "kind": "class", "panel": "D", "lines": ["# size : int32_t", "# vectors : array<VectorPtr, 10>", "+ maybePushBack(v)   + pop(...)"], "x": 775, "y": 1013, "w": 257, "h": 87}, {"id": "n22", "name": "StringViewBufferHolder", "title": "StringViewBufferHolder", "st": [], "kind": "class", "panel": "D", "lines": ["# stringBuffers_ : vector<BufferPtr>", "+ getOwnedValue(v) : StringView  // 拷贝非内联串", "+ moveBuffers()"], "x": 837, "y": 811, "w": 358, "h": 87}, {"id": "n23", "name": "arrow::Bridge «functions»", "title": "arrow::Bridge", "st": ["functions"], "kind": "iface", "panel": "E", "lines": ["+ exportToArrow(vector, ArrowArray&, pool, opts)", "+ exportToArrow(vector, ArrowSchema&, opts)", "+ importFromArrow(schema) : TypePtr", "+ importFromArrowAsViewer(schema, array, pool)", "+ importFromArrowAsOwner(schema, array, pool)", "ArrowOptions: flattenDictionary=false 等"], "x": 2786, "y": 441, "w": 374, "h": 138}, {"id": "n24", "name": "ArrowSchema", "title": "ArrowSchema", "st": [], "kind": "struct", "panel": "E", "lines": ["// arrow/Abi.h:37  C Data Interface", "format / name / flags / n_children", "children / dictionary / release()"], "x": 3186, "y": 441, "w": 279, "h": 87}, {"id": "n25", "name": "ArrowArray", "title": "ArrowArray", "st": [], "kind": "struct", "panel": "E", "lines": ["// arrow/Abi.h:53", "length / null_count / offset", "n_buffers / buffers / n_children", "children / dictionary / release()"], "x": 3491, "y": 441, "w": 264, "h": 104}, {"id": "n26", "name": "零拷贝与拷贝（vector/arrow/Bridge.cpp）", "title": "零拷贝与拷贝（vector/arrow/Bridge.cpp）", "st": [], "kind": "note", "panel": "E", "lines": ["定宽 flat 导出直接复用 values()  → 零拷贝   // :710", "short decimal / timestamp 导出需转换拷贝   // :680", "字符串默认导出需 memcpy；StringView 格式共享  // :818", "导入用 BufferView 引用 Arrow 缓冲区   // :505", "velox4j 导出前先 flattenVector + slice（Arrow.cc:49）"], "x": 2786, "y": 643, "w": 395, "h": 121}], "edges": [{"id": "e0", "kind": "inh", "src": "BaseVector «abstract»", "dst": "SimpleVector<T> «abstract»", "label": ""}, {"id": "e1", "kind": "inh", "src": "SimpleVector<T> «abstract»", "dst": "FlatVector<T>", "label": ""}, {"id": "e2", "kind": "inh", "src": "SimpleVector<T> «abstract»", "dst": "ConstantVector<T>", "label": ""}, {"id": "e3", "kind": "inh", "src": "SimpleVector<T> «abstract»", "dst": "DictionaryVector<T>", "label": ""}, {"id": "e4", "kind": "inh", "src": "SimpleVector<T> «abstract»", "dst": "SequenceVector<T>", "label": ""}, {"id": "e5", "kind": "inh", "src": "SimpleVector<T> «abstract»", "dst": "BiasVector<T>", "label": ""}, {"id": "e6", "kind": "comp", "src": "LazyVector", "dst": "VectorLoader «interface»", "label": "loader_ 1"}, {"id": "e7", "kind": "inh", "src": "BaseVector «abstract»", "dst": "LazyVector", "label": ""}, {"id": "e8", "kind": "inh", "src": "BaseVector «abstract»", "dst": "RowVector", "label": ""}, {"id": "e9", "kind": "inh", "src": "BaseVector «abstract»", "dst": "ArrayVectorBase", "label": ""}, {"id": "e10", "kind": "inh", "src": "ArrayVectorBase", "dst": "ArrayVector", "label": ""}, {"id": "e11", "kind": "inh", "src": "ArrayVectorBase", "dst": "MapVector", "label": ""}, {"id": "e12", "kind": "assoc", "src": "DecodedVector", "dst": "BaseVector «abstract»", "label": "base_/indices_/nulls_ 指向被解码向量"}, {"id": "e13", "kind": "assoc", "src": "DecodedVector", "dst": "SelectivityVector", "label": ""}, {"id": "e14", "kind": "dep", "src": "LocalDecodedVector", "dst": "DecodedVector", "label": "借用 / 归还"}, {"id": "e15", "kind": "inh", "src": "Buffer «abstract»", "dst": "AlignedBuffer", "label": ""}, {"id": "e16", "kind": "inh", "src": "Buffer «abstract»", "dst": "BufferView<Releaser>", "label": ""}, {"id": "e17", "kind": "dep", "src": "AlignedBuffer", "dst": "MemoryPool «interface»", "label": ""}, {"id": "e18", "kind": "comp", "src": "VectorPool", "dst": "TypePool", "label": "vectors_ 11"}, {"id": "e19", "kind": "assoc", "src": "StringViewBufferHolder", "dst": "Buffer «abstract»", "label": ""}, {"id": "e20", "kind": "dep", "src": "VectorPool", "dst": "FlatVector<T>", "label": "get(): 复用或新建 flat 向量"}, {"id": "e21", "kind": "assoc", "src": "BaseVector «abstract»", "dst": "Buffer «abstract»", "label": "nulls_"}, {"id": "e22", "kind": "assoc", "src": "FlatVector<T>", "dst": "Buffer «abstract»", "label": "values_"}, {"id": "e23", "kind": "dep", "src": "arrow::Bridge «functions»", "dst": "ArrowSchema", "label": ""}, {"id": "e24", "kind": "dep", "src": "arrow::Bridge «functions»", "dst": "ArrowArray", "label": "读写数据"}], "title": "第3章 向量与编码 类图", "subtitle": "源码锚点：repos/velox  velox/vector/、velox/buffer/（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

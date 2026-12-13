@@ -1,0 +1,23 @@
+@startuml
+title GFV 栈中一次查询的路径
+participant "Flink 算子线程" as flink
+participant "gluten-flink runtime（Java）" as gluten
+participant "velox4j（Java）" as v4jj
+participant "velox4j（C++，JNI）" as v4jc
+participant "velox Task / Driver" as velox
+
+note over v4jj, velox
+  初始化一次：initForFlink() = initForSpark()
+  + functions::flinksql::registerFunctions()（Init.cc:224-234）
+end note
+
+gluten -> v4jj : 直接构造 Java PlanNode（不经 Substrait）
+v4jj -> v4jc : PlanNode 以 JSON 传入 C++ 侧
+v4jc -> velox : ISerializable::deserialize<core::PlanNode>（Query.cc:59-61）
+note over v4jc : 创建 QueryCtx 时 executor 传空（QueryExecutor.cc:52）
+loop 逐批同步执行，Task::next 校验 kSerial（Task.cpp:647）
+  flink -> velox : 在算子线程上同步执行
+  velox --> v4jc : 结果向量，导出前先展平（Arrow.cc:53）
+  v4jc --> gluten : 经 Arrow C Data Interface 转换
+end
+@enduml

@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第8章 内存管理与溢写/仲裁 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第8章 内存管理与溢写/仲裁 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/common/memory/、velox/exec/ 的 Spill/Reclaimer/RowContainer（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch08-memory-spill.md">ch08-memory-spill.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="4954" height="1912" viewBox="0 0 4954 1912" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="4954" height="1912" fill="#ffffff"/>
+<g id="panel-C" class="panel">
+<rect x="26" y="92" width="1312" height="731" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 仲裁器与参与者（MemoryArbitrator / SharedArbitrator）</text>
+</g>
+<g id="panel-A" class="panel">
+<rect x="1378" y="92" width="513" height="782" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="1394" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. 管理器与内存池层次（common/memory/Memory*.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="1378" y="904" width="1713" height="663" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="1394" y="928" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. 回收协议（memory::MemoryReclaimer 与 exec/core 实现）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="3131" y="92" width="1302" height="899" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3147" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. 分配器与 Arena（MemoryAllocator / Mmap* / StreamArena）</text>
+</g>
+<g id="panel-E" class="panel">
+<rect x="3131" y="1021" width="1783" height="865" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3147" y="1045" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">E. 溢写体系（exec/Spiller.h、Spill.h、SpillFile.h、RowContainer.h）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第8章 内存管理与溢写/仲裁 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/common/memory/、velox/exec/ 的 Spill/Reclaimer/RowContainer（基线分支 gluten-20260829）</text>
+<rect x="4194" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4214.0" y1="48.0" x2="4274.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4274,41 4266,54 4282,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4290" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4354.0" y1="48.0" x2="4414.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4354,48 4360,42 4366,48 4360,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="4430" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="4524.0" y1="48.0" x2="4584.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="4584.0,48.0 4573.0,53.0 4573.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="4600" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="4664.0" y1="48.0" x2="4724.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4724.0,48.0 4713.0,53.0 4713.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="4740" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="4830" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="4874" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="MemoryPool «abstract»">
+<rect x="1422" y="405" width="425" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="405" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="425" width="425" height="8" fill="#dbe7f6"/>
+<text x="1634" y="424" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryPool «abstract»</text>
+<text x="1432" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocate(size, alignment) = 0  MemoryPool.h:228</text>
+<text x="1432" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateNonContiguous(numPages, out, min) = 0  :250</text>
+<text x="1432" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateContiguous(numPages, out, maxPages) = 0  :277</text>
+<text x="1432" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ maybeReserve(size) = 0   + release() = 0  :347/:353</text>
+<text x="1432" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(target, maxWaitMs, stats) = 0  :386</text>
+<text x="1432" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort(error) = 0  :398</text>
+<text x="1432" y="553" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># parent_ : shared_ptr&lt;MemoryPool&gt;   children_ : weak</text>
+<text x="1432" y="570" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :544/:562</text>
+</g>
+<g id="n1" class="node" data-node="MemoryManager">
+<rect x="1433" y="152" width="403" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1433" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1433" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="1634" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryManager</text>
+<text x="1443" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addRootPool(name, maxCap, reclaimer)  Memory.h:212</text>
+<text x="1443" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addLeafPool(name, threadSafe)  Memory.h:225</text>
+<text x="1443" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shrinkPools(target, spill, abort)  Memory.h:236</text>
+<text x="1443" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ spillPool() / cachePool() / tracePool()</text>
+<text x="1443" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Memory.h:275-287</text>
+<text x="1443" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- allocator_ : shared_ptr&lt;MemoryAllocator&gt;</text>
+<text x="1443" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Memory.h:304</text>
+<text x="1443" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- arbitrator_ : unique_ptr&lt;MemoryArbitrator&gt;  :307</text>
+<text x="1443" y="334" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- sysRoot_ / spillPool_ / pools_(weak)  :319-327</text>
+</g>
+<g id="n2" class="node" data-node="MemoryPoolImpl">
+<rect x="1444" y="641" width="381" height="189" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1444" y="641" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1444" y="661" width="381" height="8" fill="#dbe7f6"/>
+<text x="1634" y="660" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryPoolImpl</text>
+<text x="1454" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- manager_ / allocator_ / arbitrator_</text>
+<text x="1454" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    MemoryPool.h:1002-1004</text>
+<text x="1454" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- reclaimer_ : unique_ptr&lt;MemoryReclaimer&gt;  :1019</text>
+<text x="1454" y="738" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- capacity_ / reservationBytes_  :1022-1025</text>
+<text x="1454" y="755" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- usedReservationBytes_ / minReservationBytes_</text>
+<text x="1454" y="772" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :1030-1034</text>
+<text x="1454" y="789" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- reserve(size, reserveOnly)  :792</text>
+<text x="1454" y="806" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- incrementReservationThreadSafe(req, size)  :832</text>
+<text x="1454" y="823" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- growCapacity(requestor, size)  :876</text>
+</g>
+<g id="n3" class="node" data-node="MemoryAllocator «abstract»">
+<rect x="3379" y="152" width="410" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3379" y="152" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3379" y="172" width="410" height="8" fill="#dbe7f6"/>
+<text x="3584" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryAllocator «abstract»</text>
+<text x="3389" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ kind() = 0   MemoryAllocator.h:216</text>
+<text x="3389" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerCache(cache) = 0   :221</text>
+<text x="3389" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateNonContiguous(pages, out, cb, min)  :249</text>
+<text x="3389" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateContiguous(pages, collateral, a, cb, max)</text>
+<text x="3389" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :279</text>
+<text x="3389" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ growContiguous(inc, alloc, cb)  :295</text>
+<text x="3389" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateBytes(bytes, align) / freeBytes(p, size)</text>
+<text x="3389" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># kMaxSizeClasses = 12   kMaxAlignment = 64  :210-212</text>
+</g>
+<g id="n4" class="node" data-node="StreamArena">
+<rect x="4008" y="152" width="381" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4008" y="152" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4008" y="172" width="381" height="8" fill="#dbe7f6"/>
+<text x="4198" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">StreamArena</text>
+<text x="4018" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ StreamArena(pool)   StreamArena.h:29</text>
+<text x="4018" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># newRange(bytes, lastRange, range) virtual   :50</text>
+<text x="4018" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ size() / clear()   :53/:63</text>
+<text x="4018" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># pool_ : MemoryPool* const   :66</text>
+</g>
+<g id="n5" class="node" data-node="MallocAllocator">
+<rect x="3597" y="388" width="396" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3597" y="388" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3597" y="408" width="396" height="8" fill="#dbe7f6"/>
+<text x="3795" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MallocAllocator</text>
+<text x="3607" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- capacity_ : size_t   MallocAllocator.h:217</text>
+<text x="3607" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- reservationByteLimit_ : uint32_t   :218</text>
+<text x="3607" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- cache_ : shared_ptr&lt;Cache&gt;   :228</text>
+<text x="3607" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateNonContiguousWithoutRetry()</text>
+<text x="3607" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    MallocAllocator.cpp:49</text>
+<text x="3607" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateBytesWithoutRetry() -&gt; ::malloc  :258-279</text>
+<text x="3607" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ unmap() 恒返回 0   MallocAllocator.h:62-66</text>
+</g>
+<g id="n6" class="node" data-node="MmapAllocator">
+<rect x="3175" y="388" width="396" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="388" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="408" width="396" height="8" fill="#dbe7f6"/>
+<text x="3373" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MmapAllocator</text>
+<text x="3185" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ Options{largestSizeClass=256, useMmapArena=false,</text>
+<text x="3185" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">           mmapArenaCapacityRatio=10,</text>
+<text x="3185" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    maxMallocBytes=3072}  :54-83</text>
+<text x="3185" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- kind_ = kMmap   MmapAllocator.h:375</text>
+<text x="3185" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- useMmapArena_ : bool   :380</text>
+<text x="3185" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- cache_ : shared_ptr&lt;Cache&gt;   :424</text>
+<text x="3185" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocateContiguousWithoutRetry -&gt; ::mmap</text>
+<text x="3185" y="553" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    MmapAllocator.cpp:208</text>
+</g>
+<g id="n7" class="node" data-node="HashStringAllocator">
+<rect x="4019" y="388" width="359" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4019" y="388" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4019" y="408" width="359" height="8" fill="#dbe7f6"/>
+<text x="4198" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashStringAllocator</text>
+<text x="4029" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- kUnitSize = 16 * kPageSize</text>
+<text x="4029" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HashStringAllocator.h:350</text>
+<text x="4029" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ newWrite(...) / extendWrite(...)   :260/:266</text>
+<text x="4029" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ free(header) / clear()   :300/:314</text>
+<text x="4029" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ InputStream : ByteInputStream   :510</text>
+</g>
+<g id="n8" class="node" data-node="ManagedMmapArenas">
+<rect x="3175" y="624" width="396" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="624" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="644" width="396" height="8" fill="#dbe7f6"/>
+<text x="3373" y="643" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ManagedMmapArenas</text>
+<text x="3185" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ManagedMmapArenas(singleArenaCapacity)</text>
+<text x="3185" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    MmapArena.h:127</text>
+<text x="3185" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocate(bytes) / free(address, bytes)   :129-131</text>
+<text x="3185" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- singleArenaCapacity_   MmapArena.h:139</text>
+<text x="3185" y="738" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- arenas_ : map&lt;addr, shared_ptr&lt;MmapArena&gt;&gt;   :142</text>
+</g>
+<g id="n9" class="node" data-node="Cache «interface»">
+<rect x="3656" y="624" width="279" height="104" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3656" y="624" width="279" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3656" y="644" width="279" height="8" fill="#dbe7f6"/>
+<text x="3795" y="643" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Cache «interface»</text>
+<text x="3666" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ makeSpace(numPages, allocate) = 0</text>
+<text x="3666" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    MemoryAllocator.h:157</text>
+<text x="3666" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shrink(targetBytes) = 0  :163</text>
+<text x="3666" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ allocator() = 0  :165</text>
+</g>
+<g id="n10" class="node" data-node="MmapArena">
+<rect x="3175" y="809" width="418" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="809" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="829" width="418" height="8" fill="#dbe7f6"/>
+<text x="3384" y="828" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MmapArena</text>
+<text x="3185" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ kMinCapacityBytes = 128MB   MmapArena.h:34</text>
+<text x="3185" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ kMinGrainSizeBytes = 1MB   :37</text>
+<text x="3185" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ MmapArena(capacityBytes)  + allocate(bytes) / free</text>
+<text x="3185" y="906" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :39-43</text>
+<text x="3185" y="923" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- freeList_ : map&lt;addr, bytes&gt;   - freeLookup_   :115/</text>
+<text x="3185" y="940" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :119</text>
+</g>
+<g id="n11" class="node" data-node="MemoryArbitrator «abstract»">
+<rect x="284" y="152" width="403" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="284" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="284" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="486" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryArbitrator «abstract»</text>
+<text x="294" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(config) «static»   MemoryArbitrator.h:137</text>
+<text x="294" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFactory(kind, factory) «static»   :122</text>
+<text x="294" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addPool(pool) = 0   + removePool(pool) = 0   :159/</text>
+<text x="294" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :164</text>
+<text x="294" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ growCapacity(pool, requestBytes) = 0   :171</text>
+<text x="294" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shrinkCapacity(target, spill, abort) = 0   :196</text>
+<text x="294" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># growPool() / shrinkPool() «static»   :268-271</text>
+</g>
+<g id="n12" class="node" data-node="NoopArbitrator">
+<rect x="521" y="371" width="337" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="521" y="371" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="521" y="391" width="337" height="8" fill="#dbe7f6"/>
+<text x="690" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">NoopArbitrator</text>
+<text x="531" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ kind() = &quot;NOOP&quot;   MemoryArbitrator.cpp:90</text>
+<text x="531" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addPool -&gt; growPool(maxCapacity)   :96-99</text>
+<text x="531" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ growCapacity -&gt; 抛容量超限   :107-109</text>
+<text x="531" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shrinkCapacity -&gt; 0   :113-125</text>
+</g>
+<g id="n13" class="node" data-node="SharedArbitrator">
+<rect x="70" y="371" width="425" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="371" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="391" width="425" height="8" fill="#dbe7f6"/>
+<text x="282" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SharedArbitrator</text>
+<text x="80" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- kind_ = &quot;SHARED&quot;   SharedArbitrator.h:296</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ExtraConfig{initial=256MB, maxTime=5m, ...}   :55-237</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addPool -&gt; ArbitrationParticipant::create</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    .cpp:448-454</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- growCapacity(op)   .cpp:748-812</text>
+<text x="80" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- startAndWaitGlobalArbitration(op)   .cpp:814</text>
+<text x="80" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- runGlobalArbitration()   .cpp:928-977</text>
+<text x="80" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- createArbitrationOperation()   .cpp:721</text>
+</g>
+<g id="n14" class="node" data-node="ArbitrationOperation">
+<rect x="884" y="371" width="410" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="884" y="371" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="884" y="391" width="410" height="8" fill="#dbe7f6"/>
+<text x="1089" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArbitrationOperation</text>
+<text x="894" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ State{kInit,kWaiting,kRunning,kFinished}</text>
+<text x="894" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ArbitrationOperation.h:38-43</text>
+<text x="894" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ start() -&gt; participant_-&gt;startArbitration   .cpp:83</text>
+<text x="894" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finish()   .cpp:91</text>
+<text x="894" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ requestBytes() / maxGrowBytes() / minGrowBytes()</text>
+<text x="894" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ hasTimeout() / timeoutNs()   :101/:117</text>
+</g>
+<g id="n15" class="node" data-node="ArbitrationParticipant">
+<rect x="74" y="607" width="418" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="74" y="607" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="74" y="627" width="418" height="8" fill="#dbe7f6"/>
+<text x="282" y="626" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ArbitrationParticipant</text>
+<text x="84" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(id, pool, config) «static»</text>
+<text x="84" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    ArbitrationParticipant.h:147</text>
+<text x="84" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ grow(growBytes, reservationBytes)   :231</text>
+<text x="84" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shrink(reclaimAll)   :237</text>
+<text x="84" y="721" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(target, maxWaitNs, stats)   :241</text>
+<text x="84" y="738" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ startArbitration(op) / finishArbitration(op)   :260/</text>
+<text x="84" y="755" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :264</text>
+<text x="84" y="772" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- id_ / maxCapacity_ / aborted_   :341-349</text>
+</g>
+<g id="n16" class="node" data-node="MemoryReclaimer «memory»">
+<rect x="2012" y="964" width="403" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2012" y="964" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2012" y="984" width="403" height="8" fill="#dbe7f6"/>
+<text x="2214" y="983" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">MemoryReclaimer «memory»</text>
+<text x="2022" y="1010" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(priority) «static»   MemoryArbitrator.h:331</text>
+<text x="2022" y="1027" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enterArbitration() {}   + leaveArbitration() {}</text>
+<text x="2022" y="1044" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :342/:351</text>
+<text x="2022" y="1061" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ priority()   :369</text>
+<text x="2022" y="1078" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaimableBytes(pool, bytes)   :377</text>
+<text x="2022" y="1095" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(pool, target, maxWaitMs, stats)   :391</text>
+<text x="2022" y="1112" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort(pool, error)   :404</text>
+</g>
+<g id="n17" class="node" data-node="QueryCtx::MemoryReclaimer">
+<rect x="1422" y="1183" width="374" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="1183" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="1203" width="374" height="8" fill="#dbe7f6"/>
+<text x="1609" y="1202" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">QueryCtx::MemoryReclaimer</text>
+<text x="1432" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(queryCtx, pool)   core/QueryCtx.cpp:100</text>
+<text x="1432" y="1246" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim() -&gt; startArbitration 后转发   :107-122</text>
+</g>
+<g id="n18" class="node" data-node="Operator::MemoryReclaimer">
+<rect x="1822" y="1183" width="367" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1822" y="1183" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1822" y="1203" width="367" height="8" fill="#dbe7f6"/>
+<text x="2006" y="1202" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Operator::MemoryReclaimer</text>
+<text x="1832" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(driverCtx, op)   exec/Operator.cpp:657</text>
+<text x="1832" y="1246" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enterArbitration()   :664-695</text>
+<text x="1832" y="1263" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaimableBytes(pool, bytes) -&gt; op_   :716</text>
+<text x="1832" y="1280" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(pool, target, ...)   :728-784</text>
+<text x="1832" y="1297" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort(pool, error) -&gt; op_-&gt;close()   :786-806</text>
+</g>
+<g id="n19" class="node" data-node="Task::MemoryReclaimer">
+<rect x="2215" y="1183" width="381" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2215" y="1183" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2215" y="1203" width="381" height="8" fill="#dbe7f6"/>
+<text x="2406" y="1202" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Task::MemoryReclaimer</text>
+<text x="2225" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(task, priority)   exec/Task.cpp:3378</text>
+<text x="2225" y="1246" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(pool, target, maxWaitMs, stats)   :3385</text>
+<text x="2225" y="1263" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- reclaimTask() -&gt; requestPause().wait   :3407</text>
+</g>
+<g id="n20" class="node" data-node="exec::MemoryReclaimer">
+<rect x="2622" y="1183" width="425" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2622" y="1183" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2622" y="1203" width="425" height="8" fill="#dbe7f6"/>
+<text x="2834" y="1202" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">exec::MemoryReclaimer</text>
+<text x="2632" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(priority) «static»   exec/MemoryReclaimer.h:28</text>
+<text x="2632" y="1246" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enterArbitration() -&gt; task-&gt;enterSuspended</text>
+<text x="2632" y="1263" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    .cpp:32-46</text>
+<text x="2632" y="1280" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ leaveArbitration() -&gt; leaveSuspended   .cpp:48-57</text>
+<text x="2632" y="1297" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ abort(pool, error) -&gt; 子池 reclaimer   .cpp:59-72</text>
+</g>
+<g id="n21" class="node" data-node="QueryCtx">
+<rect x="1422" y="1368" width="396" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="1368" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1422" y="1388" width="396" height="8" fill="#dbe7f6"/>
+<text x="1620" y="1387" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">QueryCtx</text>
+<text x="1432" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- initPool(queryId) -&gt; memoryManager()-&gt;addRootPool</text>
+<text x="1432" y="1431" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    core/QueryCtx.h:198-202</text>
+<text x="1432" y="1448" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- maybeSetReclaimer()   core/QueryCtx.cpp:72-79</text>
+<text x="1432" y="1465" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- updateSpilledBytesAndCheckLimit(bytes)   :81-89</text>
+<text x="1432" y="1482" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- pool_ : shared_ptr&lt;MemoryPool&gt;</text>
+</g>
+<g id="n22" class="node" data-node="Operator">
+<rect x="1844" y="1368" width="381" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1844" y="1368" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1844" y="1388" width="381" height="8" fill="#dbe7f6"/>
+<text x="2034" y="1387" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Operator</text>
+<text x="1854" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canReclaim() = canSpill()   exec/Operator.h:396</text>
+<text x="1854" y="1431" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaimableBytes(bytes)   :403</text>
+<text x="1854" y="1448" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim(target, stats) {}   :416</text>
+<text x="1854" y="1465" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canSpill() = spillConfig_.has_value()   :593</text>
+<text x="1854" y="1482" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># maybeSetReclaimer()   Operator.cpp:97-105</text>
+<text x="1854" y="1499" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># nonReclaimableSection_   Operator.h:536</text>
+</g>
+<g id="n23" class="node" data-node="Task">
+<rect x="2251" y="1368" width="367" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2251" y="1368" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2251" y="1388" width="367" height="8" fill="#dbe7f6"/>
+<text x="2434" y="1387" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Task</text>
+<text x="2261" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- initTaskPool() -&gt;</text>
+<text x="2261" y="1431" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    queryCtx_-&gt;pool()-&gt;addAggregateChild</text>
+<text x="2261" y="1448" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Task.cpp:499-503</text>
+<text x="2261" y="1465" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- getOrAddNodePool() -&gt; ParallelMemoryReclaimer</text>
+<text x="2261" y="1482" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :505-518</text>
+<text x="2261" y="1499" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- createTaskReclaimer()   :559-568</text>
+<text x="2261" y="1516" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- addOperatorPool(planNodeId, ...)   :570</text>
+</g>
+<g id="n24" class="node" data-node="SpillerBase «abstract»">
+<rect x="3685" y="1081" width="367" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3685" y="1081" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3685" y="1101" width="367" height="8" fill="#dbe7f6"/>
+<text x="3868" y="1100" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpillerBase «abstract»</text>
+<text x="3695" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finishSpill(partitionSet)   Spiller.h:35</text>
+<text x="3695" y="1144" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># spill(startRowIter)   :68</text>
+<text x="3695" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># runSpill(lastRun) virtual   :71</text>
+<text x="3695" y="1178" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># extractSpill(rows, result) virtual   :76</text>
+<text x="3695" y="1195" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># needSort() = 0   # type() = 0   :78/:80</text>
+<text x="3695" y="1212" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- container_ : RowContainer*  :140   - state_ :</text>
+<text x="3695" y="1229" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    SpillState  :158</text>
+</g>
+<g id="n25" class="node" data-node="SortInputSpiller">
+<rect x="3582" y="1300" width="308" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3582" y="1300" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3582" y="1320" width="308" height="8" fill="#dbe7f6"/>
+<text x="3736" y="1319" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SortInputSpiller</text>
+<text x="3592" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ SortInputSpiller(...)   Spiller.h:239</text>
+<text x="3592" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ spill()   :254</text>
+<text x="3592" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needSort() = false   :261-263</text>
+</g>
+<g id="n26" class="node" data-node="HashBuildSpiller">
+<rect x="3916" y="1300" width="242" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3916" y="1300" width="242" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3916" y="1320" width="242" height="8" fill="#dbe7f6"/>
+<text x="4037" y="1319" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashBuildSpiller</text>
+<text x="3926" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exec/HashBuild.h:322</text>
+<text x="3926" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ HashBuildSpiller(...)   :326</text>
+<text x="3926" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ spill()   :337</text>
+</g>
+<g id="n27" class="node" data-node="AggregationInputSpiller">
+<rect x="4184" y="1300" width="301" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4184" y="1300" width="301" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4184" y="1320" width="301" height="8" fill="#dbe7f6"/>
+<text x="4334" y="1319" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">AggregationInputSpiller</text>
+<text x="4194" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">exec/GroupingSet.h:416</text>
+<text x="4194" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ AggregationInputSpiller(...)   :420</text>
+<text x="4194" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ spill()   :429   + needSort()   :436</text>
+</g>
+<g id="n28" class="node" data-node="SpillState">
+<rect x="3175" y="1300" width="381" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="1300" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="1320" width="381" height="8" fill="#dbe7f6"/>
+<text x="3366" y="1319" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpillState</text>
+<text x="3185" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ appendToPartition(id, rows)   Spill.cpp:145-186</text>
+<text x="3185" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finishFile(id) / finish(id)   :195/:214</text>
+<text x="3185" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- partitionWriters_ : Synchronized&lt;map&lt;id,</text>
+<text x="3185" y="1397" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    SpillWriter&gt;&gt;   :631</text>
+<text x="3185" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- spilledPartitionIdSet_   :626</text>
+<text x="3185" y="1431" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 文件前缀 {dir}/{prefix}-spill-{encodedId}</text>
+<text x="3185" y="1448" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    Spill.cpp:169-170</text>
+</g>
+<g id="n29" class="node" data-node="RowContainer">
+<rect x="4511" y="1300" width="359" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4511" y="1300" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4511" y="1320" width="359" height="8" fill="#dbe7f6"/>
+<text x="4690" y="1319" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">RowContainer</text>
+<text x="4521" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 聚合/哈希连接/排序的行集合   RowContainer.h:260</text>
+<text x="4521" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ RowContainer(keyTypes, ..., pool)   :309-318</text>
+<text x="4521" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ numRows() / rowSize(row)   :394/:323</text>
+<text x="4521" y="1397" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ listRows(iter, maxRows, rows)   :653</text>
+<text x="4521" y="1414" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ columnAt(index) / hash(...)   :729/:772</text>
+<text x="4521" y="1431" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ eraseRows(rows) / clear()   :348/:800</text>
+</g>
+<g id="n30" class="node" data-node="SpillWriter">
+<rect x="3175" y="1519" width="405" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="1519" width="405" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3175" y="1539" width="405" height="8" fill="#dbe7f6"/>
+<text x="3378" y="1538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpillWriter</text>
+<text x="3185" y="1565" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ write(rows, indices) -&gt; writeBufferSize_ 触发 flush</text>
+<text x="3185" y="1582" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    SpillFile.cpp:168-196</text>
+<text x="3185" y="1599" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ensureFile() 超过 targetFileSize_ 换文件   :105-116</text>
+<text x="3185" y="1616" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finishFile() / finish() -&gt; SpillFiles   :226/:233</text>
+<text x="3185" y="1633" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- currentFile_ : SpillWriteFile   SpillFile.h:200</text>
+<text x="3185" y="1650" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- finishedFiles_ : SpillFiles   :201</text>
+</g>
+<g id="n31" class="node" data-node="SpillPartition">
+<rect x="3606" y="1519" width="381" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3606" y="1519" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3606" y="1539" width="381" height="8" fill="#dbe7f6"/>
+<text x="3796" y="1538" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpillPartition</text>
+<text x="3616" y="1565" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ SpillPartition(id, files)   Spill.h:393-398</text>
+<text x="3616" y="1582" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addFiles(files) / files()   :400/:408</text>
+<text x="3616" y="1599" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ numFiles() / size()   :416/:421</text>
+<text x="3616" y="1616" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ split(numShards)   :429</text>
+<text x="3616" y="1633" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createOrderedReader() / createUnorderedReader()</text>
+<text x="3616" y="1650" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :437-448</text>
+</g>
+<g id="n32" class="node" data-node="SpillFileInfo «struct»">
+<rect x="3422" y="1721" width="330" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3422" y="1721" width="330" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3422" y="1741" width="330" height="8" fill="#dbe7f6"/>
+<text x="3587" y="1740" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpillFileInfo «struct»</text>
+<text x="3432" y="1767" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ id : uint32_t   SpillFile.h:84</text>
+<text x="3432" y="1784" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ type : RowTypePtr   + path : string</text>
+<text x="3432" y="1801" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ size : uint64_t   + numSortKeys</text>
+<text x="3432" y="1818" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ sortFlags   + compressionKind</text>
+<text x="3432" y="1835" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">= SpillFiles = vector&lt;SpillFileInfo&gt;   :95</text>
+</g>
+<g id="e0" class="edge inh" data-src="MemoryPool «abstract»" data-dst="MemoryPoolImpl">
+<polygon points="1634.5,577.0 1626.5,590.0 1642.5,590.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="1634.5" y1="590.0" x2="1634.5" y2="617.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1634.5" y1="617.0" x2="1634.5" y2="617.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1634.5" y1="617.0" x2="1634.5" y2="641.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e1" class="edge comp" data-src="MemoryManager" data-dst="MemoryPool «abstract»" data-label="sysRoot_/spillPool_ 1..*">
+<polygon points="1634.5,341.0 1628.5,351.0 1634.5,361.0 1640.5,351.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="1634.5" y1="361.0" x2="1634.5" y2="381.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="1634.5" y1="381.0" x2="1634.5" y2="381.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="1634.5" y1="381.0" x2="1634.5" y2="405.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="1634.5,405.0 1629.5,394.0 1639.5,394.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="1640" y="363" width="169" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1644" y="376" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">sysRoot_/spillPool_ 1..*</text>
+</g>
+<g id="e2" class="edge inh" data-src="MemoryAllocator «abstract»" data-dst="MallocAllocator">
+<polygon points="3584.0,324.0 3576.0,337.0 3592.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3584.0" y1="337.0" x2="3584.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3584.0" y1="364.0" x2="3795.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3795.0" y1="364.0" x2="3795.0" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e3" class="edge inh" data-src="MemoryAllocator «abstract»" data-dst="MmapAllocator">
+<polygon points="3584.0,324.0 3576.0,337.0 3592.0,337.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3584.0" y1="337.0" x2="3584.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3584.0" y1="364.0" x2="3373.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3373.0" y1="364.0" x2="3373.0" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e4" class="edge comp" data-src="MmapAllocator" data-dst="ManagedMmapArenas" data-label="useMmapArena 时">
+<polygon points="3373.0,560.0 3367.0,570.0 3373.0,580.0 3379.0,570.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3373.0" y1="580.0" x2="3373.0" y2="600.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3373.0" y1="600.0" x2="3373.0" y2="600.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3373.0" y1="600.0" x2="3373.0" y2="624.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3373.0,624.0 3368.1,613.0 3377.9,613.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3379" y="582" width="107" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3383" y="595" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">useMmapArena 时</text>
+</g>
+<g id="e5" class="edge comp" data-src="ManagedMmapArenas" data-dst="MmapArena" data-label="arenas_ 1..*">
+<polygon points="3373.0,745.0 3367.0,755.0 3373.0,765.0 3379.0,755.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3373.0" y1="765.0" x2="3373.0" y2="785.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3373.0" y1="785.0" x2="3384.0" y2="785.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3384.0" y1="785.0" x2="3384.0" y2="809.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3384.0,809.0 3379.1,798.0 3388.9,798.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3384" y="767" width="89" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3388" y="780" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">arenas_ 1..*</text>
+</g>
+<g id="e6" class="edge comp" data-src="MallocAllocator" data-dst="Cache «interface»" data-label="cache_">
+<polygon points="3795.0,543.0 3789.0,553.0 3795.0,563.0 3801.0,553.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3795.0" y1="563.0" x2="3795.0" y2="600.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3795.0" y1="600.0" x2="3795.0" y2="600.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3795.0" y1="600.0" x2="3795.0" y2="624.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3795.0,624.0 3790.1,613.0 3799.9,613.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3801" y="582" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3805" y="595" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">cache_</text>
+</g>
+<g id="e7" class="edge inh" data-src="StreamArena" data-dst="HashStringAllocator">
+<polygon points="4198.5,256.0 4190.5,269.0 4206.5,269.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4198.5" y1="269.0" x2="4198.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4198.5" y1="364.0" x2="4198.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4198.5" y1="364.0" x2="4198.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge inh" data-src="MemoryArbitrator «abstract»" data-dst="NoopArbitrator">
+<polygon points="486.0,307.0 478.0,320.0 494.0,320.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="486.0" y1="320.0" x2="486.0" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="486.0" y1="347.0" x2="689.5" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="689.5" y1="347.0" x2="689.5" y2="371.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e9" class="edge inh" data-src="MemoryArbitrator «abstract»" data-dst="SharedArbitrator">
+<polygon points="486.0,307.0 478.0,320.0 494.0,320.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="486.0" y1="320.0" x2="486.0" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="486.0" y1="347.0" x2="282.5" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="282.5" y1="347.0" x2="282.5" y2="371.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e10" class="edge comp" data-src="SharedArbitrator" data-dst="ArbitrationParticipant" data-label="participants_ 1..*">
+<polygon points="282.5,543.0 276.5,553.0 282.5,563.0 288.5,553.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="282.5" y1="563.0" x2="282.5" y2="583.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="282.5" y1="583.0" x2="282.5" y2="583.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="282.5" y1="583.0" x2="282.5" y2="607.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="282.5,607.0 277.6,596.0 287.4,596.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="288" y="565" width="129" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="292" y="578" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">participants_ 1..*</text>
+</g>
+<g id="e11" class="edge assoc" data-src="ArbitrationOperation" data-dst="ArbitrationParticipant">
+<polyline points="1089.0,509.0 1089.0,558.0 198.9,558.0 198.9,607.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="198.9,607.0 193.9,596.0 203.8,596.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e12" class="edge inh" data-src="MemoryReclaimer «memory»" data-dst="QueryCtx::MemoryReclaimer">
+<polygon points="2213.6,1119.0 2205.6,1132.0 2221.6,1132.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2213.6" y1="1132.0" x2="2213.6" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2213.6" y1="1159.0" x2="1609.0" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1609.0" y1="1159.0" x2="1609.0" y2="1183.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e13" class="edge inh" data-src="MemoryReclaimer «memory»" data-dst="Operator::MemoryReclaimer">
+<polygon points="2213.6,1119.0 2205.6,1132.0 2221.6,1132.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2213.6" y1="1132.0" x2="2213.6" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2213.6" y1="1159.0" x2="2005.5" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2005.5" y1="1159.0" x2="2005.5" y2="1183.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e14" class="edge inh" data-src="MemoryReclaimer «memory»" data-dst="Task::MemoryReclaimer">
+<polygon points="2213.6,1119.0 2205.6,1132.0 2221.6,1132.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2213.6" y1="1132.0" x2="2213.6" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2213.6" y1="1159.0" x2="2405.5" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2405.5" y1="1159.0" x2="2405.5" y2="1183.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e15" class="edge inh" data-src="MemoryReclaimer «memory»" data-dst="exec::MemoryReclaimer">
+<polygon points="2213.6,1119.0 2205.6,1132.0 2221.6,1132.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="2213.6" y1="1132.0" x2="2213.6" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2213.6" y1="1159.0" x2="2834.5" y2="1159.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2834.5" y1="1159.0" x2="2834.5" y2="1183.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge assoc" data-src="QueryCtx::MemoryReclaimer" data-dst="QueryCtx">
+<polyline points="1609.0,1253.0 1609.0,1310.5 1620.0,1310.5 1620.0,1368.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="1620.0,1368.0 1615.0,1357.0 1625.0,1357.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e17" class="edge assoc" data-src="Operator::MemoryReclaimer" data-dst="Operator">
+<polyline points="2005.5,1304.0 2005.5,1336.0 2034.5,1336.0 2034.5,1368.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="2034.5,1368.0 2029.5,1357.0 2039.5,1357.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e18" class="edge assoc" data-src="Task::MemoryReclaimer" data-dst="Task">
+<polyline points="2405.5,1270.0 2405.5,1319.0 2434.5,1319.0 2434.5,1368.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="2434.5,1368.0 2429.6,1357.0 2439.4,1357.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e19" class="edge inh" data-src="SpillerBase «abstract»" data-dst="SortInputSpiller">
+<polygon points="3868.2,1236.0 3860.2,1249.0 3876.2,1249.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3868.2" y1="1249.0" x2="3868.2" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3868.2" y1="1276.0" x2="3736.0" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3736.0" y1="1276.0" x2="3736.0" y2="1300.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge inh" data-src="SpillerBase «abstract»" data-dst="HashBuildSpiller">
+<polygon points="3868.2,1236.0 3860.2,1249.0 3876.2,1249.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3868.2" y1="1249.0" x2="3868.2" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3868.2" y1="1276.0" x2="4037.0" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4037.0" y1="1276.0" x2="4037.0" y2="1300.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e21" class="edge inh" data-src="SpillerBase «abstract»" data-dst="AggregationInputSpiller">
+<polygon points="3868.2,1236.0 3860.2,1249.0 3876.2,1249.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3868.2" y1="1249.0" x2="3868.2" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3868.2" y1="1276.0" x2="4334.5" y2="1276.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4334.5" y1="1276.0" x2="4334.5" y2="1300.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e22" class="edge comp" data-src="SpillerBase «abstract»" data-dst="SpillState" data-label="state_">
+<polygon points="3868.2,1236.0 3862.2,1246.0 3868.2,1256.0 3874.2,1246.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3868.2" y1="1256.0" x2="3868.2" y2="1276.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3868.2" y1="1276.0" x2="3365.5" y2="1276.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3365.5" y1="1276.0" x2="3365.5" y2="1300.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3365.5,1300.0 3360.6,1289.0 3370.4,1289.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3623" y="1258" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3627" y="1271" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">state_</text>
+</g>
+<g id="e23" class="edge comp" data-src="SpillState" data-dst="SpillWriter" data-label="partitionWriters_ 1..*">
+<polygon points="3365.5,1455.0 3359.5,1465.0 3365.5,1475.0 3371.5,1465.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3365.5" y1="1475.0" x2="3365.5" y2="1495.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3365.5" y1="1495.0" x2="3377.5" y2="1495.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3377.5" y1="1495.0" x2="3377.5" y2="1519.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3377.5,1519.0 3372.6,1508.0 3382.4,1508.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3378" y="1477" width="156" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3382" y="1490" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">partitionWriters_ 1..*</text>
+</g>
+<g id="e24" class="edge comp" data-src="SpillWriter" data-dst="SpillFileInfo «struct»" data-label="finishedFiles_">
+<polygon points="3377.5,1657.0 3371.5,1667.0 3377.5,1677.0 3383.5,1667.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3377.5" y1="1677.0" x2="3377.5" y2="1697.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3377.5" y1="1697.0" x2="3587.0" y2="1697.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3587.0" y1="1697.0" x2="3587.0" y2="1721.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3587.0,1721.0 3582.1,1710.0 3591.9,1710.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3488" y="1679" width="102" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3492" y="1692" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">finishedFiles_</text>
+</g>
+<g id="e25" class="edge comp" data-src="SpillPartition" data-dst="SpillFileInfo «struct»" data-label="files_">
+<polygon points="3796.5,1657.0 3790.5,1667.0 3796.5,1677.0 3802.5,1667.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3796.5" y1="1677.0" x2="3796.5" y2="1683.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3796.5" y1="1683.0" x2="3587.0" y2="1683.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3587.0" y1="1683.0" x2="3587.0" y2="1721.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3587.0,1721.0 3582.1,1710.0 3591.9,1710.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3698" y="1665" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3702" y="1678" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">files_</text>
+</g>
+<g id="e26" class="edge dep" data-src="SpillerBase «abstract»" data-dst="SpillPartition">
+<polyline points="4051.8,1158.5 4928.0,1158.5 4928.0,1588.0 3987.0,1588.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3987.0,1588.0 3998.0,1583.0 3998.0,1593.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e27" class="edge assoc" data-src="SpillerBase «abstract»" data-dst="RowContainer" data-label="container_">
+<line x1="3868.2" y1="1236.0" x2="3868.2" y2="1262.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="3868.2" y1="1262.0" x2="4690.5" y2="1262.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<line x1="4690.5" y1="1262.0" x2="4690.5" y2="1300.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="4690.5,1300.0 4685.6,1289.0 4695.4,1289.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="4285" y="1244" width="75" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4289" y="1257" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">container_</text>
+</g>
+<g id="e28" class="edge assoc" data-src="MemoryManager" data-dst="MemoryAllocator «abstract»">
+<polyline points="1836.0,246.5 2607.5,246.5 2607.5,238.0 3379.0,238.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3379.0,238.0 3368.0,242.9 3368.0,233.1" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e29" class="edge dep" data-src="MemoryPoolImpl" data-dst="MemoryArbitrator «abstract»">
+<polyline points="1444.0,735.5 1358.0,735.5 1358.0,229.5 687.5,229.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="687.5,229.5 698.5,224.6 698.5,234.4" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e30" class="edge assoc" data-src="ArbitrationParticipant" data-dst="MemoryPool «abstract»">
+<polyline points="366.1,607.0 366.1,592.0 1549.5,592.0 1549.5,577.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="1549.5,577.0 1554.5,588.0 1544.5,588.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+</g>
+<g id="e31" class="edge dep" data-src="QueryCtx" data-dst="MemoryManager">
+<polyline points="1422.0,1428.5 1350.0,1428.5 1350.0,246.5 1433.0,246.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1433.0,246.5 1422.0,251.4 1422.0,241.6" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e32" class="edge dep" data-src="MemoryPoolImpl" data-dst="MemoryReclaimer «memory»" data-label="reclaimer_">
+<polyline points="1634.5,830.0 1634.5,897.0 2213.6,897.0 2213.6,964.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="2213.6,964.0 2208.7,953.0 2218.6,953.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1886" y="877" width="75" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1890" y="890" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">reclaimer_</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第8章 内存管理与溢写/仲裁 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/common/memory/、velox/exec/ 的 Spill/Reclaimer/RowContainer（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>5 个面板，33 个类/接口/结构/枚举，0 个说明便签，33 条关系</td></tr><tr><th>画布</th><td>4954 × 1912 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 仲裁器与参与者（MemoryArbitrator / SharedArbitrator）</h4><p class="chips">
+<a class="chip" href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator</a>
+<a class="chip" href="#c-n13" data-node="SharedArbitrator">SharedArbitrator</a>
+<a class="chip" href="#c-n12" data-node="NoopArbitrator">NoopArbitrator</a>
+<a class="chip" href="#c-n14" data-node="ArbitrationOperation">ArbitrationOperation</a>
+<a class="chip" href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a>
+</p></div>
+<div class="panel"><h4>B. 管理器与内存池层次（common/memory/Memory*.h）</h4><p class="chips">
+<a class="chip" href="#c-n1" data-node="MemoryManager">MemoryManager</a>
+<a class="chip" href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool</a>
+<a class="chip" href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a>
+</p></div>
+<div class="panel"><h4>C. 回收协议（memory::MemoryReclaimer 与 exec/core 实现）</h4><p class="chips">
+<a class="chip" href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer</a>
+<a class="chip" href="#c-n17" data-node="QueryCtx::MemoryReclaimer">QueryCtx::MemoryReclaimer</a>
+<a class="chip" href="#c-n18" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a>
+<a class="chip" href="#c-n19" data-node="Task::MemoryReclaimer">Task::MemoryReclaimer</a>
+<a class="chip" href="#c-n20" data-node="exec::MemoryReclaimer">exec::MemoryReclaimer</a>
+<a class="chip" href="#c-n21" data-node="QueryCtx">QueryCtx</a>
+<a class="chip" href="#c-n22" data-node="Operator">Operator</a>
+<a class="chip" href="#c-n23" data-node="Task">Task</a>
+</p></div>
+<div class="panel"><h4>D. 分配器与 Arena（MemoryAllocator / Mmap* / StreamArena）</h4><p class="chips">
+<a class="chip" href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator</a>
+<a class="chip" href="#c-n4" data-node="StreamArena">StreamArena</a>
+<a class="chip" href="#c-n6" data-node="MmapAllocator">MmapAllocator</a>
+<a class="chip" href="#c-n5" data-node="MallocAllocator">MallocAllocator</a>
+<a class="chip" href="#c-n7" data-node="HashStringAllocator">HashStringAllocator</a>
+<a class="chip" href="#c-n8" data-node="ManagedMmapArenas">ManagedMmapArenas</a>
+<a class="chip" href="#c-n9" data-node="Cache «interface»">Cache</a>
+<a class="chip" href="#c-n10" data-node="MmapArena">MmapArena</a>
+</p></div>
+<div class="panel"><h4>E. 溢写体系（exec/Spiller.h、Spill.h、SpillFile.h、RowContainer.h）</h4><p class="chips">
+<a class="chip" href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase</a>
+<a class="chip" href="#c-n28" data-node="SpillState">SpillState</a>
+<a class="chip" href="#c-n25" data-node="SortInputSpiller">SortInputSpiller</a>
+<a class="chip" href="#c-n26" data-node="HashBuildSpiller">HashBuildSpiller</a>
+<a class="chip" href="#c-n27" data-node="AggregationInputSpiller">AggregationInputSpiller</a>
+<a class="chip" href="#c-n29" data-node="RowContainer">RowContainer</a>
+<a class="chip" href="#c-n30" data-node="SpillWriter">SpillWriter</a>
+<a class="chip" href="#c-n31" data-node="SpillPartition">SpillPartition</a>
+<a class="chip" href="#c-n32" data-node="SpillFileInfo «struct»">SpillFileInfo</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">33 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 仲裁器与参与者（MemoryArbitrator / SharedArbitrator）</h3>
+<article class="cls" id="c-n11" data-node="MemoryArbitrator «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>MemoryArbitrator</h4>
+<pre>+ create(config) «static»   MemoryArbitrator.h:137
++ registerFactory(kind, factory) «static»   :122
++ addPool(pool) = 0   + removePool(pool) = 0   :159/
+    :164
++ growCapacity(pool, requestBytes) = 0   :171
++ shrinkCapacity(target, spill, abort) = 0   :196
+# growPool() / shrinkPool() «static»   :268-271</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">子类 <a href="#c-n12" data-node="NoopArbitrator">NoopArbitrator</a></dd>
+<dd data-edge="e9">子类 <a href="#c-n13" data-node="SharedArbitrator">SharedArbitrator</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e29">被依赖/创建于 <a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n13" data-node="SharedArbitrator">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SharedArbitrator</h4>
+<pre>- kind_ = &quot;SHARED&quot;   SharedArbitrator.h:296
++ ExtraConfig{initial=256MB, maxTime=5m, ...}   :55-237
++ addPool -&gt; ArbitrationParticipant::create
+    .cpp:448-454
+- growCapacity(op)   .cpp:748-812
+- startAndWaitGlobalArbitration(op)   .cpp:814
+- runGlobalArbitration()   .cpp:928-977
+- createArbitrationOperation()   .cpp:721</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e9">父类 <a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e10">持有 <a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a> <span class="lbl">“participants_ 1..*”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="NoopArbitrator">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>NoopArbitrator</h4>
+<pre>+ kind() = &quot;NOOP&quot;   MemoryArbitrator.cpp:90
++ addPool -&gt; growPool(maxCapacity)   :96-99
++ growCapacity -&gt; 抛容量超限   :107-109
++ shrinkCapacity -&gt; 0   :113-125</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">父类 <a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="ArbitrationOperation">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ArbitrationOperation</h4>
+<pre>+ State{kInit,kWaiting,kRunning,kFinished}
+    ArbitrationOperation.h:38-43
++ start() -&gt; participant_-&gt;startArbitration   .cpp:83
++ finish()   .cpp:91
++ requestBytes() / maxGrowBytes() / minGrowBytes()
++ hasTimeout() / timeoutNs()   :101/:117</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e11">关联到 <a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="ArbitrationParticipant">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ArbitrationParticipant</h4>
+<pre>+ create(id, pool, config) «static»
+    ArbitrationParticipant.h:147
++ grow(growBytes, reservationBytes)   :231
++ shrink(reclaimAll)   :237
++ reclaim(target, maxWaitNs, stats)   :241
++ startArbitration(op) / finishArbitration(op)   :260/
+    :264
+- id_ / maxCapacity_ / aborted_   :341-349</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e10">被持有于 <a href="#c-n13" data-node="SharedArbitrator">SharedArbitrator</a> <span class="lbl">“participants_ 1..*”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e11">被关联于 <a href="#c-n14" data-node="ArbitrationOperation">ArbitrationOperation</a></dd>
+<dd data-edge="e30">关联到 <a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a></dd>
+</dl>
+</article>
+<h3 class="group">B. 管理器与内存池层次（common/memory/Memory*.h）</h3>
+<article class="cls" id="c-n1" data-node="MemoryManager">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>MemoryManager</h4>
+<pre>+ addRootPool(name, maxCap, reclaimer)  Memory.h:212
++ addLeafPool(name, threadSafe)  Memory.h:225
++ shrinkPools(target, spill, abort)  Memory.h:236
++ spillPool() / cachePool() / tracePool()
+    Memory.h:275-287
+- allocator_ : shared_ptr&lt;MemoryAllocator&gt;
+    Memory.h:304
+- arbitrator_ : unique_ptr&lt;MemoryArbitrator&gt;  :307
+- sysRoot_ / spillPool_ / pools_(weak)  :319-327</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e1">持有 <a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a> <span class="lbl">“sysRoot_/spillPool_ 1..*”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e28">关联到 <a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e31">被依赖/创建于 <a href="#c-n21" data-node="QueryCtx">QueryCtx</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n0" data-node="MemoryPool «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 B</span></header>
+<h4>MemoryPool</h4>
+<pre>+ allocate(size, alignment) = 0  MemoryPool.h:228
++ allocateNonContiguous(numPages, out, min) = 0  :250
++ allocateContiguous(numPages, out, maxPages) = 0  :277
++ maybeReserve(size) = 0   + release() = 0  :347/:353
++ reclaim(target, maxWaitMs, stats) = 0  :386
++ abort(error) = 0  :398
+# parent_ : shared_ptr&lt;MemoryPool&gt;   children_ : weak
+    :544/:562</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e1">被持有于 <a href="#c-n1" data-node="MemoryManager">MemoryManager</a> <span class="lbl">“sysRoot_/spillPool_ 1..*”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e30">被关联于 <a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="MemoryPoolImpl">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>MemoryPoolImpl</h4>
+<pre>- manager_ / allocator_ / arbitrator_
+    MemoryPool.h:1002-1004
+- reclaimer_ : unique_ptr&lt;MemoryReclaimer&gt;  :1019
+- capacity_ / reservationBytes_  :1022-1025
+- usedReservationBytes_ / minReservationBytes_
+    :1030-1034
+- reserve(size, reserveOnly)  :792
+- incrementReservationThreadSafe(req, size)  :832
+- growCapacity(requestor, size)  :876</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e29">依赖/创建 <a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></dd>
+<dd data-edge="e32">依赖/创建 <a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a> <span class="lbl">“reclaimer_”</span></dd>
+</dl>
+</article>
+<h3 class="group">C. 回收协议（memory::MemoryReclaimer 与 exec/core 实现）</h3>
+<article class="cls" id="c-n16" data-node="MemoryReclaimer «memory»">
+<header><span class="tag">抽象类 «memory»</span><span class="where">面板 C</span></header>
+<h4>MemoryReclaimer</h4>
+<pre>+ create(priority) «static»   MemoryArbitrator.h:331
++ enterArbitration() {}   + leaveArbitration() {}
+    :342/:351
++ priority()   :369
++ reclaimableBytes(pool, bytes)   :377
++ reclaim(pool, target, maxWaitMs, stats)   :391
++ abort(pool, error)   :404</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">子类 <a href="#c-n17" data-node="QueryCtx::MemoryReclaimer">QueryCtx::MemoryReclaimer</a></dd>
+<dd data-edge="e13">子类 <a href="#c-n18" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a></dd>
+<dd data-edge="e14">子类 <a href="#c-n19" data-node="Task::MemoryReclaimer">Task::MemoryReclaimer</a></dd>
+<dd data-edge="e15">子类 <a href="#c-n20" data-node="exec::MemoryReclaimer">exec::MemoryReclaimer</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e32">被依赖/创建于 <a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a> <span class="lbl">“reclaimer_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="QueryCtx::MemoryReclaimer">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>QueryCtx::MemoryReclaimer</h4>
+<pre>+ create(queryCtx, pool)   core/QueryCtx.cpp:100
++ reclaim() -&gt; startArbitration 后转发   :107-122</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">父类 <a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e16">关联到 <a href="#c-n21" data-node="QueryCtx">QueryCtx</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n18" data-node="Operator::MemoryReclaimer">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>Operator::MemoryReclaimer</h4>
+<pre>+ create(driverCtx, op)   exec/Operator.cpp:657
++ enterArbitration()   :664-695
++ reclaimableBytes(pool, bytes) -&gt; op_   :716
++ reclaim(pool, target, ...)   :728-784
++ abort(pool, error) -&gt; op_-&gt;close()   :786-806</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e13">父类 <a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e17">关联到 <a href="#c-n22" data-node="Operator">Operator</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="Task::MemoryReclaimer">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>Task::MemoryReclaimer</h4>
+<pre>+ create(task, priority)   exec/Task.cpp:3378
++ reclaim(pool, target, maxWaitMs, stats)   :3385
+- reclaimTask() -&gt; requestPause().wait   :3407</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">父类 <a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></dd>
+<dt>关联</dt>
+<dd data-edge="e18">关联到 <a href="#c-n23" data-node="Task">Task</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="exec::MemoryReclaimer">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>exec::MemoryReclaimer</h4>
+<pre>+ create(priority) «static»   exec/MemoryReclaimer.h:28
++ enterArbitration() -&gt; task-&gt;enterSuspended
+    .cpp:32-46
++ leaveArbitration() -&gt; leaveSuspended   .cpp:48-57
++ abort(pool, error) -&gt; 子池 reclaimer   .cpp:59-72</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">父类 <a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n21" data-node="QueryCtx">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>QueryCtx</h4>
+<pre>- initPool(queryId) -&gt; memoryManager()-&gt;addRootPool
+    core/QueryCtx.h:198-202
+- maybeSetReclaimer()   core/QueryCtx.cpp:72-79
+- updateSpilledBytesAndCheckLimit(bytes)   :81-89
+- pool_ : shared_ptr&lt;MemoryPool&gt;</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e16">被关联于 <a href="#c-n17" data-node="QueryCtx::MemoryReclaimer">QueryCtx::MemoryReclaimer</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e31">依赖/创建 <a href="#c-n1" data-node="MemoryManager">MemoryManager</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="Operator">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>Operator</h4>
+<pre>+ canReclaim() = canSpill()   exec/Operator.h:396
++ reclaimableBytes(bytes)   :403
++ reclaim(target, stats) {}   :416
++ canSpill() = spillConfig_.has_value()   :593
+# maybeSetReclaimer()   Operator.cpp:97-105
+# nonReclaimableSection_   Operator.h:536</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e17">被关联于 <a href="#c-n18" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="Task">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>Task</h4>
+<pre>- initTaskPool() -&gt;
+    queryCtx_-&gt;pool()-&gt;addAggregateChild
+    Task.cpp:499-503
+- getOrAddNodePool() -&gt; ParallelMemoryReclaimer
+    :505-518
+- createTaskReclaimer()   :559-568
+- addOperatorPool(planNodeId, ...)   :570</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e18">被关联于 <a href="#c-n19" data-node="Task::MemoryReclaimer">Task::MemoryReclaimer</a></dd>
+</dl>
+</article>
+<h3 class="group">D. 分配器与 Arena（MemoryAllocator / Mmap* / StreamArena）</h3>
+<article class="cls" id="c-n3" data-node="MemoryAllocator «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 D</span></header>
+<h4>MemoryAllocator</h4>
+<pre>+ kind() = 0   MemoryAllocator.h:216
++ registerCache(cache) = 0   :221
++ allocateNonContiguous(pages, out, cb, min)  :249
++ allocateContiguous(pages, collateral, a, cb, max)
+    :279
++ growContiguous(inc, alloc, cb)  :295
++ allocateBytes(bytes, align) / freeBytes(p, size)
+# kMaxSizeClasses = 12   kMaxAlignment = 64  :210-212</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">子类 <a href="#c-n5" data-node="MallocAllocator">MallocAllocator</a></dd>
+<dd data-edge="e3">子类 <a href="#c-n6" data-node="MmapAllocator">MmapAllocator</a></dd>
+<dt>关联</dt>
+<dd data-edge="e28">被关联于 <a href="#c-n1" data-node="MemoryManager">MemoryManager</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="StreamArena">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>StreamArena</h4>
+<pre>+ StreamArena(pool)   StreamArena.h:29
+# newRange(bytes, lastRange, range) virtual   :50
++ size() / clear()   :53/:63
+# pool_ : MemoryPool* const   :66</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">子类 <a href="#c-n7" data-node="HashStringAllocator">HashStringAllocator</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="MmapAllocator">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>MmapAllocator</h4>
+<pre>+ Options{largestSizeClass=256, useMmapArena=false,
+           mmapArenaCapacityRatio=10,
+    maxMallocBytes=3072}  :54-83
+- kind_ = kMmap   MmapAllocator.h:375
+- useMmapArena_ : bool   :380
+- cache_ : shared_ptr&lt;Cache&gt;   :424
++ allocateContiguousWithoutRetry -&gt; ::mmap
+    MmapAllocator.cpp:208</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">父类 <a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e4">持有 <a href="#c-n8" data-node="ManagedMmapArenas">ManagedMmapArenas</a> <span class="lbl">“useMmapArena 时”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="MallocAllocator">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>MallocAllocator</h4>
+<pre>- capacity_ : size_t   MallocAllocator.h:217
+- reservationByteLimit_ : uint32_t   :218
+- cache_ : shared_ptr&lt;Cache&gt;   :228
++ allocateNonContiguousWithoutRetry()
+    MallocAllocator.cpp:49
++ allocateBytesWithoutRetry() -&gt; ::malloc  :258-279
++ unmap() 恒返回 0   MallocAllocator.h:62-66</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">父类 <a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e6">持有 <a href="#c-n9" data-node="Cache «interface»">Cache «interface»</a> <span class="lbl">“cache_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="HashStringAllocator">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>HashStringAllocator</h4>
+<pre>- kUnitSize = 16 * kPageSize
+    HashStringAllocator.h:350
++ newWrite(...) / extendWrite(...)   :260/:266
++ free(header) / clear()   :300/:314
++ InputStream : ByteInputStream   :510</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">父类 <a href="#c-n4" data-node="StreamArena">StreamArena</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="ManagedMmapArenas">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ManagedMmapArenas</h4>
+<pre>+ ManagedMmapArenas(singleArenaCapacity)
+    MmapArena.h:127
++ allocate(bytes) / free(address, bytes)   :129-131
+- singleArenaCapacity_   MmapArena.h:139
+- arenas_ : map&lt;addr, shared_ptr&lt;MmapArena&gt;&gt;   :142</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e4">被持有于 <a href="#c-n6" data-node="MmapAllocator">MmapAllocator</a> <span class="lbl">“useMmapArena 时”</span></dd>
+<dd data-edge="e5">持有 <a href="#c-n10" data-node="MmapArena">MmapArena</a> <span class="lbl">“arenas_ 1..*”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="Cache «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 D</span></header>
+<h4>Cache</h4>
+<pre>+ makeSpace(numPages, allocate) = 0
+    MemoryAllocator.h:157
++ shrink(targetBytes) = 0  :163
++ allocator() = 0  :165</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e6">被持有于 <a href="#c-n5" data-node="MallocAllocator">MallocAllocator</a> <span class="lbl">“cache_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="MmapArena">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>MmapArena</h4>
+<pre>+ kMinCapacityBytes = 128MB   MmapArena.h:34
++ kMinGrainSizeBytes = 1MB   :37
++ MmapArena(capacityBytes)  + allocate(bytes) / free
+    :39-43
+- freeList_ : map&lt;addr, bytes&gt;   - freeLookup_   :115/
+    :119</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e5">被持有于 <a href="#c-n8" data-node="ManagedMmapArenas">ManagedMmapArenas</a> <span class="lbl">“arenas_ 1..*”</span></dd>
+</dl>
+</article>
+<h3 class="group">E. 溢写体系（exec/Spiller.h、Spill.h、SpillFile.h、RowContainer.h）</h3>
+<article class="cls" id="c-n24" data-node="SpillerBase «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 E</span></header>
+<h4>SpillerBase</h4>
+<pre>+ finishSpill(partitionSet)   Spiller.h:35
+# spill(startRowIter)   :68
+# runSpill(lastRun) virtual   :71
+# extractSpill(rows, result) virtual   :76
+# needSort() = 0   # type() = 0   :78/:80
+- container_ : RowContainer*  :140   - state_ :
+    SpillState  :158</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e19">子类 <a href="#c-n25" data-node="SortInputSpiller">SortInputSpiller</a></dd>
+<dd data-edge="e20">子类 <a href="#c-n26" data-node="HashBuildSpiller">HashBuildSpiller</a></dd>
+<dd data-edge="e21">子类 <a href="#c-n27" data-node="AggregationInputSpiller">AggregationInputSpiller</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e22">持有 <a href="#c-n28" data-node="SpillState">SpillState</a> <span class="lbl">“state_”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e27">关联到 <a href="#c-n29" data-node="RowContainer">RowContainer</a> <span class="lbl">“container_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">依赖/创建 <a href="#c-n31" data-node="SpillPartition">SpillPartition</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="SpillState">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>SpillState</h4>
+<pre>+ appendToPartition(id, rows)   Spill.cpp:145-186
++ finishFile(id) / finish(id)   :195/:214
+- partitionWriters_ : Synchronized&lt;map&lt;id,
+    SpillWriter&gt;&gt;   :631
+- spilledPartitionIdSet_   :626
+// 文件前缀 {dir}/{prefix}-spill-{encodedId}
+    Spill.cpp:169-170</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e22">被持有于 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a> <span class="lbl">“state_”</span></dd>
+<dd data-edge="e23">持有 <a href="#c-n30" data-node="SpillWriter">SpillWriter</a> <span class="lbl">“partitionWriters_ 1..*”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="SortInputSpiller">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>SortInputSpiller</h4>
+<pre>+ SortInputSpiller(...)   Spiller.h:239
++ spill()   :254
++ needSort() = false   :261-263</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e19">父类 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="HashBuildSpiller">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>HashBuildSpiller</h4>
+<pre>exec/HashBuild.h:322
++ HashBuildSpiller(...)   :326
++ spill()   :337</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">父类 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="AggregationInputSpiller">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>AggregationInputSpiller</h4>
+<pre>exec/GroupingSet.h:416
++ AggregationInputSpiller(...)   :420
++ spill()   :429   + needSort()   :436</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e21">父类 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="RowContainer">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>RowContainer</h4>
+<pre>// 聚合/哈希连接/排序的行集合   RowContainer.h:260
++ RowContainer(keyTypes, ..., pool)   :309-318
++ numRows() / rowSize(row)   :394/:323
++ listRows(iter, maxRows, rows)   :653
++ columnAt(index) / hash(...)   :729/:772
++ eraseRows(rows) / clear()   :348/:800</pre>
+<dl class="rel">
+<dt>关联</dt>
+<dd data-edge="e27">被关联于 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a> <span class="lbl">“container_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n30" data-node="SpillWriter">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>SpillWriter</h4>
+<pre>+ write(rows, indices) -&gt; writeBufferSize_ 触发 flush
+    SpillFile.cpp:168-196
++ ensureFile() 超过 targetFileSize_ 换文件   :105-116
++ finishFile() / finish() -&gt; SpillFiles   :226/:233
+- currentFile_ : SpillWriteFile   SpillFile.h:200
+- finishedFiles_ : SpillFiles   :201</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e23">被持有于 <a href="#c-n28" data-node="SpillState">SpillState</a> <span class="lbl">“partitionWriters_ 1..*”</span></dd>
+<dd data-edge="e24">持有 <a href="#c-n32" data-node="SpillFileInfo «struct»">SpillFileInfo «struct»</a> <span class="lbl">“finishedFiles_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n31" data-node="SpillPartition">
+<header><span class="tag">类</span><span class="where">面板 E</span></header>
+<h4>SpillPartition</h4>
+<pre>+ SpillPartition(id, files)   Spill.h:393-398
++ addFiles(files) / files()   :400/:408
++ numFiles() / size()   :416/:421
++ split(numShards)   :429
++ createOrderedReader() / createUnorderedReader()
+    :437-448</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e25">持有 <a href="#c-n32" data-node="SpillFileInfo «struct»">SpillFileInfo «struct»</a> <span class="lbl">“files_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">被依赖/创建于 <a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="SpillFileInfo «struct»">
+<header><span class="tag">结构体 «struct»</span><span class="where">面板 E</span></header>
+<h4>SpillFileInfo</h4>
+<pre>+ id : uint32_t   SpillFile.h:84
++ type : RowTypePtr   + path : string
++ size : uint64_t   + numSortKeys
++ sortFlags   + compressionKind
+= SpillFiles = vector&lt;SpillFileInfo&gt;   :95</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e24">被持有于 <a href="#c-n30" data-node="SpillWriter">SpillWriter</a> <span class="lbl">“finishedFiles_”</span></dd>
+<dd data-edge="e25">被持有于 <a href="#c-n31" data-node="SpillPartition">SpillPartition</a> <span class="lbl">“files_”</span></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">33 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a></td><td><a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n1" data-node="MemoryManager">MemoryManager</a></td><td><a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a></td><td>sysRoot_/spillPool_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></td><td><a href="#c-n5" data-node="MallocAllocator">MallocAllocator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></td><td><a href="#c-n6" data-node="MmapAllocator">MmapAllocator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n6" data-node="MmapAllocator">MmapAllocator</a></td><td><a href="#c-n8" data-node="ManagedMmapArenas">ManagedMmapArenas</a></td><td>useMmapArena 时</td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n8" data-node="ManagedMmapArenas">ManagedMmapArenas</a></td><td><a href="#c-n10" data-node="MmapArena">MmapArena</a></td><td>arenas_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n5" data-node="MallocAllocator">MallocAllocator</a></td><td><a href="#c-n9" data-node="Cache «interface»">Cache «interface»</a></td><td>cache_</td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="StreamArena">StreamArena</a></td><td><a href="#c-n7" data-node="HashStringAllocator">HashStringAllocator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></td><td><a href="#c-n12" data-node="NoopArbitrator">NoopArbitrator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></td><td><a href="#c-n13" data-node="SharedArbitrator">SharedArbitrator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n13" data-node="SharedArbitrator">SharedArbitrator</a></td><td><a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a></td><td>participants_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n14" data-node="ArbitrationOperation">ArbitrationOperation</a></td><td><a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></td><td><a href="#c-n17" data-node="QueryCtx::MemoryReclaimer">QueryCtx::MemoryReclaimer</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></td><td><a href="#c-n18" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></td><td><a href="#c-n19" data-node="Task::MemoryReclaimer">Task::MemoryReclaimer</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></td><td><a href="#c-n20" data-node="exec::MemoryReclaimer">exec::MemoryReclaimer</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n17" data-node="QueryCtx::MemoryReclaimer">QueryCtx::MemoryReclaimer</a></td><td><a href="#c-n21" data-node="QueryCtx">QueryCtx</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n18" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a></td><td><a href="#c-n22" data-node="Operator">Operator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n19" data-node="Task::MemoryReclaimer">Task::MemoryReclaimer</a></td><td><a href="#c-n23" data-node="Task">Task</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n25" data-node="SortInputSpiller">SortInputSpiller</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n26" data-node="HashBuildSpiller">HashBuildSpiller</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n27" data-node="AggregationInputSpiller">AggregationInputSpiller</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n28" data-node="SpillState">SpillState</a></td><td>state_</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n28" data-node="SpillState">SpillState</a></td><td><a href="#c-n30" data-node="SpillWriter">SpillWriter</a></td><td>partitionWriters_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n30" data-node="SpillWriter">SpillWriter</a></td><td><a href="#c-n32" data-node="SpillFileInfo «struct»">SpillFileInfo «struct»</a></td><td>finishedFiles_</td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n31" data-node="SpillPartition">SpillPartition</a></td><td><a href="#c-n32" data-node="SpillFileInfo «struct»">SpillFileInfo «struct»</a></td><td>files_</td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n31" data-node="SpillPartition">SpillPartition</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e27"><td>28</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n24" data-node="SpillerBase «abstract»">SpillerBase «abstract»</a></td><td><a href="#c-n29" data-node="RowContainer">RowContainer</a></td><td>container_</td></tr>
+<tr class="edge-row" data-edge="e28"><td>29</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n1" data-node="MemoryManager">MemoryManager</a></td><td><a href="#c-n3" data-node="MemoryAllocator «abstract»">MemoryAllocator «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e29"><td>30</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a></td><td><a href="#c-n11" data-node="MemoryArbitrator «abstract»">MemoryArbitrator «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e30"><td>31</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n15" data-node="ArbitrationParticipant">ArbitrationParticipant</a></td><td><a href="#c-n0" data-node="MemoryPool «abstract»">MemoryPool «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e31"><td>32</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n21" data-node="QueryCtx">QueryCtx</a></td><td><a href="#c-n1" data-node="MemoryManager">MemoryManager</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e32"><td>33</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n2" data-node="MemoryPoolImpl">MemoryPoolImpl</a></td><td><a href="#c-n16" data-node="MemoryReclaimer «memory»">MemoryReclaimer «memory»</a></td><td>reclaimer_</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 4954, "H": 1912, "panels": [{"name": "C", "letter": "A", "title": "A. 仲裁器与参与者（MemoryArbitrator / SharedArbitrator）", "rect": [26, 92, 1312, 731]}, {"name": "A", "letter": "B", "title": "B. 管理器与内存池层次（common/memory/Memory*.h）", "rect": [1378, 92, 513.0, 782]}, {"name": "D", "letter": "C", "title": "C. 回收协议（memory::MemoryReclaimer 与 exec/core 实现）", "rect": [1378, 904, 1713, 663]}, {"name": "B", "letter": "D", "title": "D. 分配器与 Arena（MemoryAllocator / Mmap* / StreamArena）", "rect": [3131, 92, 1302.0, 899]}, {"name": "E", "letter": "E", "title": "E. 溢写体系（exec/Spiller.h、Spill.h、SpillFile.h、RowContainer.h）", "rect": [3131, 1021, 1783, 865]}], "nodes": [{"id": "n0", "name": "MemoryPool «abstract»", "title": "MemoryPool", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ allocate(size, alignment) = 0  MemoryPool.h:228", "+ allocateNonContiguous(numPages, out, min) = 0  :250", "+ allocateContiguous(numPages, out, maxPages) = 0  :277", "+ maybeReserve(size) = 0   + release() = 0  :347/:353", "+ reclaim(target, maxWaitMs, stats) = 0  :386", "+ abort(error) = 0  :398", "# parent_ : shared_ptr<MemoryPool>   children_ : weak", "    :544/:562"], "x": 1422.0, "y": 405, "w": 425, "h": 172}, {"id": "n1", "name": "MemoryManager", "title": "MemoryManager", "st": [], "kind": "class", "panel": "A", "lines": ["+ addRootPool(name, maxCap, reclaimer)  Memory.h:212", "+ addLeafPool(name, threadSafe)  Memory.h:225", "+ shrinkPools(target, spill, abort)  Memory.h:236", "+ spillPool() / cachePool() / tracePool()", "    Memory.h:275-287", "- allocator_ : shared_ptr<MemoryAllocator>", "    Memory.h:304", "- arbitrator_ : unique_ptr<MemoryArbitrator>  :307", "- sysRoot_ / spillPool_ / pools_(weak)  :319-327"], "x": 1433.0, "y": 152, "w": 403, "h": 189}, {"id": "n2", "name": "MemoryPoolImpl", "title": "MemoryPoolImpl", "st": [], "kind": "class", "panel": "A", "lines": ["- manager_ / allocator_ / arbitrator_", "    MemoryPool.h:1002-1004", "- reclaimer_ : unique_ptr<MemoryReclaimer>  :1019", "- capacity_ / reservationBytes_  :1022-1025", "- usedReservationBytes_ / minReservationBytes_", "    :1030-1034", "- reserve(size, reserveOnly)  :792", "- incrementReservationThreadSafe(req, size)  :832", "- growCapacity(requestor, size)  :876"], "x": 1444.0, "y": 641, "w": 381, "h": 189}, {"id": "n3", "name": "MemoryAllocator «abstract»", "title": "MemoryAllocator", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["+ kind() = 0   MemoryAllocator.h:216", "+ registerCache(cache) = 0   :221", "+ allocateNonContiguous(pages, out, cb, min)  :249", "+ allocateContiguous(pages, collateral, a, cb, max)", "    :279", "+ growContiguous(inc, alloc, cb)  :295", "+ allocateBytes(bytes, align) / freeBytes(p, size)", "# kMaxSizeClasses = 12   kMaxAlignment = 64  :210-212"], "x": 3379.0, "y": 152, "w": 410, "h": 172}, {"id": "n4", "name": "StreamArena", "title": "StreamArena", "st": [], "kind": "class", "panel": "B", "lines": ["+ StreamArena(pool)   StreamArena.h:29", "# newRange(bytes, lastRange, range) virtual   :50", "+ size() / clear()   :53/:63", "# pool_ : MemoryPool* const   :66"], "x": 4008.0, "y": 152, "w": 381, "h": 104}, {"id": "n5", "name": "MallocAllocator", "title": "MallocAllocator", "st": [], "kind": "class", "panel": "B", "lines": ["- capacity_ : size_t   MallocAllocator.h:217", "- reservationByteLimit_ : uint32_t   :218", "- cache_ : shared_ptr<Cache>   :228", "+ allocateNonContiguousWithoutRetry()", "    MallocAllocator.cpp:49", "+ allocateBytesWithoutRetry() -> ::malloc  :258-279", "+ unmap() 恒返回 0   MallocAllocator.h:62-66"], "x": 3597, "y": 388, "w": 396, "h": 155}, {"id": "n6", "name": "MmapAllocator", "title": "MmapAllocator", "st": [], "kind": "class", "panel": "B", "lines": ["+ Options{largestSizeClass=256, useMmapArena=false,", "           mmapArenaCapacityRatio=10,", "    maxMallocBytes=3072}  :54-83", "- kind_ = kMmap   MmapAllocator.h:375", "- useMmapArena_ : bool   :380", "- cache_ : shared_ptr<Cache>   :424", "+ allocateContiguousWithoutRetry -> ::mmap", "    MmapAllocator.cpp:208"], "x": 3175, "y": 388, "w": 396, "h": 172}, {"id": "n7", "name": "HashStringAllocator", "title": "HashStringAllocator", "st": [], "kind": "class", "panel": "B", "lines": ["- kUnitSize = 16 * kPageSize", "    HashStringAllocator.h:350", "+ newWrite(...) / extendWrite(...)   :260/:266", "+ free(header) / clear()   :300/:314", "+ InputStream : ByteInputStream   :510"], "x": 4019.0, "y": 388, "w": 359, "h": 121}, {"id": "n8", "name": "ManagedMmapArenas", "title": "ManagedMmapArenas", "st": [], "kind": "class", "panel": "B", "lines": ["+ ManagedMmapArenas(singleArenaCapacity)", "    MmapArena.h:127", "+ allocate(bytes) / free(address, bytes)   :129-131", "- singleArenaCapacity_   MmapArena.h:139", "- arenas_ : map<addr, shared_ptr<MmapArena>>   :142"], "x": 3175.0, "y": 624, "w": 396, "h": 121}, {"id": "n9", "name": "Cache «interface»", "title": "Cache", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["+ makeSpace(numPages, allocate) = 0", "    MemoryAllocator.h:157", "+ shrink(targetBytes) = 0  :163", "+ allocator() = 0  :165"], "x": 3655.5, "y": 624, "w": 279, "h": 104}, {"id": "n10", "name": "MmapArena", "title": "MmapArena", "st": [], "kind": "class", "panel": "B", "lines": ["+ kMinCapacityBytes = 128MB   MmapArena.h:34", "+ kMinGrainSizeBytes = 1MB   :37", "+ MmapArena(capacityBytes)  + allocate(bytes) / free", "    :39-43", "- freeList_ : map<addr, bytes>   - freeLookup_   :115/", "    :119"], "x": 3175, "y": 809, "w": 418, "h": 138}, {"id": "n11", "name": "MemoryArbitrator «abstract»", "title": "MemoryArbitrator", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ create(config) «static»   MemoryArbitrator.h:137", "+ registerFactory(kind, factory) «static»   :122", "+ addPool(pool) = 0   + removePool(pool) = 0   :159/", "    :164", "+ growCapacity(pool, requestBytes) = 0   :171", "+ shrinkCapacity(target, spill, abort) = 0   :196", "# growPool() / shrinkPool() «static»   :268-271"], "x": 284.5, "y": 152, "w": 403, "h": 155}, {"id": "n12", "name": "NoopArbitrator", "title": "NoopArbitrator", "st": [], "kind": "class", "panel": "C", "lines": ["+ kind() = \"NOOP\"   MemoryArbitrator.cpp:90", "+ addPool -> growPool(maxCapacity)   :96-99", "+ growCapacity -> 抛容量超限   :107-109", "+ shrinkCapacity -> 0   :113-125"], "x": 521, "y": 371, "w": 337, "h": 104}, {"id": "n13", "name": "SharedArbitrator", "title": "SharedArbitrator", "st": [], "kind": "class", "panel": "C", "lines": ["- kind_ = \"SHARED\"   SharedArbitrator.h:296", "+ ExtraConfig{initial=256MB, maxTime=5m, ...}   :55-237", "+ addPool -> ArbitrationParticipant::create", "    .cpp:448-454", "- growCapacity(op)   .cpp:748-812", "- startAndWaitGlobalArbitration(op)   .cpp:814", "- runGlobalArbitration()   .cpp:928-977", "- createArbitrationOperation()   .cpp:721"], "x": 70, "y": 371, "w": 425, "h": 172}, {"id": "n14", "name": "ArbitrationOperation", "title": "ArbitrationOperation", "st": [], "kind": "class", "panel": "C", "lines": ["+ State{kInit,kWaiting,kRunning,kFinished}", "    ArbitrationOperation.h:38-43", "+ start() -> participant_->startArbitration   .cpp:83", "+ finish()   .cpp:91", "+ requestBytes() / maxGrowBytes() / minGrowBytes()", "+ hasTimeout() / timeoutNs()   :101/:117"], "x": 884, "y": 371, "w": 410, "h": 138}, {"id": "n15", "name": "ArbitrationParticipant", "title": "ArbitrationParticipant", "st": [], "kind": "class", "panel": "C", "lines": ["+ create(id, pool, config) «static»", "    ArbitrationParticipant.h:147", "+ grow(growBytes, reservationBytes)   :231", "+ shrink(reclaimAll)   :237", "+ reclaim(target, maxWaitNs, stats)   :241", "+ startArbitration(op) / finishArbitration(op)   :260/", "    :264", "- id_ / maxCapacity_ / aborted_   :341-349"], "x": 73.5, "y": 607, "w": 418, "h": 172}, {"id": "n16", "name": "MemoryReclaimer «memory»", "title": "MemoryReclaimer", "st": ["memory"], "kind": "abstract", "panel": "D", "lines": ["+ create(priority) «static»   MemoryArbitrator.h:331", "+ enterArbitration() {}   + leaveArbitration() {}", "    :342/:351", "+ priority()   :369", "+ reclaimableBytes(pool, bytes)   :377", "+ reclaim(pool, target, maxWaitMs, stats)   :391", "+ abort(pool, error)   :404"], "x": 2012.125, "y": 964, "w": 403, "h": 155}, {"id": "n17", "name": "QueryCtx::MemoryReclaimer", "title": "QueryCtx::MemoryReclaimer", "st": [], "kind": "class", "panel": "D", "lines": ["+ create(queryCtx, pool)   core/QueryCtx.cpp:100", "+ reclaim() -> startArbitration 后转发   :107-122"], "x": 1422, "y": 1183, "w": 374, "h": 70}, {"id": "n18", "name": "Operator::MemoryReclaimer", "title": "Operator::MemoryReclaimer", "st": [], "kind": "class", "panel": "D", "lines": ["+ create(driverCtx, op)   exec/Operator.cpp:657", "+ enterArbitration()   :664-695", "+ reclaimableBytes(pool, bytes) -> op_   :716", "+ reclaim(pool, target, ...)   :728-784", "+ abort(pool, error) -> op_->close()   :786-806"], "x": 1822, "y": 1183, "w": 367, "h": 121}, {"id": "n19", "name": "Task::MemoryReclaimer", "title": "Task::MemoryReclaimer", "st": [], "kind": "class", "panel": "D", "lines": ["+ create(task, priority)   exec/Task.cpp:3378", "+ reclaim(pool, target, maxWaitMs, stats)   :3385", "- reclaimTask() -> requestPause().wait   :3407"], "x": 2215, "y": 1183, "w": 381, "h": 87}, {"id": "n20", "name": "exec::MemoryReclaimer", "title": "exec::MemoryReclaimer", "st": [], "kind": "class", "panel": "D", "lines": ["+ create(priority) «static»   exec/MemoryReclaimer.h:28", "+ enterArbitration() -> task->enterSuspended", "    .cpp:32-46", "+ leaveArbitration() -> leaveSuspended   .cpp:48-57", "+ abort(pool, error) -> 子池 reclaimer   .cpp:59-72"], "x": 2622, "y": 1183, "w": 425, "h": 121}, {"id": "n21", "name": "QueryCtx", "title": "QueryCtx", "st": [], "kind": "class", "panel": "D", "lines": ["- initPool(queryId) -> memoryManager()->addRootPool", "    core/QueryCtx.h:198-202", "- maybeSetReclaimer()   core/QueryCtx.cpp:72-79", "- updateSpilledBytesAndCheckLimit(bytes)   :81-89", "- pool_ : shared_ptr<MemoryPool>"], "x": 1422, "y": 1368, "w": 396, "h": 121}, {"id": "n22", "name": "Operator", "title": "Operator", "st": [], "kind": "class", "panel": "D", "lines": ["+ canReclaim() = canSpill()   exec/Operator.h:396", "+ reclaimableBytes(bytes)   :403", "+ reclaim(target, stats) {}   :416", "+ canSpill() = spillConfig_.has_value()   :593", "# maybeSetReclaimer()   Operator.cpp:97-105", "# nonReclaimableSection_   Operator.h:536"], "x": 1844, "y": 1368, "w": 381, "h": 138}, {"id": "n23", "name": "Task", "title": "Task", "st": [], "kind": "class", "panel": "D", "lines": ["- initTaskPool() ->", "    queryCtx_->pool()->addAggregateChild", "    Task.cpp:499-503", "- getOrAddNodePool() -> ParallelMemoryReclaimer", "    :505-518", "- createTaskReclaimer()   :559-568", "- addOperatorPool(planNodeId, ...)   :570"], "x": 2251, "y": 1368, "w": 367, "h": 155}, {"id": "n24", "name": "SpillerBase «abstract»", "title": "SpillerBase", "st": ["abstract"], "kind": "abstract", "panel": "E", "lines": ["+ finishSpill(partitionSet)   Spiller.h:35", "# spill(startRowIter)   :68", "# runSpill(lastRun) virtual   :71", "# extractSpill(rows, result) virtual   :76", "# needSort() = 0   # type() = 0   :78/:80", "- container_ : RowContainer*  :140   - state_ :", "    SpillState  :158"], "x": 3684.75, "y": 1081, "w": 367, "h": 155}, {"id": "n25", "name": "SortInputSpiller", "title": "SortInputSpiller", "st": [], "kind": "class", "panel": "E", "lines": ["+ SortInputSpiller(...)   Spiller.h:239", "+ spill()   :254", "+ needSort() = false   :261-263"], "x": 3582, "y": 1300, "w": 308, "h": 87}, {"id": "n26", "name": "HashBuildSpiller", "title": "HashBuildSpiller", "st": [], "kind": "class", "panel": "E", "lines": ["exec/HashBuild.h:322", "+ HashBuildSpiller(...)   :326", "+ spill()   :337"], "x": 3916, "y": 1300, "w": 242, "h": 87}, {"id": "n27", "name": "AggregationInputSpiller", "title": "AggregationInputSpiller", "st": [], "kind": "class", "panel": "E", "lines": ["exec/GroupingSet.h:416", "+ AggregationInputSpiller(...)   :420", "+ spill()   :429   + needSort()   :436"], "x": 4184, "y": 1300, "w": 301, "h": 87}, {"id": "n28", "name": "SpillState", "title": "SpillState", "st": [], "kind": "class", "panel": "E", "lines": ["+ appendToPartition(id, rows)   Spill.cpp:145-186", "+ finishFile(id) / finish(id)   :195/:214", "- partitionWriters_ : Synchronized<map<id,", "    SpillWriter>>   :631", "- spilledPartitionIdSet_   :626", "// 文件前缀 {dir}/{prefix}-spill-{encodedId}", "    Spill.cpp:169-170"], "x": 3175, "y": 1300, "w": 381, "h": 155}, {"id": "n29", "name": "RowContainer", "title": "RowContainer", "st": [], "kind": "class", "panel": "E", "lines": ["// 聚合/哈希连接/排序的行集合   RowContainer.h:260", "+ RowContainer(keyTypes, ..., pool)   :309-318", "+ numRows() / rowSize(row)   :394/:323", "+ listRows(iter, maxRows, rows)   :653", "+ columnAt(index) / hash(...)   :729/:772", "+ eraseRows(rows) / clear()   :348/:800"], "x": 4511, "y": 1300, "w": 359, "h": 138}, {"id": "n30", "name": "SpillWriter", "title": "SpillWriter", "st": [], "kind": "class", "panel": "E", "lines": ["+ write(rows, indices) -> writeBufferSize_ 触发 flush", "    SpillFile.cpp:168-196", "+ ensureFile() 超过 targetFileSize_ 换文件   :105-116", "+ finishFile() / finish() -> SpillFiles   :226/:233", "- currentFile_ : SpillWriteFile   SpillFile.h:200", "- finishedFiles_ : SpillFiles   :201"], "x": 3175, "y": 1519, "w": 405, "h": 138}, {"id": "n31", "name": "SpillPartition", "title": "SpillPartition", "st": [], "kind": "class", "panel": "E", "lines": ["+ SpillPartition(id, files)   Spill.h:393-398", "+ addFiles(files) / files()   :400/:408", "+ numFiles() / size()   :416/:421", "+ split(numShards)   :429", "+ createOrderedReader() / createUnorderedReader()", "    :437-448"], "x": 3606, "y": 1519, "w": 381, "h": 138}, {"id": "n32", "name": "SpillFileInfo «struct»", "title": "SpillFileInfo", "st": ["struct"], "kind": "struct", "panel": "E", "lines": ["+ id : uint32_t   SpillFile.h:84", "+ type : RowTypePtr   + path : string", "+ size : uint64_t   + numSortKeys", "+ sortFlags   + compressionKind", "= SpillFiles = vector<SpillFileInfo>   :95"], "x": 3422.0, "y": 1721, "w": 330, "h": 121}], "edges": [{"id": "e0", "kind": "inh", "src": "MemoryPool «abstract»", "dst": "MemoryPoolImpl", "label": ""}, {"id": "e1", "kind": "comp", "src": "MemoryManager", "dst": "MemoryPool «abstract»", "label": "sysRoot_/spillPool_ 1..*"}, {"id": "e2", "kind": "inh", "src": "MemoryAllocator «abstract»", "dst": "MallocAllocator", "label": ""}, {"id": "e3", "kind": "inh", "src": "MemoryAllocator «abstract»", "dst": "MmapAllocator", "label": ""}, {"id": "e4", "kind": "comp", "src": "MmapAllocator", "dst": "ManagedMmapArenas", "label": "useMmapArena 时"}, {"id": "e5", "kind": "comp", "src": "ManagedMmapArenas", "dst": "MmapArena", "label": "arenas_ 1..*"}, {"id": "e6", "kind": "comp", "src": "MallocAllocator", "dst": "Cache «interface»", "label": "cache_"}, {"id": "e7", "kind": "inh", "src": "StreamArena", "dst": "HashStringAllocator", "label": ""}, {"id": "e8", "kind": "inh", "src": "MemoryArbitrator «abstract»", "dst": "NoopArbitrator", "label": ""}, {"id": "e9", "kind": "inh", "src": "MemoryArbitrator «abstract»", "dst": "SharedArbitrator", "label": ""}, {"id": "e10", "kind": "comp", "src": "SharedArbitrator", "dst": "ArbitrationParticipant", "label": "participants_ 1..*"}, {"id": "e11", "kind": "assoc", "src": "ArbitrationOperation", "dst": "ArbitrationParticipant", "label": ""}, {"id": "e12", "kind": "inh", "src": "MemoryReclaimer «memory»", "dst": "QueryCtx::MemoryReclaimer", "label": ""}, {"id": "e13", "kind": "inh", "src": "MemoryReclaimer «memory»", "dst": "Operator::MemoryReclaimer", "label": ""}, {"id": "e14", "kind": "inh", "src": "MemoryReclaimer «memory»", "dst": "Task::MemoryReclaimer", "label": ""}, {"id": "e15", "kind": "inh", "src": "MemoryReclaimer «memory»", "dst": "exec::MemoryReclaimer", "label": ""}, {"id": "e16", "kind": "assoc", "src": "QueryCtx::MemoryReclaimer", "dst": "QueryCtx", "label": ""}, {"id": "e17", "kind": "assoc", "src": "Operator::MemoryReclaimer", "dst": "Operator", "label": ""}, {"id": "e18", "kind": "assoc", "src": "Task::MemoryReclaimer", "dst": "Task", "label": ""}, {"id": "e19", "kind": "inh", "src": "SpillerBase «abstract»", "dst": "SortInputSpiller", "label": ""}, {"id": "e20", "kind": "inh", "src": "SpillerBase «abstract»", "dst": "HashBuildSpiller", "label": ""}, {"id": "e21", "kind": "inh", "src": "SpillerBase «abstract»", "dst": "AggregationInputSpiller", "label": ""}, {"id": "e22", "kind": "comp", "src": "SpillerBase «abstract»", "dst": "SpillState", "label": "state_"}, {"id": "e23", "kind": "comp", "src": "SpillState", "dst": "SpillWriter", "label": "partitionWriters_ 1..*"}, {"id": "e24", "kind": "comp", "src": "SpillWriter", "dst": "SpillFileInfo «struct»", "label": "finishedFiles_"}, {"id": "e25", "kind": "comp", "src": "SpillPartition", "dst": "SpillFileInfo «struct»", "label": "files_"}, {"id": "e26", "kind": "dep", "src": "SpillerBase «abstract»", "dst": "SpillPartition", "label": ""}, {"id": "e27", "kind": "assoc", "src": "SpillerBase «abstract»", "dst": "RowContainer", "label": "container_"}, {"id": "e28", "kind": "assoc", "src": "MemoryManager", "dst": "MemoryAllocator «abstract»", "label": ""}, {"id": "e29", "kind": "dep", "src": "MemoryPoolImpl", "dst": "MemoryArbitrator «abstract»", "label": ""}, {"id": "e30", "kind": "assoc", "src": "ArbitrationParticipant", "dst": "MemoryPool «abstract»", "label": ""}, {"id": "e31", "kind": "dep", "src": "QueryCtx", "dst": "MemoryManager", "label": ""}, {"id": "e32", "kind": "dep", "src": "MemoryPoolImpl", "dst": "MemoryReclaimer «memory»", "label": "reclaimer_"}], "title": "第8章 内存管理与溢写/仲裁 类图", "subtitle": "源码锚点：repos/velox  velox/common/memory/、velox/exec/ 的 Spill/Reclaimer/RowContainer（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

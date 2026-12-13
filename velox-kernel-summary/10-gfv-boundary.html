@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 10 章 上游基线与 GFV 增项边界 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 10 章 上游基线与 GFV 增项边界</h1>
+<p class="lead">本章讲上游基线与 GFV 增项边界：velox、velox4j、gluten 三个仓库各自的基线在哪、GFV 在每个仓库新增或修改了什么、一条 Flink 标量表达式如何从 Flink 计划跨仓库落到 velox 函数，以及哪些上游能力 GFV 没有接入。覆盖 velox 的 <code>functions/flinksql/</code>、<code>experimental/stateful/</code>、<code>connectors/</code> 增项目录与被 GFV 修改的上游文件，velox4j 的 C++ 初始化、JNI 入口、Java 计划与表达式镜像及 SerDe，以及 gluten 的 <code>gluten-flink/</code> planner 与 runtime。它是知识库的收尾章，在内核中的位置是跨仓库的边界与接线层：只写跨仓库的边界与接线，第 6 章的函数注册机制内部、第 5 章的表达式编译细节、第 7 章的执行引擎由各自章节负责。基线：velox 与 velox4j 均在分支 <code>gluten-20260829</code>，gluten 在分支 <code>main</code>（本地 = upstream/main + 1 个本地提交 − 8 个上游提交）；velox 内部锚点相对 <code>repos/velox/velox/</code>，其他仓库带 <code>gluten:</code> / <code>velox4j:</code> 前缀，git 事实给提交号前 7 位 + 命令。</p>
+
+<h2 id="s1">10.1 定位与范围</h2>
+<ul class="points">
+  <li>本章回答四个问题：三仓库各自的基线在哪、GFV 在每个仓库改了什么、一条 Flink 表达式如何跨仓库落到 velox 函数、哪些上游能力 GFV 没有接入。</li>
+  <li>范围边界：第 6 章的函数注册机制内部、第 5 章的表达式编译细节、第 7 章的执行引擎由各自章节负责，本章只写跨仓库的边界与接线。</li>
+  <li>仓库基线 velox（全部经 <code>git branch --show-current</code> / <code>git remote -v</code> 核实）：当前分支 <code>gluten-20260829</code>，origin 为 <code>github.com/sunshone/velox</code>，上游为 facebookincubator/velox（无 remote，按提交记录推断），HEAD <code>5c907ef6b</code>。</li>
+  <li>仓库基线 velox4j：当前分支 <code>gluten-20260829</code>，origin 为 <code>github.com/sunshone/velox4j</code>，上游为 <code>github.com/velox4j/velox4j</code>（<code>velox4j:README.md:3</code> 的 CI badge），HEAD <code>0eff924</code>。</li>
+  <li>仓库基线 gluten：当前分支 <code>main</code>，origin 为 <code>github.com/sunshone/gluten</code>，上游为 apache/gluten（remote 名 <code>upstream</code>），HEAD <code>2406fc926</code>。</li>
+  <li>velox 上游基线：历史中最高上游 PR 号为 #13257（<code>728a96f8e</code>，2025-05-07，<code>git log --grep='#13257'</code>）；grep 不到编号更大的上游 PR。</li>
+  <li>velox 上游同步方式：仓库内无 facebookincubator 的合并提交；合并提交的 committer 只有 GitHub / zouyunhe / ggjh-159（<code>git log --merges --format=%cn</code>），上游代码经 squash 同步提交进入（如 <code>e7cce09f8</code> "merge latest code"）。</li>
+  <li>velox 的 GFV 提交：committer date ≥ 2025-05-08 的非合并提交共 356 个，作者全部为 GFV 成员（<code>git shortlog -sn --no-merges HEAD --since=2025-05-08</code>）。</li>
+  <li>velox4j 上游基线：最后一条上游提交为 <code>aea4d0d</code>（2025-05-11，"[BOT] Bump Velox version (#193)"）；其后 GFV 作者的非合并提交共 176 个（含上游合并前的少量提交）。</li>
+  <li>gluten 基线：<code>git merge-base HEAD upstream/main</code> = <code>d3df3ae2a</code>；本地领先 1 个提交（<code>2406fc926</code>，[FLINK][VL]）、落后 8 个上游提交（<code>git rev-list --count</code>）。</li>
+  <li>分支名对应关系：velox 与 velox4j 的基线分支同名 <code>gluten-20260829</code>；gluten 侧没有同名分支，其文档要求以 <code>-b gluten-20260829</code> 克隆 bigo-sg/velox4j（<code>gluten:gluten-flink/docs/Flink.md:53</code>）。</li>
+  <li>三级引用链：gluten 用 <code>gluten:gluten-flink/velox4j-ref.txt:1</code> 钉住 velox4j 提交 <code>f0733ad8</code>；velox4j 用 <code>velox4j:src/main/cpp/velox-ref.txt:1</code> 钉住 velox 提交 <code>5c907ef6b</code>；velox4j 构建时默认拉取 bigo-sg/velox（<code>velox4j:src/main/cpp/CMakeLists.txt:78</code>）。</li>
+</ul>
+
+<h2 id="s2">10.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>所属仓库</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>functions/flinksql/</code></td><td>velox</td><td>Flink 语义标量函数实现（头文件模板 + 两个 .cpp）</td><td><code>functions/flinksql/ArithmeticFunctions.h:154</code>、<code>functions/flinksql/StringFunctions.h:195</code></td></tr>
+    <tr><td><code>functions/flinksql/registration/</code></td><td>velox</td><td>函数族注册入口，按族拆文件</td><td><code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code></td></tr>
+    <tr><td><code>functions/flinksql/tests/</code></td><td>velox</td><td>单测，统一注册入口</td><td><code>functions/flinksql/tests/FlinkFunctionBaseTest.h:29</code></td></tr>
+    <tr><td><code>functions/Registerer.h</code></td><td>velox（上游）</td><td>简单函数注册模板</td><td><code>functions/Registerer.h:44</code></td></tr>
+    <tr><td><code>expression/VectorFunction.h</code></td><td>velox（上游）</td><td>向量函数注册表与有状态向量函数注册</td><td><code>expression/VectorFunction.h:270</code></td></tr>
+    <tr><td><code>expression/SimpleFunctionRegistry.h</code></td><td>velox（上游）</td><td>简单函数注册表</td><td><code>expression/SimpleFunctionRegistry.h:175</code></td></tr>
+    <tr><td><code>expression/ExprCompiler.cpp</code></td><td>velox（上游）</td><td>编译期按名称解析函数</td><td><code>expression/ExprCompiler.cpp:416</code></td></tr>
+    <tr><td><code>experimental/stateful/</code></td><td>velox（GFV 新增目录）</td><td>流式状态执行：算子、计划节点、任务、状态后端、窗口、Join</td><td><code>experimental/stateful/StatefulOperator.h:40</code>、<code>experimental/stateful/StatefulPlanNode.h:23</code></td></tr>
+    <tr><td><code>experimental/stateful/udf/</code></td><td>velox（GFV 新增）</td><td>早期 GFV 专用 UDF 命名空间</td><td><code>experimental/stateful/udf/Register.cpp:25</code></td></tr>
+    <tr><td><code>connectors/{kafka,pulsar,print,from_elements,nexmark}</code></td><td>velox（GFV 新增）</td><td>流式连接器与测试源/汇</td><td><code>connectors/CMakeLists.txt:19</code></td></tr>
+    <tr><td><code>functions/sparksql/registration/RegisterDatetime.cpp</code></td><td>velox（上游文件被 GFV 修改）</td><td>在 sparksql 命名空间追加 <code>current_timestamp</code></td><td><code>functions/sparksql/registration/RegisterDatetime.cpp:98</code></td></tr>
+    <tr><td><code>src/main/cpp/main/velox4j/init/Init.cc</code></td><td>velox4j</td><td>进程初始化、命名空间注册、SerDe 注册、连接器注册</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224</code></td></tr>
+    <tr><td><code>src/main/cpp/main/velox4j/jni/JniWrapper.cc</code></td><td>velox4j</td><td>JNI 入口：JSON 反序列化为 velox 计划并创建执行器</td><td><code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:117</code></td></tr>
+    <tr><td><code>src/main/java/.../plan/</code>、<code>.../expression/</code></td><td>velox4j</td><td>velox 计划节点与表达式的 Java 镜像（可 JSON 序列化）</td><td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/StatefulPlanNode.java:26</code></td></tr>
+    <tr><td><code>src/main/java/.../serde/Serde.java</code></td><td>velox4j</td><td>Java ↔ JSON 序列化器</td><td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serde/Serde.java:71</code></td></tr>
+    <tr><td><code>gluten-flink/planner/.../rexnode/</code></td><td>gluten</td><td>RexNode → velox4j TypedExpr 的转换</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:169</code></td></tr>
+    <tr><td><code>gluten-flink/planner/.../rexnode/functions/</code></td><td>gluten</td><td>RexCall 转换器与工厂表</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:207</code></td></tr>
+    <tr><td><code>gluten-flink/planner/.../exec/stream/StreamExecCalc.java</code></td><td>gluten</td><td>Calc 节点：把 Filter/Project 包成 velox 计划</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:117</code></td></tr>
+    <tr><td><code>gluten-flink/runtime/.../operators/GlutenOneInputOperator.java</code></td><td>gluten</td><td>运行时算子：组装 Query、驱动 velox 迭代器</td><td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:53</code></td></tr>
+    <tr><td><code>gluten-flink/runtime/.../util/LogicalTypeConverter.java</code></td><td>gluten</td><td>Flink <code>LogicalType</code> → velox4j <code>Type</code></td><td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:133</code></td></tr>
+    <tr><td><code>gluten-flink/runtime/.../taskexecutor/TaskManagerRunner.java</code></td><td>gluten</td><td>覆盖 Flink 同名类，注入 velox4j 初始化</td><td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/flink/runtime/taskexecutor/TaskManagerRunner.java:511</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">10.3 核心概念</h2>
+<dl class="terms">
+  <dt>fork 基线</dt><dd>GFV 三仓库都是上游的 fork；velox 的上游基线停在 2025-05-07（#13257），velox4j 停在 2025-05-11（#193），gluten 与 apache/gluten main 持续同步。</dd>
+  <dt>增项</dt><dd>GFV 仓库相对上游新增或修改的文件；本章用 git 作者集 + <code>--diff-filter=A</code> 区分“新增文件”与“修改既有文件”。</dd>
+  <dt>flinksql 命名空间</dt><dd><code>facebook::velox::functions::flinksql</code>，以空 prefix 注册、覆盖同名同签名的 sparksql 条目（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>）。</dd>
+  <dt>注册覆盖</dt><dd><code>registerFunction</code> 模板默认 <code>overwrite = true</code>（<code>functions/Registerer.h:46</code>），同名同签名后注册者替换先注册者。</dd>
+  <dt>FLINK preset</dt><dd>velox4j 的初始化预设之一（<code>velox4j:src/main/cpp/main/velox4j/init/Config.h:23</code>），当前实现为 sparksql 基线 + flinksql 覆盖（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>）。</dd>
+  <dt>RexCall 转换器</dt><dd>gluten-flink 中把一个 Flink RexCall 翻译成 velox4j <code>CallTypedExpr</code> 的策略对象（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverter.java:26</code>）。</dd>
+  <dt>TypedExpr JSON 桥接</dt><dd>gluten 在 Java 侧构造 velox4j 表达式/计划对象，经 Jackson 序列化，velox4j C++ 侧用 <code>ISerializable::deserialize</code> 还原（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code>）。</dd>
+  <dt>RecordClock</dt><dd>flinksql 时间函数共享的每线程记录级时钟（<code>functions/flinksql/RecordClock.h:38</code>）。</dd>
+  <dt>三级引用链</dt><dd>gluten → velox4j → velox 的提交钉子，见 10.1。</dd>
+</dl>
+
+<h2 id="s4">10.4 关键类详解</h2>
+<h3>RegistrationFunctions（velox，注册总入口）</h3>
+<p>职责：以 <code>flinksql::registerFunctions(prefix)</code> 一次注册全部七个函数族（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>）。</p>
+<ul class="points">
+  <li>接口：<code>registerFunctions</code> 与七个 <code>register&lt;族&gt;Functions</code>，均带 <code>prefix</code> 参数，默认空串（<code>functions/flinksql/registration/RegistrationFunctions.h:23</code>）。</li>
+  <li>不变量：注释声明“进程内幂等，同名注册被替换”（<code>functions/flinksql/registration/RegistrationFunctions.h:21</code>）；实际幂等性来自注册模板的 <code>overwrite = true</code>（<code>functions/Registerer.h:46</code>）。</li>
+  <li>CMake 接线：<code>functions/CMakeLists.txt:33</code> 在 <code>VELOX_ENABLE_FLINK_FUNCTIONS</code> 下 <code>add_subdirectory(flinksql)</code>；该选项默认 ON。</li>
+  <li>实现库 <code>velox_functions_flink_impl</code> 只编译 StringFunctions.cpp 与 DateTimeFunctions.cpp（<code>functions/flinksql/CMakeLists.txt:15</code>），其余函数族全部为头文件模板。</li>
+  <li>注册库 <code>velox_functions_flink</code> 编译 8 个 .cpp（7 个函数族注册 + 1 个总入口，<code>functions/flinksql/registration/CMakeLists.txt:15</code>），并链接 <code>velox_functions_prestosql_impl</code>（<code>functions/flinksql/registration/CMakeLists.txt:31</code>）。</li>
+  <li>合计 53 个不同函数名（对 7 个注册 .cpp 做 <code>grep -o 'prefix + "…"'</code> 去重）。</li>
+</ul>
+<table class="grid">
+  <thead><tr><th>函数族</th><th>注册文件</th><th>注册的函数名（prefix +）</th><th>条目数</th></tr></thead>
+  <tbody>
+    <tr><td>Arithmetic</td><td><code>functions/flinksql/registration/ArithmeticFunctionsRegistration.cpp:50</code></td><td><code>abs</code>、<code>negate</code>、<code>floor</code>、<code>ceil</code>、<code>ceiling</code>、<code>round</code></td><td>6</td></tr>
+    <tr><td>Conditional</td><td><code>functions/flinksql/registration/ConditionalFunctionsRegistration.cpp:26</code></td><td><code>ifnull</code></td><td>1</td></tr>
+    <tr><td>Hash</td><td><code>functions/flinksql/registration/HashFunctionsRegistration.cpp:24</code></td><td><code>md5</code>、<code>sha1</code>、<code>sha2</code>、<code>sha224</code>、<code>sha256</code>、<code>sha384</code>、<code>sha512</code></td><td>7</td></tr>
+    <tr><td>Json</td><td><code>functions/flinksql/registration/JsonFunctionsRegistration.cpp:23</code></td><td><code>json_value</code></td><td>1</td></tr>
+    <tr><td>Logical</td><td><code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:39</code></td><td><code>not</code>、<code>is_true</code>、<code>is_false</code>、<code>is_not_true</code>、<code>is_not_false</code></td><td>5</td></tr>
+    <tr><td>String</td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:35</code></td><td><code>regexp_extract</code>、<code>trim</code>/<code>ltrim</code>/<code>rtrim</code>（含 <code>*_runtime</code> 变体）、<code>lpad</code>、<code>rpad</code>、<code>replace</code>、<code>right</code>、<code>from_base64</code>、<code>like</code></td><td>13</td></tr>
+    <tr><td>Temporal</td><td><code>functions/flinksql/registration/TemporalFunctionsRegistration.cpp:28</code></td><td><code>from_unixtime</code>、<code>unix_timestamp</code>、<code>plus</code>/<code>minus</code>/<code>multiply</code>、<code>interval_*</code> 比较、<code>current_date</code>/<code>current_time</code>/<code>current_timestamp</code>/<code>now</code>/<code>localtimestamp</code>/<code>localtime</code>、<code>to_date</code>、<code>to_timestamp</code>、<code>to_timestamp_ltz</code></td><td>20</td></tr>
+  </tbody>
+</table>
+<h3>registerFunction 模板与 SimpleFunctionRegistry（velox，上游）</h3>
+<p>职责：把 <code>Func::udf&lt;VectorExec&gt;</code> 包装成 <code>core::UDFHolder</code> 并注册为简单函数（<code>functions/Registerer.h:44</code>）。</p>
+<ul class="points">
+  <li>不变量：第三个模板参数 <code>overwrite</code> 默认 true（<code>functions/Registerer.h:46</code>）；flinksql 所有 <code>registerFunction</code> 调用都未显式传 overwrite，故全部走覆盖语义。</li>
+  <li>注册表：<code>SimpleFunctionRegistry::registerFunction</code> 把别名、约束与工厂写入 <code>registeredFunctions_</code>（<code>expression/SimpleFunctionRegistry.h:73</code>）；解析入口 <code>resolveFunction(name, argTypes)</code>（<code>expression/SimpleFunctionRegistry.h:153</code>）。</li>
+  <li>进程单例：<code>simpleFunctions()</code> / <code>mutableSimpleFunctions()</code>（<code>expression/SimpleFunctionRegistry.h:178</code>）；<code>registerSimpleFunction</code> 固定走可变单例（<code>expression/SimpleFunctionRegistry.h:190</code>）。</li>
+</ul>
+<h3>registerStatefulVectorFunction 与 VectorFunctionMap（velox，上游）</h3>
+<p>职责：注册按表达式参数类型创建实例的向量函数（<code>expression/VectorFunction.h:270</code>）。</p>
+<ul class="points">
+  <li>数据结构：<code>VectorFunctionEntry{signatures, factory, metadata}</code> 存于 <code>VectorFunctionMap</code>（<code>expression/VectorFunction.h:237</code>）；全局表为 <code>vectorFunctionFactories()</code>（<code>expression/VectorFunction.h:247</code>）。</li>
+  <li>不变量：<code>overwrite = true</code> 时同名条目被整体替换（<code>expression/VectorFunction.cpp:157</code>）。</li>
+  <li>flinksql 用途：<code>regexp_extract</code>、<code>replace</code>、<code>like</code> 三个函数走此路径（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code>）；注释说明“向量函数优先于同签名的简单函数”（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:68</code>）。</li>
+</ul>
+<h3>ExprCompiler 的函数解析顺序（velox，上游）</h3>
+<p>位置：<code>compileRewrittenExpression</code>（<code>expression/ExprCompiler.cpp:369</code>）处理 <code>CallTypedExpr</code>（<code>expression/ExprCompiler.cpp:416</code>）。</p>
+<ul class="points">
+  <li>顺序：special form → 向量函数 <code>getVectorFunctionWithMetadata</code>（<code>expression/ExprCompiler.cpp:421</code>）→ 简单函数 <code>simpleFunctions().resolveFunction</code>（<code>expression/ExprCompiler.cpp:435</code>）。</li>
+  <li>不变量：简单函数路径校验计划给出的返回类型与注册表返回类型等价（<code>expression/ExprCompiler.cpp:436</code>）。</li>
+  <li>类型侧解析：<code>functions::resolveFunction</code> 先查简单函数再查向量函数（<code>functions/FunctionRegistry.cpp:119</code>），与编译期顺序不同。</li>
+</ul>
+<h3>RecordClock（velox，GFV）</h3>
+<p>职责：为 CURRENT_TIMESTAMP / NOW / LOCALTIMESTAMP / LOCALTIME 提供同一记录内一致的瞬时值（<code>functions/flinksql/RecordClock.h:38</code>）。</p>
+<ul class="points">
+  <li>接口：<code>refresh()</code> 钉住当前线程时钟、<code>current()</code> 读取、<code>reset()</code> 仅供测试（<code>functions/flinksql/RecordClock.h:50</code>）。</li>
+  <li>不变量：状态为 thread_local（<code>functions/flinksql/RecordClock.h:71</code>）；未钉住的线程退化为每次调用取 <code>Timestamp::now()</code>。</li>
+  <li>刷新点：<code>StatefulOperator::pushOutput</code> 在每条记录离开算子前刷新（<code>experimental/stateful/StatefulOperator.cpp:143</code>）。</li>
+</ul>
+<h3>initForFlink（velox4j，C++ 初始化）</h3>
+<p>职责：FLINK preset 的进程初始化入口（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224</code>）。</p>
+<ul class="points">
+  <li>实现：先调用 <code>initForSpark()</code>，再调用 <code>functions::flinksql::registerFunctions()</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>）。</li>
+  <li><code>initForSpark</code> 注册的基线：sparksql 标量（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:189</code>）、prestosql 聚合与窗口（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:191</code>）、sparksql 聚合与窗口、stateful UDF（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:200</code>）。</li>
+  <li>SerDe 注册：<code>core::PlanNode</code>、<code>StatefulPlanNode</code>、<code>KeyedStateBackendParameters</code>、<code>ITypedExpr</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code>），随后注册向量 serde 覆盖（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:221</code>）。</li>
+  <li>不变量：源码注释明确 flinksql 尚不完整，Flink 仍依赖 sparksql 注册作基线（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:225</code>）。</li>
+</ul>
+<h3>CallTypedExpr / TypedExpr（velox4j，Java 镜像）</h3>
+<p>职责：对应 velox <code>core::CallTypedExpr</code>，承载函数名、返回类型与输入（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/expression/CallTypedExpr.java:27</code>）。</p>
+<ul class="points">
+  <li>基类：<code>TypedExpr extends ISerializable</code>，持有 <code>returnType</code> 与 <code>inputs</code>（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/expression/TypedExpr.java:27</code>）。</li>
+  <li>不变量：JSON 字段名为 <code>type</code>、<code>inputs</code>、<code>functionName</code>，与 velox C++ SerDe 字段一一对应。</li>
+</ul>
+<h3>StatefulPlanNode / PlanNode（velox4j，计划镜像）</h3>
+<p>职责：把一段 velox 计划包装为可被 Flink 算子驱动的有状态计划（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/StatefulPlanNode.java:26</code>）。</p>
+<ul class="points">
+  <li>成员：<code>node</code> 为被包装的子计划，<code>targets</code> 为下游 <code>StatefulPlanNode</code> 列表（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/StatefulPlanNode.java:27</code>）。</li>
+  <li>基类：<code>PlanNode extends ISerializable</code>，抽象方法 <code>getSources()</code>（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/PlanNode.java:41</code>）。</li>
+</ul>
+<h3>Serde / ISerializableRegistry（velox4j，序列化）</h3>
+<p>职责：Java 对象 ↔ JSON；<code>toJson</code> 与 <code>fromJson</code> 基于 Jackson（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serde/Serde.java:71</code>）。</p>
+<ul class="points">
+  <li>注册：<code>ISerializableRegistry.registerAll()</code> 先注册基类 <code>ISerializable</code>，再依次注册类型、表达式、连接器、过滤器、计划节点、窗口、配置、求值与查询（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:104</code>）。</li>
+  <li>不变量：注册表以 <code>name</code> 字段区分子类，每个工厂再指定自己的键（如 Type 用 <code>type</code>）并按名登记 Java 类（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:117</code>）；C++ 侧按同一名字反序列化。</li>
+</ul>
+<h3>JniWrapper::createQueryExecutor（velox4j，C++ 入口）</h3>
+<p>职责：解析 JSON、反序列化 <code>Query</code>、按模式创建执行器（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:117</code>）。</p>
+<ul class="points">
+  <li>不变量：有状态模式创建 <code>StatefulQueryExecutor</code>（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:129</code>），否则创建 <code>QueryExecutor</code>。</li>
+  <li><code>Query</code> 持有 <code>core::PlanNode</code> 并继承 <code>ISerializable</code>（<code>velox4j:src/main/cpp/main/velox4j/query/Query.h:24</code>）。</li>
+</ul>
+<h3>RexNodeConverter（gluten-flink）</h3>
+<p>职责：把 RexLiteral / RexCall / RexInputRef / RexFieldAccess 翻译为 velox4j TypedExpr（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:169</code>）。</p>
+<ul class="points">
+  <li>关键成员：<code>toType(RelDataType)</code> 做类型镜像（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:210</code>）。</li>
+  <li>不变量：RexCall 一律经 <code>RexCallConverterFactory.getConverter</code> 选转换器（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>）；恒等 CAST 直接透传。</li>
+</ul>
+<h3>RexCallConverterFactory（gluten-flink）</h3>
+<p>职责：Flink 算子名 → 候选转换器列表的静态表，共 68 个 <code>Map.entry</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:39</code>）。</p>
+<ul class="points">
+  <li>选择规则：逐个 <code>isSuitable</code>，恰好一个合适才通过；0 个或 ≥2 个都抛异常（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:207</code>）。</li>
+  <li>直接名称映射样例：REPLACE→<code>replace</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code>）、NOT→<code>not</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:154</code>）。</li>
+</ul>
+<h3>BaseRexCallConverter / DefaultRexCallConverter（gluten-flink）</h3>
+<p>职责：转换器基类，提供参数转换、结果类型与默认 <code>isSuitable</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:37</code>）。</p>
+<ul class="points">
+  <li>默认实现：把参数与结果类型装配成 <code>CallTypedExpr(resultType, params, functionName)</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>）。</li>
+  <li>不变量：函数名即 velox 注册名，gluten 不做名称改写；语义差异由 velox 侧 flinksql 同名覆盖解决。</li>
+</ul>
+<h3>LogicalTypeConverter（gluten-flink）</h3>
+<p>职责：Flink <code>LogicalType</code> 精确类 → velox4j <code>Type</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:133</code>）。</p>
+<ul class="points">
+  <li>结构：按 <code>Class&lt;?&gt;</code> 精确匹配的静态表（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:52</code>）。</li>
+  <li>不变量：表外类型直接抛 "Unsupported logical type"。</li>
+</ul>
+<h3>StreamExecCalc（gluten-flink）</h3>
+<p>职责：替换 Flink Calc 的物理节点，生成 velox Filter + Project（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:117</code>）。</p>
+<ul class="points">
+  <li>步骤：输入类型经 <code>LogicalTypeConverter.toVLType</code> 转换（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:126</code>）；条件变 <code>FilterNode</code>、投影变 <code>ProjectNode</code>，输入占位为 <code>EmptyNode</code>。</li>
+  <li>接线：Project 被包进 <code>StatefulPlanNode</code> 交给 <code>GlutenOneInputOperator</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:149</code>）。</li>
+</ul>
+<h3>GlutenOneInputOperator（gluten-flink）</h3>
+<p>职责：单输入流算子，持有 velox 计划并在运行时创建 velox 查询（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:53</code>）。</p>
+<ul class="points">
+  <li>组装：以 <code>mockInput</code> 替代 <code>EmptyNode</code> 后构造 <code>Query(plan, VeloxQueryConfig, VeloxConnectorConfig)</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:143</code>）。</li>
+  <li>执行：<code>session.queryOps().execute(query)</code> 得到 <code>SerialTask</code>，再绑定回调目标与外部流 split（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:147</code>）。</li>
+</ul>
+<h3>StatefulOperator / StatefulPlanner / StatefulTask（velox，experimental/stateful，GFV 增项）</h3>
+<p>职责：<code>StatefulOperator</code> 是流式状态算子的基类，内部包装一个 velox <code>exec::Operator</code>，并持有下游算子列表 <code>targets_</code>（<code>experimental/stateful/StatefulOperator.h:40</code>、<code>experimental/stateful/StatefulOperator.h:178</code>、<code>experimental/stateful/StatefulOperator.h:179</code>）。</p>
+<ul class="points">
+  <li>生命周期接口（均为虚函数）：<code>initialize()</code>、<code>isFinished()</code>、<code>addInput(StreamElementPtr)</code>、<code>advance()</code>、<code>close()</code>、<code>finish()</code>（<code>experimental/stateful/StatefulOperator.h:51</code>、<code>experimental/stateful/StatefulOperator.h:53</code>、<code>experimental/stateful/StatefulOperator.h:59</code>、<code>experimental/stateful/StatefulOperator.h:66</code>、<code>experimental/stateful/StatefulOperator.h:72</code>、<code>experimental/stateful/StatefulOperator.h:74</code>）。</li>
+  <li>水印与检查点接口：<code>processWatermark(timestamp, index)</code>、<code>processWatermarkStatus(idle, index)</code>；<code>snapshotState</code>、<code>restoreState</code>、<code>notifyCheckpointComplete</code>、<code>notifyCheckpointAborted</code>（<code>experimental/stateful/StatefulOperator.h:76</code>、<code>experimental/stateful/StatefulOperator.h:80</code>、<code>experimental/stateful/StatefulOperator.h:100</code>、<code>experimental/stateful/StatefulOperator.h:102</code>、<code>experimental/stateful/StatefulOperator.h:104</code>、<code>experimental/stateful/StatefulOperator.h:106</code>）。</li>
+  <li>输出：<code>pushOutput</code> 在每条记录离开算子前刷新 <code>RecordClock</code>（<code>experimental/stateful/StatefulOperator.cpp:134</code>、<code>experimental/stateful/StatefulOperator.cpp:143</code>）。</li>
+  <li>派生算子共 13 个，直接继承 <code>StatefulOperator</code>：<code>StatefulCalcOperator</code>（<code>experimental/stateful/StatefulCalcOperator.h:39</code>）、<code>StatefulSourceOperator</code>（<code>experimental/stateful/StatefulSourceOperator.h:27</code>）、<code>StatefulSinkOperator</code>（<code>experimental/stateful/StatefulSinkOperator.h:30</code>）、<code>StreamKeyedOperator</code>（<code>experimental/stateful/StreamKeyedOperator.h:26</code>）、<code>StreamPartition</code>（<code>experimental/stateful/StreamPartition.h:24</code>）、<code>StreamRecordTimestampInserter</code>（<code>experimental/stateful/StreamRecordTimestampInserter.h:30</code>）、<code>WatermarkAssigner</code>（<code>experimental/stateful/WatermarkAssigner.h:33</code>）、<code>WatermarkSource</code>（<code>experimental/stateful/WatermarkSource.h:31</code>）、<code>StreamJoin</code>（<code>experimental/stateful/StreamJoin.h:27</code>）、<code>WindowJoin</code>（<code>experimental/stateful/WindowJoin.h:31</code>）、<code>WindowAggregator</code>（<code>experimental/stateful/WindowAggregator.h:35</code>）、<code>LocalWindowAggregator</code>（<code>experimental/stateful/LocalWindowAggregator.h:29</code>）、<code>GroupWindowAggregator</code>（<code>experimental/stateful/GroupWindowAggregator.h:34</code>）。</li>
+  <li>创建方式：<code>StatefulPlanner</code> 按计划节点类型生成 velox 算子并包装为 <code>StatefulOperator</code>，下游算子由 <code>planNode.targets()</code> 递归转换得到（<code>experimental/stateful/StatefulPlanner.cpp:506</code>、<code>experimental/stateful/StatefulPlanner.cpp:197</code>）。</li>
+  <li>运行载体：<code>StatefulTask</code> 继承 <code>exec::Task</code>，以 <code>operatorChain_</code> 持有算子链；velox4j 的 <code>StatefulQueryExecutor</code> 调用 <code>StatefulTask::create</code> 创建它（<code>experimental/stateful/StatefulTask.h:33</code>、<code>experimental/stateful/StatefulTask.h:117</code>、<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:61</code>）。</li>
+</ul>
+
+<h2 id="s5">10.5 关键流程</h2>
+<h3>一个 Flink 标量表达式从 Flink 计划到 velox 函数</h3>
+<figure class="diagram" id="fig-flow-ch10">
+<div class="frame">
+<!--DIAGRAM:flow-ch10-->
+<svg class="diagram-svg" id="svg-flow-ch10" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 363 681" width="363" height="681" role="img" aria-label="svg-flow-ch10"><defs><marker id="svg-flow-ch10-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch10-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch10-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch10-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch10 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch10 .s{font-size:11px;fill:#64748b}#svg-flow-ch10 .b{font-size:14px;font-weight:600}#svg-flow-ch10 .h{font-size:12.5px;font-weight:600}#svg-flow-ch10 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="363" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch10-arrow)" stroke-linejoin="round"/><rect x="176.0" y="29.0" width="168.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="198.2" y="50.5"><tspan x="198.2" class="t">替换 Calc 物理节点</tspan></text><rect x="198.5" y="114.0" width="123.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="214.9" y="136.5"><tspan x="214.9" class="t">镜像输入行类型</tspan></text><rect x="192.5" y="200.0" width="135.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="222.5"><tspan x="208.5" class="t">选转换器翻译参数</tspan></text><rect x="186.0" y="286.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="308.5"><tspan x="202.1" class="t">包装有状态计划节点</tspan></text><rect x="179.5" y="372.0" width="161.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="394.5"><tspan x="195.6" class="t">运行时组装并提交查询</tspan></text><rect x="186.0" y="458.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="480.5"><tspan x="202.1" class="t">反序列化还原计划树</tspan></text><rect x="186.0" y="544.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="566.5"><tspan x="202.1" class="t">编译期按名解析函数</tspan></text><rect x="173.5" y="631.0" width="173.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="652.5"><tspan x="195.6" class="t">命中 flinksql 实现</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch10.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch10-->
+</div>
+<figcaption><b>图 10-1</b> 一个 Flink 标量表达式从 Flink 计划到 velox 函数</figcaption>
+</figure>
+<ol class="steps">
+  <li>Flink 优化后的 Calc 节点被替换为 <code>StreamExecCalc</code>，其 <code>translateToPlanInternal</code> 读取输入/输出 <code>RowType</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code>）。</li>
+  <li><code>LogicalTypeConverter.toVLType</code> 把 Flink RowType 镜像为 velox4j RowType，并以字段名构造 <code>RexConversionContext</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:128</code>）。</li>
+  <li><code>RexNodeConverter.toTypedExpr</code> 对每个 RexCall 调用 <code>RexCallConverterFactory.getConverter</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>）。</li>
+  <li>工厂按 Flink 算子名查表，筛出唯一合适的转换器（如 REPLACE → <code>DefaultRexCallConverter("replace")</code>）（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code>）。</li>
+  <li>转换器递归翻译参数并产出 <code>CallTypedExpr(type, inputs, "replace")</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>）。</li>
+  <li>表达式装入 <code>ProjectNode</code> / <code>FilterNode</code>，再包进 <code>StatefulPlanNode</code> 并交给 <code>GlutenOneInputOperator</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:149</code>）。</li>
+  <li>运行时 <code>open()</code> 后组装 <code>Query</code> 并经 JNI <code>createQueryExecutor</code> 提交 JSON（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:147</code>）。</li>
+  <li>C++ 侧 <code>ISerializable::deserialize&lt;Query&gt;</code> 还原出 velox <code>core::PlanNode</code> 树，其中函数调用已是 <code>core::CallTypedExpr</code>（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code>）。</li>
+  <li>velox 算子构造表达式集时，<code>ExprCompiler</code> 以函数名依次查 special form、向量函数表、简单函数表（<code>expression/ExprCompiler.cpp:421</code>、<code>expression/ExprCompiler.cpp:435</code>）。</li>
+  <li>函数名的来源：进程启动时 FLINK preset 先注册 sparksql 基线，再以 flinksql 同名覆盖（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>），故解析到的是 flinksql 实现。</li>
+  <li>对 <code>regexp_extract</code> / <code>replace</code> / <code>like</code>，flinksql 以向量函数注册，命中向量函数表并优先于简单函数（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code>）。</li>
+  <li>Flink TaskManager 启动时把 preset 设为 FLINK 并初始化 velox4j（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/flink/runtime/taskexecutor/TaskManagerRunner.java:511</code>）。</li>
+</ol>
+
+<h2 id="s6">10.6 配置项与开关</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>velox4j.init.preset</code></td><td>SPARK</td><td>选择初始化预设；GFV 在 TaskManager 中设为 FLINK</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:50</code></td></tr>
+    <tr><td><code>velox4j.init.preset</code>（Java 键名）</td><td>—</td><td>Java 侧常量 <code>Preset.KEY</code>，FLINK 值为 "FLINK"</td><td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/config/Preset.java:20</code></td></tr>
+    <tr><td><code>velox4j.memory-manager.fail-on-leak</code></td><td>true</td><td>内存泄漏时失败</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:55</code></td></tr>
+    <tr><td><code>adjust_timestamp_to_session_timezone</code></td><td>velox 默认 false；GFV 固定 "true"</td><td>时间戳按会话时区调整</td><td><code>core/QueryConfig.h:737</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:44</code></td></tr>
+    <tr><td><code>session_timezone</code></td><td>无默认；GFV 取 Flink <code>LOCAL_TIME_ZONE</code>，"default" 时取 JVM 时区</td><td>会话时区</td><td><code>core/QueryConfig.h:41</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:51</code></td></tr>
+    <tr><td><code>streaming_aggregation_min_output_batch_rows</code></td><td>velox 默认 0；GFV 固定 1</td><td>流聚合最小输出批行数</td><td><code>core/QueryConfig.h:1028</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:55</code></td></tr>
+    <tr><td>连接器公共配置 <code>task_index</code> / <code>parallelism</code> / <code>query_uuid</code></td><td>运行时计算</td><td>为 7 个 GFV 连接器注入任务信息</td><td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxConnectorConfig.java:45</code></td></tr>
+    <tr><td>CMake <code>VELOX_ENABLE_FLINK_FUNCTIONS</code></td><td>ON</td><td>是否编译 <code>functions/flinksql</code></td><td><code>repos/velox/CMakeLists.txt:137</code>（顶层文件，锚点工具不可解析）</td></tr>
+    <tr><td>CMake <code>VELOX_ENABLE_KAFKA_CONNECTOR</code> / <code>VELOX_ENABLE_PULSAR_CONNECTOR</code></td><td>ON / ON</td><td>是否编译 GFV 新增连接器</td><td><code>repos/velox/CMakeLists.txt:131</code>（顶层文件）</td></tr>
+  </tbody>
+</table>
+<p>说明：gluten-flink 未定义 Flink <code>ConfigOption</code> 形式的 GFV 专用开关（在 planner/runtime/loader 的 main 源码中 grep <code>ConfigOptions.key</code> 无结果）。</p>
+
+<h2 id="s7">10.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>2 类型系统</strong>：gluten <code>LogicalTypeConverter</code> 输出 velox4j Type；velox4j Java Type 镜像 velox Type（方向：本章 → 2）。</li>
+  <li><strong>4 Plan 表示与接入</strong>：velox4j <code>PlanNode</code> 镜像与 SerDe；GFV 新增 <code>experimental/stateful</code> 计划节点（方向：本章 → 4）。</li>
+  <li><strong>5 表达式编译与求值</strong>：gluten 产出 <code>CallTypedExpr</code>；velox <code>ExprCompiler</code> 按名称解析（方向：本章 → 5）。</li>
+  <li><strong>6 函数库与注册机制</strong>：flinksql 命名空间复用 <code>registerFunction</code> / <code>registerStatefulVectorFunction</code>（方向：6 → 本章）。</li>
+  <li><strong>7 执行引擎</strong>：GFV 以 <code>StatefulTask</code> / <code>StatefulQueryExecutor</code> 驱动 velox 计划（方向：本章 → 7）。</li>
+  <li><strong>8 内存管理与溢写</strong>：velox4j <code>MemoryManager</code> 与 JNI 内存池接线（方向：8 → 本章）。</li>
+  <li><strong>9 连接器与序列化</strong>：GFV 新增 kafka/pulsar/print/from_elements/nexmark 连接器；向量 serde 覆盖（方向：9 → 本章）。</li>
+</ul>
+
+<h2 id="s8">10.8 GFV 关注点</h2>
+<h3>增项边界清单（velox）</h3>
+<ul class="points">
+  <li>统计口径：GFV 作者的非合并提交 356 个，新增文件 326 个，被修改的既有文件 126 个（<code>git log --author=&lt;GFV 作者集&gt; --diff-filter=A</code> 与 <code>comm</code> 求差）。</li>
+  <li>标记统计：<code>[FLINK]</code> 标记提交 38 条（含合并，<code>git log --grep='\[FLINK\]'</code>）；大小写不敏感 <code>flink</code> 66 条；触及 <code>functions/flinksql</code> 目录的提交 25 条。</li>
+  <li>类别 A：functions/flinksql 命名空间——全新增目录，42 个新文件，另修改 4 个已在该目录内的文件；锚点见 10.4。</li>
+  <li>类别 B：experimental/stateful 流式状态执行——全新增目录，163 个新文件；库目标 <code>velox_stateful_exec</code>（<code>experimental/stateful/CMakeLists.txt:22</code>），由 <code>CMakeLists.txt:31</code> 引入。</li>
+  <li>类别 C：流式连接器——kafka（<code>a04c8f364</code>）、pulsar（<code>aee30c0aa</code>）、print 与 from_elements（<code>53ba23459</code>）、nexmark（<code>6b195a17a</code>）均为新增；接线见 <code>connectors/CMakeLists.txt:32</code>。</li>
+  <li>类别 D：对上游既有执行引擎文件的修改——<code>exec/Operator.h</code>、<code>exec/Task.h</code>（<code>5e7546f91</code> 把 Task 析构改为虚）、<code>exec/Driver.cpp</code>（<code>10c7b5373</code>）、<code>exec/TableScan.h</code>、<code>exec/TableWriter.h</code>、<code>exec/StreamingAggregation.cpp</code>、<code>core/PlanNode.h</code>（<code>c21cf961f</code>）。</li>
+  <li>类别 E：对上游函数库既有文件的修改——<code>functions/sparksql/registration/RegisterDatetime.cpp:98</code> 追加 <code>current_timestamp</code>（<code>5849c0e26</code>）；另有 sparksql 17 个、prestosql 3 个测试相关文件被改动，其中 <code>e4fbbfa26</code> 仅禁用失败用例。</li>
+  <li>类别 F：文件格式与杂项——dwrf 5 个、parquet 4 个、<code>type/Variant.cpp</code>、<code>vector/BaseVector.cpp</code>、<code>vector/FlatVector-inl.h</code>、<code>external/tzdb</code> 各有改动；CMake 依赖模块新增 cppkafka、pulsarclient。</li>
+  <li>类别 G：早期 GFV UDF 命名空间——<code>experimental/stateful/udf/Register.cpp:25</code> 注册 <code>count_char</code>、<code>extract</code>、<code>split_index</code>（<code>fa1452510</code>）。</li>
+</ul>
+<h3>增项边界清单（velox4j）</h3>
+<ul class="points">
+  <li>新增 Java 计划节点（节选）：<code>StatefulPlanNode</code>、<code>EmptyNode</code>、<code>WatermarkAssignerNode</code>、<code>LocalPartitionNode</code>、<code>StreamJoinNode</code>、<code>WindowJoinNode</code>、<code>GroupAggregationNode</code>、<code>RowNumberNode</code>、<code>TopNNode</code>（<code>git log --diff-filter=A</code> 结果）。</li>
+  <li>新增 Java 连接器句柄：Kafka/Pulsar/Print/Nexmark/Fuzzer/Vector 的 TableHandle 与 Split。</li>
+  <li>新增 C++ 模块：<code>StatefulQueryExecutor</code>（<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:242</code>）、<code>FlinkJniCaller</code>（<code>velox4j:src/main/cpp/main/velox4j/jni/FlinkJniCaller.h:25</code>）、<code>PrestoFrame</code> serde。</li>
+  <li>修改的上游文件：<code>Init.cc</code>（新增 FLINK preset 与 stateful SerDe）、<code>Config.cc</code>、<code>JniWrapper.cc</code>、<code>DownIterator</code>、<code>ExternalStream</code>、<code>ObjectStore</code>、<code>MemoryManager</code>。</li>
+  <li>修改上游 Java 镜像：<code>PlanNode</code>、<code>FilterNode</code>、<code>ProjectNode</code>、<code>ValuesNode</code>、<code>TableScanNode</code>、<code>ConstantTypedExpr</code>、<code>ISerializableRegistry</code>。</li>
+  <li>构建侧：velox 来源改为 bigo-sg/velox 并按 <code>velox-ref.txt</code> 钉住（<code>velox4j:src/main/cpp/CMakeLists.txt:72</code>）。</li>
+</ul>
+<h3>增项边界清单（gluten）</h3>
+<ul class="points">
+  <li>gluten-flink 模块本身已在上游：首次提交 <code>d4cd57eb3</code>（2025-04-25，#8839）；<code>upstream/main</code> 中存在 <code>RexCallConverterFactory.java</code> 与 <code>TaskManagerRunner.java</code>（<code>git ls-tree</code>）。</li>
+  <li>本地相对上游的差异只有 1 个提交：<code>2406fc926</code>（[FLINK][VL] 序列化向量以 byte[] 传递）。</li>
+  <li><code>[FLINK]</code> 标记的非合并提交 95 个；触及 gluten-flink 目录的提交 120 个（<code>git log --grep='\[FLINK\]'</code>、<code>git log -- gluten-flink</code>）。</li>
+</ul>
+<h3>未使用能力清单</h3>
+<ul class="points">
+  <li>Substrait 计划路径：GFV 不经 Substrait，而是直接构造 velox4j <code>PlanNode</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:132</code>）；velox4j main 源码与 gluten-flink planner/runtime/loader 的 main 源码 grep <code>substrait</code> 无结果。</li>
+  <li>velox 远程 Exchange：velox4j plan 包中没有 Exchange / PartitionedOutput 节点；GFV 用 Flink 的 <code>KeyGroupStreamPartitioner</code> 做 shuffle（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:44</code>）。</li>
+  <li>远程函数与远程连接器：velox <code>functions/remote</code> 相关符号在 velox4j main 与 gluten-flink main 中 grep 无结果。</li>
+  <li>prestosql 标量命名空间：velox4j 只注册 prestosql 聚合与窗口（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:191</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:198</code>），未调用 prestosql 标量 <code>registerFunctions</code>。</li>
+  <li>例外：flinksql 的 <code>not</code> 直接复用 prestosql <code>udf_not</code> 实现（<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:32</code>），注册库因此链接 prestosql 实现库。</li>
+  <li>sparksql 标量命名空间：作为基线整体注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:189</code>），但只有出现在 gluten 转换器表中的名称可被 GFV 触达；未被触达的函数集合未逐一枚举（待核实）。</li>
+  <li>PyVelox、查询 trace、runner、duckdb 转换：对应头文件路径在 velox4j main 与 gluten-flink main 中 grep 无结果。</li>
+  <li>Parquet / Dwrf / ORC 读写工厂在 <code>initForSpark</code> 中注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:186</code>），但 GFV 运行时是否实际走这些格式（待核实）。</li>
+</ul>
+
+<h2 id="s9">10.9 常见陷阱</h2>
+<ol class="steps">
+  <li>陷阱：把 sparksql/prestosql 注册当作 Flink 表达式的运行时实现。正确做法：新函数只进 <code>functions/flinksql/</code>，经 flinksql 注册入口暴露（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>）。</li>
+  <li>陷阱：修改既有 sparksql/prestosql 表达式实现来“修”Flink 语义。正确做法：语义不一致时新增 flinksql 同名覆盖（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>）；语义一致时直接复用既有实现类。</li>
+  <li>陷阱：以为 FLINK preset 已与 sparksql 解耦。实际 <code>initForFlink</code> 先跑 <code>initForSpark</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>），源码注释留有 TODO；排查函数命中结果时必须同时看两张注册表。</li>
+  <li>陷阱：在 gluten 侧改写函数名或做语义补丁。正确做法：gluten 只做名称映射与类型镜像，函数名即 velox 注册名（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>）。</li>
+  <li>陷阱：新增转换器后与既有转换器同时 <code>isSuitable</code>。正确做法：工厂要求恰好一个合适，否则抛 "Multiple converters found"（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code>）。</li>
+  <li>陷阱：新 Flink 类型未加入类型表。正确做法：<code>LogicalTypeConverter</code> 是精确类匹配，表外类型直接抛错（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:136</code>）。</li>
+  <li>陷阱：新增 velox4j 计划节点后忘记两端 SerDe。正确做法：Java 侧加入 <code>ISerializableRegistry.registerAll</code> 的注册序列（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:191</code>），C++ 侧在 <code>initForSpark</code> 注册 <code>registerSerDe</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code>）。</li>
+  <li>陷阱：以为向量函数与简单函数同名时会“合并”。正确做法：向量函数整体替换同名条目并优先命中（<code>expression/VectorFunction.cpp:157</code>、<code>expression/ExprCompiler.cpp:421</code>）。</li>
+  <li>陷阱：时间函数在非状态管线中测试时预期固定值。正确做法：未钉住 RecordClock 的线程每次调用取新值（<code>functions/flinksql/RecordClock.h:50</code>）；测试需显式 <code>refresh()</code>。</li>
+  <li>陷阱：三个仓库各自升级导致引用链断裂。正确做法：按 gluten → velox4j → velox 顺序对齐钉子（<code>gluten:gluten-flink/velox4j-ref.txt:1</code>、<code>velox4j:src/main/cpp/velox-ref.txt:1</code>）。</li>
+  <li>陷阱：本地 velox4j HEAD 与 gluten 钉住的提交不同。当前 HEAD <code>0eff924</code> 与钉子 <code>f0733ad8</code> 相差 5 个测试文件（<code>git diff --stat f0733ad HEAD</code>）；构建前先确认用哪个（待核实）。</li>
+  <li>陷阱：在 velox 顶层 CMake 找 flinksql 开关却锚定到 <code>velox/CMakeLists.txt</code>。注意顶层文件在 <code>repos/velox/CMakeLists.txt</code>，而 velox 子目录另有同名文件。</li>
+</ol>
+
+<h2 id="s10">10.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch10-gfv-boundary.html">第 10 章类图（交互式查看页）</a>。</p>
+<ul class="points">
+  <li><strong>面板 A（velox，functions/flinksql 注册结构）</strong>：<code>RegistrationFunctions</code> 入口依赖七个函数族注册函数；族函数经 <code>registerFunction</code> 模板进入 <code>SimpleFunctionRegistry</code>，或经 <code>registerStatefulVectorFunction</code> 进入 <code>VectorFunctionMap</code>；<code>ExprCompiler</code> 依赖两张表完成名称解析；<code>RecordClock</code> 被 <code>StatefulOperator::pushOutput</code> 刷新并被时间函数族使用。</li>
+  <li><strong>面板 C（gluten-flink，表达式/类型/计划转换）</strong>：<code>StreamExecCalc</code> 依赖 <code>RexNodeConverter</code> 与 <code>LogicalTypeConverter</code>；<code>RexNodeConverter</code> 依赖 <code>RexCallConverterFactory</code>；工厂创建实现 <code>RexCallConverter</code> 接口的 <code>BaseRexCallConverter</code> 及其子类；<code>GlutenOneInputOperator</code> 依赖 velox4j <code>Query</code>。</li>
+  <li><strong>面板 D（velox4j，桥接层）</strong>：<code>ISerializable</code> 派生 <code>PlanNode</code> 与 <code>TypedExpr</code> 两个抽象树；<code>ProjectNode</code> / <code>FilterNode</code> / <code>StatefulPlanNode</code> 继承 <code>PlanNode</code>，<code>CallTypedExpr</code> / <code>FieldAccessTypedExpr</code> / <code>ConstantTypedExpr</code> 继承 <code>TypedExpr</code>；<code>Query</code> 组合 <code>PlanNode</code>；<code>ISerializableRegistry</code> 依赖 <code>Serde</code> 完成子类注册；C++ 侧 <code>initForFlink</code> 依赖 velox <code>RegistrationFunctions</code>，<code>JniWrapper</code> 依赖 <code>Query</code>。</li>
+  <li><strong>面板 B（velox experimental/stateful，GFV 增项，状态算子链）</strong>：<code>StatefulOperator</code> 是状态算子基类，内部包装 velox <code>exec::Operator</code> 并持有下游 <code>targets_</code>；四个代表派生算子 <code>StatefulCalcOperator</code> / <code>StatefulSourceOperator</code> / <code>StatefulSinkOperator</code> / <code>StreamKeyedOperator</code> 以继承边相连，其余 9 个派生算子列在便签中；<code>StatefulPlanner</code> 以依赖边指向 <code>StatefulOperator</code>（<code>transform()</code> 创建）；<code>StatefulTask</code> 以组合边持有 <code>StatefulOperator</code>（<code>operatorChain_</code>）；<code>StatefulOperator</code> 以依赖边指向面板 A 的 <code>RecordClock</code>（每条记录刷新）。</li>
+  <li><strong>跨仓库边</strong>：gluten → velox4j 为“创建/依赖”（虚线）；velox4j C++ → velox 为“依赖”；velox4j 的 <code>StatefulPlanNode</code> → <code>StatefulPlanner</code>、<code>StatefulQueryExecutor</code> → <code>StatefulTask</code> 两条依赖边表示“计划节点经反序列化后由 planner 转换为算子链、再由有状态执行器创建任务”；这些边表达的是跨仓库的调用方向，不是继承。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch10-gfv-boundary.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

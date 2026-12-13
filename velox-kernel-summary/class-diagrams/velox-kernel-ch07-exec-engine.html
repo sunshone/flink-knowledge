@@ -1,0 +1,1562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第7章 执行引擎 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第7章 执行引擎 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/exec/（基线分支 gluten-20260829）；节点内行号默认相对 velox/exec/&lt;同名头文件&gt;，跨目录的写全路径</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch07-exec-engine.md">ch07-exec-engine.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="5279" height="1591" viewBox="0 0 5279 1591" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="5279" height="1591" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="3219" height="1033" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. 执行骨架与 Operator 层次（Task.h / Driver.h / Operator.h / LocalPlanner.cpp）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="26" y="1155" width="1726" height="410" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="1179" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. 连接桥接 / 窗口构建 / 内存回收器（JoinBridge.h / WindowBuild.h / MemoryReclaimer.h）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="3285" y="92" width="1307" height="663" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3301" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. Exchange 消费侧与输出缓冲（Exchange*.h / OutputBuffer*.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="3285" y="785" width="1968" height="663" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3301" y="809" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. 统计与追踪（TaskStats.h / OperatorStats.h / Trace.h）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第7章 执行引擎 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/exec/（基线分支 gluten-20260829）；节点内行号默认相对 velox/exec/&lt;同名头文件&gt;，跨目录的写全路径</text>
+<rect x="4519" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4539.0" y1="48.0" x2="4599.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4599,41 4591,54 4607,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4615" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4679.0" y1="48.0" x2="4739.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4679,48 4685,42 4691,48 4685,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="4755" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="4849.0" y1="48.0" x2="4909.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="4909.0,48.0 4898.0,53.0 4898.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="4925" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="4989.0" y1="48.0" x2="5049.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="5049.0,48.0 5038.0,53.0 5038.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="5065" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="5155" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="5199" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="Task">
+<rect x="265" y="152" width="271" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="265" y="152" width="271" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="265" y="172" width="271" height="8" fill="#dbe7f6"/>
+<text x="400" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Task</text>
+<text x="275" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ start(maxDrivers)  Task.h:202</text>
+<text x="275" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(future)  Task.h:233</text>
+<text x="275" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ terminate(state)  Task.cpp:2273</text>
+<text x="275" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driverFactories_  Task.h:1200</text>
+<text x="275" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- drivers_  Task.h:1201</text>
+<text x="275" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- taskStats_ / state_  :1329/:1311</text>
+</g>
+<g id="n1" class="node" data-node="DriverFactory">
+<rect x="70" y="354" width="308" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="354" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="374" width="308" height="8" fill="#dbe7f6"/>
+<text x="224" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DriverFactory</text>
+<text x="80" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- planNodes  Driver.h:696</text>
+<text x="80" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- consumerSupplier  :699</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- maxDrivers / numDrivers  :701/:705</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createDriver()  :728</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ replaceOperators()  :737</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- inputDriver / outputDriver  :717/:720</text>
+</g>
+<g id="n2" class="node" data-node="Driver">
+<rect x="404" y="354" width="345" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="404" y="354" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="404" y="374" width="345" height="8" fill="#dbe7f6"/>
+<text x="576" y="373" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Driver</text>
+<text x="414" y="400" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- ctx_ : unique_ptr&lt;DriverCtx&gt;  Driver.h:632</text>
+<text x="414" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- operators_ : vector&lt;Operator&gt;  :656</text>
+<text x="414" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- state_ : ThreadState  :647</text>
+<text x="414" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enqueue() / run()  Driver.cpp:233/:771</text>
+<text x="414" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ runInternal()  Driver.cpp:493</text>
+<text x="414" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ close()  Driver.cpp:934</text>
+</g>
+<g id="n3" class="node" data-node="DriverCtx">
+<rect x="70" y="556" width="410" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="556" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="576" width="410" height="8" fill="#dbe7f6"/>
+<text x="275" y="575" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">DriverCtx</text>
+<text x="80" y="602" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driverId / pipelineId  Driver.h:272-273</text>
+<text x="80" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- splitGroupId / partitionId  :276/:279</text>
+<text x="80" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- task : shared_ptr&lt;Task&gt;  :281</text>
+<text x="80" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driver : Driver*  :282</text>
+<text x="80" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addOperatorPool()  :300   + makeSpillConfig()  :305</text>
+</g>
+<g id="n4" class="node" data-node="Operator «abstract»">
+<rect x="506" y="556" width="374" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="506" y="556" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="506" y="576" width="374" height="8" fill="#dbe7f6"/>
+<text x="693" y="575" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Operator «abstract»</text>
+<text x="516" y="602" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput() = 0  Operator.h:226</text>
+<text x="516" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addInput() = 0  :231</text>
+<text x="516" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOutput() = 0  :285</text>
+<text x="516" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked(future) = 0  :292</text>
+<text x="516" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ noMoreInput()  :252   + isFinished() = 0  :299</text>
+<text x="516" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaimableBytes() / reclaim()  :403/:416</text>
+<text x="516" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- stats_ : Synchronized&lt;OperatorStats&gt;  :652</text>
+</g>
+<g id="n5" class="node" data-node="SourceOperator">
+<rect x="70" y="775" width="301" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="775" width="301" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="795" width="301" height="8" fill="#dbe7f6"/>
+<text x="220" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SourceOperator</text>
+<text x="80" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: pipeline 首个算子  Operator.h:708-709</text>
+<text x="80" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput() = false  :724-726</text>
+<text x="80" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addInput() → VELOX_FAIL  :728-730</text>
+<text x="80" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ noMoreInput() → VELOX_FAIL  :732-734</text>
+</g>
+<g id="n6" class="node" data-node="FilterProject">
+<rect x="397" y="775" width="308" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="397" y="775" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="397" y="795" width="308" height="8" fill="#dbe7f6"/>
+<text x="551" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FilterProject</text>
+<text x="407" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">= FilterNode(+ProjectNode) 融合</text>
+<text x="407" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isFilter() = true  FilterProject.h:32</text>
+<text x="407" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked() = kNotBlocked  :48-50</text>
+<text x="407" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- hasFilter_  :101</text>
+<text x="407" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- exprs_ : ExprSet  :109</text>
+</g>
+<g id="n7" class="node" data-node="HashAggregation">
+<rect x="731" y="775" width="301" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="731" y="775" width="301" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="731" y="795" width="301" height="8" fill="#dbe7f6"/>
+<text x="882" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashAggregation</text>
+<text x="741" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ initialize()  HashAggregation.h:30</text>
+<text x="741" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput()  :36-38</text>
+<text x="741" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim()  :48</text>
+<text x="741" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- groupingSet_  :101</text>
+<text x="741" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isPartialOutput_ / isGlobal_  :89-90</text>
+</g>
+<g id="n8" class="node" data-node="HashProbe">
+<rect x="1058" y="775" width="286" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1058" y="775" width="286" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1058" y="795" width="286" height="8" fill="#dbe7f6"/>
+<text x="1201" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashProbe</text>
+<text x="1068" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput()  HashProbe.h:36-49</text>
+<text x="1068" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked()  HashProbe.cpp:600-625</text>
+<text x="1068" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim()  HashProbe.h:62</text>
+<text x="1068" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- joinBridge_ → HashJoinBridge  :378</text>
+<text x="1068" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- table_ : shared_ptr&lt;BaseHashTable&gt;</text>
+<text x="1068" y="906" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  HashProbe.h:428</text>
+</g>
+<g id="n9" class="node" data-node="HashBuild «final»">
+<rect x="1370" y="775" width="337" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1370" y="775" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1370" y="795" width="337" height="8" fill="#dbe7f6"/>
+<text x="1538" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashBuild «final»</text>
+<text x="1380" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- State{kRunning,kYield,kWaitForBuild,</text>
+<text x="1380" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  kWaitForProbe,kFinish}  HashBuild.h:42-53</text>
+<text x="1380" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOutput() = nullptr  :68-70</text>
+<text x="1380" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked()  HashBuild.cpp:959</text>
+<text x="1380" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- joinBridge_  HashBuild.h:222</text>
+</g>
+<g id="n10" class="node" data-node="OrderBy">
+<rect x="1733" y="775" width="345" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1733" y="775" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1733" y="795" width="345" height="8" fill="#dbe7f6"/>
+<text x="1906" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">OrderBy</text>
+<text x="1743" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: 全量排序，暂存 RowContainer  OrderBy.h:24-33</text>
+<text x="1743" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput()  :40-42</text>
+<text x="1743" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked() = kNotBlocked  OrderBy.h:47-49</text>
+<text x="1743" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isFinished() = finished_  :51-53</text>
+</g>
+<g id="n11" class="node" data-node="Window">
+<rect x="2104" y="775" width="327" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2104" y="775" width="327" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2104" y="795" width="327" height="8" fill="#dbe7f6"/>
+<text x="2268" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Window</text>
+<text x="2114" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ initialize() 选 WindowBuild  Window.h:46</text>
+<text x="2114" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput()  :53-55</text>
+<text x="2114" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isFinished()  :63-65</text>
+<text x="2114" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim()  :67-68</text>
+<text x="2114" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- windowBuild_ : unique_ptr&lt;WindowBuild&gt;</text>
+<text x="2114" y="906" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  Window.h:169</text>
+</g>
+<g id="n12" class="node" data-node="PartitionedOutput">
+<rect x="2457" y="775" width="388" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2457" y="775" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2457" y="795" width="388" height="8" fill="#dbe7f6"/>
+<text x="2651" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PartitionedOutput</text>
+<text x="2467" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput() = true  PartitionedOutput.h:171-173</text>
+<text x="2467" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked() → kWaitForConsumer</text>
+<text x="2467" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  PartitionedOutput.h:175-182</text>
+<text x="2467" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- partitionFunction_  :215</text>
+<text x="2467" y="889" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- bufferManager_ : weak_ptr  :218</text>
+<text x="2467" y="906" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- destinations_ : vector&lt;Destination&gt;  :233</text>
+</g>
+<g id="n13" class="node" data-node="TableWriter">
+<rect x="2871" y="775" width="330" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2871" y="775" width="330" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2871" y="795" width="330" height="8" fill="#dbe7f6"/>
+<text x="3036" y="794" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TableWriter</text>
+<text x="2881" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked()  TableWriter.h:107</text>
+<text x="2881" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addInput()  :111   + noMoreInput()  :113</text>
+<text x="2881" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOutput()  :148</text>
+<text x="2881" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- dataSink_ : connector::DataSink  :264</text>
+</g>
+<g id="n14" class="node" data-node="TableScan">
+<rect x="70" y="977" width="315" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="977" width="315" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="997" width="315" height="8" fill="#dbe7f6"/>
+<text x="228" y="996" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TableScan</text>
+<text x="80" y="1023" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOutput()  TableScan.h:31</text>
+<text x="80" y="1040" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isBlocked()  :33-39   + close()  :47</text>
+<text x="80" y="1057" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ canAddDynamicFilter()  :57-59</text>
+<text x="80" y="1074" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- dataSource_-&gt;next()  TableScan.cpp:154</text>
+</g>
+<g id="n15" class="node" data-node="JoinBridge">
+<rect x="70" y="1215" width="330" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1215" width="330" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1235" width="330" height="8" fill="#dbe7f6"/>
+<text x="235" y="1234" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">JoinBridge</text>
+<text x="80" y="1261" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ start()  JoinBridge.h:28</text>
+<text x="80" y="1278" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ cancel()  :32</text>
+<text x="80" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- mutex_ / started_  :37-38</text>
+<text x="80" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- promises_ : vector&lt;ContinuePromise&gt;  :39</text>
+<text x="80" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- cancelled_  :40</text>
+</g>
+<g id="n16" class="node" data-node="HashJoinBridge">
+<rect x="70" y="1417" width="390" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1417" width="390" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1437" width="390" height="8" fill="#dbe7f6"/>
+<text x="265" y="1436" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashJoinBridge</text>
+<text x="80" y="1463" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ start()  HashJoinBridge.h:44</text>
+<text x="80" y="1480" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addBuilder()  :49</text>
+<text x="80" y="1497" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setHashTable(table, ...)  :56/:62</text>
+<text x="80" y="1514" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: build pipeline → probe pipeline 交付哈希表  :38-41</text>
+</g>
+<g id="n17" class="node" data-node="WindowBuild «abstract»">
+<rect x="426" y="1215" width="286" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="426" y="1215" width="286" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="426" y="1235" width="286" height="8" fill="#dbe7f6"/>
+<text x="569" y="1234" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">WindowBuild «abstract»</text>
+<text x="436" y="1261" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ needsInput() = 0  WindowBuild.h:42</text>
+<text x="436" y="1278" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addInput() = 0  :45</text>
+<text x="436" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ spill() = 0  :48</text>
+<text x="436" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ noMoreInput() = 0  :58</text>
+<text x="436" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ hasNextPartition() = 0  :62</text>
+<text x="436" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ nextPartition() = 0  :69</text>
+</g>
+<g id="n18" class="node" data-node="SortWindowBuild">
+<rect x="738" y="1215" width="258" height="53" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="738" y="1215" width="258" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="738" y="1235" width="258" height="8" fill="#dbe7f6"/>
+<text x="867" y="1234" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SortWindowBuild</text>
+<text x="748" y="1261" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: 排序型构建  SortWindowBuild.h:27</text>
+</g>
+<g id="n19" class="node" data-node="memory::MemoryReclaimer «abstract»">
+<rect x="1022" y="1215" width="301" height="121" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1022" y="1215" width="301" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1022" y="1235" width="301" height="8" fill="#dbe7f6"/>
+<text x="1172" y="1234" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">memory::MemoryReclaimer «abstract»</text>
+<text x="1032" y="1261" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enterArbitration()</text>
+<text x="1032" y="1278" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  common/memory/MemoryArbitrator.h:342</text>
+<text x="1032" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaimableBytes()  :377</text>
+<text x="1032" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim()  :391   + abort()  :404</text>
+<text x="1032" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(priority) «static»  :331</text>
+</g>
+<g id="n20" class="node" data-node="Operator::MemoryReclaimer">
+<rect x="1349" y="1215" width="359" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1349" y="1215" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1349" y="1235" width="359" height="8" fill="#dbe7f6"/>
+<text x="1528" y="1234" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Operator::MemoryReclaimer</text>
+<text x="1359" y="1261" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enterArbitration()</text>
+<text x="1359" y="1278" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → Task::enterSuspended  Operator.cpp:664-695</text>
+<text x="1359" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ reclaim() → op_-&gt;reclaim()  :728-784</text>
+<text x="1359" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driver_ : weak_ptr&lt;Driver&gt;  Operator.h:584</text>
+<text x="1359" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- op_ : Operator*  :585</text>
+</g>
+<g id="n21" class="node note" data-node="桥接与等待（事实）">
+<rect x="4136" y="573" width="412" height="104" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="4534,573 4534,587 4548,587" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="4148" y="593" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">桥接与等待（事实）</text>
+<text x="4146" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">HashBuild::setHashTable → HashJoinBridge；HashProbe 以</text>
+<text x="4146" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">kWaitForJoinBuild 等待 (HashBuild.cpp:39,</text>
+<text x="4146" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    HashProbe.cpp:93)</text>
+<text x="4146" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">回收前校验 driver 不在非可回收区 (Operator.cpp:741-765)</text>
+<rect x="4136" y="573" width="412" height="104" fill="transparent"/>
+</g>
+<g id="n22" class="node" data-node="Exchange">
+<rect x="3329" y="152" width="359" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="152" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="172" width="359" height="8" fill="#dbe7f6"/>
+<text x="3508" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Exchange</text>
+<text x="3339" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: SourceOperator 子类  Exchange.h:39</text>
+<text x="3339" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getOutput()  :52   + isBlocked()  :56</text>
+<text x="3339" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isFinished()  Exchange.cpp:142-143</text>
+<text x="3339" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- exchangeClient_ : shared_ptr&lt;ExchangeClient&gt;</text>
+<text x="3339" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  Exchange.h:108</text>
+<text x="3339" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- processSplits_ (driverId==0)  :102</text>
+<text x="3339" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- currentPages_  :117</text>
+</g>
+<g id="n23" class="node" data-node="ExchangeClient">
+<rect x="3340" y="371" width="337" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3340" y="371" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3340" y="391" width="337" height="8" fill="#dbe7f6"/>
+<text x="3508" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExchangeClient</text>
+<text x="3350" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addRemoteTaskId()  ExchangeClient.h:81</text>
+<text x="3350" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ noMoreRemoteTasks()  :83   + close()  :86</text>
+<text x="3350" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ next(consumerId, maxBytes, ...)  :105-106</text>
+<text x="3350" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ stats()  :91</text>
+<text x="3350" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- queue_ : shared_ptr&lt;ExchangeQueue&gt;  :146</text>
+<text x="3350" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- sources_ : vector&lt;ExchangeSource&gt;  :149</text>
+</g>
+<g id="n24" class="node" data-node="ExchangeQueue">
+<rect x="3329" y="573" width="337" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="573" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="593" width="337" height="8" fill="#dbe7f6"/>
+<text x="3498" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExchangeQueue</text>
+<text x="3339" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enqueueLocked()  ExchangeQueue.h:110</text>
+<text x="3339" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ dequeueLocked()  :130-135</text>
+<text x="3339" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setError()  :117</text>
+<text x="3339" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- numberOfConsumers_ / minOutputBatchBytes_</text>
+<text x="3339" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  ExchangeQueue.h:214-215</text>
+<text x="3339" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- queue_ : deque&lt;SerializedPage&gt;  :223</text>
+</g>
+<g id="n25" class="node" data-node="ExchangeSource «abstract»">
+<rect x="3692" y="573" width="418" height="138" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3692" y="573" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3692" y="593" width="418" height="8" fill="#dbe7f6"/>
+<text x="3901" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExchangeSource «abstract»</text>
+<text x="3702" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ create(...) «static»  ExchangeSource.h:38</text>
+<text x="3702" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFactory()  :145</text>
+<text x="3702" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ shouldRequestLocked() = 0  :56</text>
+<text x="3702" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ request(maxBytes, maxWait) = 0  :84-86</text>
+<text x="3702" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ requestDataSizes() = 0  :92-93   + close() = 0  :105</text>
+<text x="3702" y="704" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- queue_ : shared_ptr&lt;ExchangeQueue&gt;  :163</text>
+</g>
+<g id="n26" class="node" data-node="OutputBufferManager">
+<rect x="3714" y="152" width="352" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3714" y="152" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3714" y="172" width="352" height="8" fill="#dbe7f6"/>
+<text x="3890" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">OutputBufferManager</text>
+<text x="3724" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ initializeTask()  OutputBufferManager.h</text>
+<text x="3724" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  :32-36</text>
+<text x="3724" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enqueue()  :53-57</text>
+<text x="3724" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getData()  :87-93</text>
+<text x="3724" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ acknowledge()  :67   + deleteResults()  :70</text>
+<text x="3724" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ removeTask()  :95   + getInstanceRef()  :97</text>
+</g>
+<g id="n27" class="node" data-node="OutputBuffer">
+<rect x="3706" y="371" width="367" height="138" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3706" y="371" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3706" y="391" width="367" height="8" fill="#dbe7f6"/>
+<text x="3890" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">OutputBuffer</text>
+<text x="3716" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ enqueue(dest, page, future)</text>
+<text x="3716" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  OutputBuffer.h:281-284</text>
+<text x="3716" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ acknowledge()  :294   + deleteResults()  :300</text>
+<text x="3716" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getData(...)  :302-307   + terminate()  :311</text>
+<text x="3716" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isOverutilized()  :322   + stats()  :325</text>
+<text x="3716" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- kContinuePct = 90  :330</text>
+</g>
+<g id="n28" class="node" data-node="core::PartitionFunction «abstract»">
+<rect x="4092" y="152" width="294" height="70" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4092" y="152" width="294" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4092" y="172" width="294" height="8" fill="#dbe7f6"/>
+<text x="4239" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">core::PartitionFunction «abstract»</text>
+<text x="4102" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ partition(rows, partitions)</text>
+<text x="4102" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  core/PlanNode.h:2195 / :2205</text>
+</g>
+<g id="n29" class="node" data-node="HashPartitionFunction">
+<rect x="4126" y="371" width="227" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4126" y="371" width="227" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4126" y="391" width="227" height="8" fill="#dbe7f6"/>
+<text x="4239" y="390" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">HashPartitionFunction</text>
+<text x="4136" y="417" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: 按 key 哈希选分区</text>
+<text x="4136" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  HashPartitionFunction.h:30</text>
+</g>
+<g id="n30" class="node note" data-node="数据流（事实）">
+<rect x="3758" y="1249" width="374" height="155" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="4118,1249 4118,1263 4132,1263" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="3770" y="1269" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">数据流（事实）</text>
+<text x="3768" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Exchange::isBlocked → ExchangeClient::next</text>
+<text x="3768" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → ExchangeQueue 取页 (Exchange.cpp:115)</text>
+<text x="3768" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">PartitionedOutput → OutputBufferManager::enqueue</text>
+<text x="3768" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → OutputBuffer (PartitionedOutput.h:218)</text>
+<text x="3768" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">OutputBuffer 持有 task_：deleteResults</text>
+<text x="3768" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → task-&gt;setAllOutputConsumed()</text>
+<text x="3768" y="1397" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  (TaskDriverOperatorLifecycle.md:10-16)</text>
+<rect x="3758" y="1249" width="374" height="155" fill="transparent"/>
+</g>
+<g id="n31" class="node" data-node="TaskStats">
+<rect x="3329" y="845" width="425" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="845" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="865" width="425" height="8" fill="#dbe7f6"/>
+<text x="3542" y="864" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TaskStats</text>
+<text x="3339" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- pipelineStats : vector&lt;PipelineStats&gt;  TaskStats.h:70</text>
+<text x="3339" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- numBlockedDrivers  :107</text>
+<text x="3339" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- outputBufferStats : optional&lt;OutputBuffer::Stats&gt;</text>
+<text x="3339" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  TaskStats.h:116</text>
+<text x="3339" y="959" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- executionStartTimeMs / endTimeMs  :73/:87</text>
+</g>
+<g id="n32" class="node" data-node="trace::OperatorTraceInputWriter">
+<rect x="3780" y="845" width="308" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3780" y="845" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3780" y="865" width="308" height="8" fill="#dbe7f6"/>
+<text x="3934" y="864" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">trace::OperatorTraceInputWriter</text>
+<text x="3790" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ write(rows)  OperatorTraceWriter.h:46</text>
+<text x="3790" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ finish()  :49</text>
+<text x="3790" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- op_input_trace.data  Trace.h:35</text>
+<text x="3790" y="942" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- op_trace_summary.json  Trace.h:34</text>
+</g>
+<g id="n33" class="node" data-node="PipelineStats">
+<rect x="3354" y="1030" width="323" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3354" y="1030" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3354" y="1050" width="323" height="8" fill="#dbe7f6"/>
+<text x="3516" y="1049" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PipelineStats</text>
+<text x="3364" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- operatorStats : vector&lt;OperatorStats&gt;</text>
+<text x="3364" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  TaskStats.h:35</text>
+<text x="3364" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- driverStats : vector&lt;DriverStats&gt;  :38</text>
+<text x="3364" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- inputPipeline / outputPipeline  :41/:44</text>
+</g>
+<g id="n34" class="node" data-node="PlanNodeStats">
+<rect x="3703" y="1030" width="352" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3703" y="1030" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3703" y="1050" width="352" height="8" fill="#dbe7f6"/>
+<text x="3879" y="1049" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PlanNodeStats</text>
+<text x="3713" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toPlanStats(TaskStats)  PlanNodeStats.h:161</text>
+<text x="3713" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toPlanStatsJson()  :163 / .cpp:245</text>
+<text x="3713" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- 按 planNodeId 累加算子统计  :30-37</text>
+</g>
+<g id="n35" class="node" data-node="trace::TaskTraceMetadataWriter">
+<rect x="4081" y="1030" width="403" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4081" y="1030" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4081" y="1050" width="403" height="8" fill="#dbe7f6"/>
+<text x="4282" y="1049" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">trace::TaskTraceMetadataWriter</text>
+<text x="4091" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ write(queryCtx, planNode)  TaskTraceWriter.h:28-31</text>
+<text x="4091" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- task_trace_meta.json  Trace.h:31</text>
+</g>
+<g id="n36" class="node" data-node="trace::OperatorTraceScan">
+<rect x="4510" y="1030" width="263" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4510" y="1030" width="263" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4510" y="1050" width="263" height="8" fill="#dbe7f6"/>
+<text x="4642" y="1049" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">trace::OperatorTraceScan</text>
+<text x="4520" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">: SourceOperator 子类，回放算子输入</text>
+<text x="4520" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  OperatorTraceScan.h:41</text>
+<text x="4520" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- 经 OperatorTraceInputReader 读页</text>
+<text x="4520" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  OperatorTraceReader.h:27 / :37</text>
+</g>
+<g id="n37" class="node" data-node="OperatorStats">
+<rect x="3329" y="1249" width="403" height="155" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="1249" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3329" y="1269" width="403" height="8" fill="#dbe7f6"/>
+<text x="3530" y="1268" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">OperatorStats</text>
+<text x="3339" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isBlockedTiming / addInputTiming</text>
+<text x="3339" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  OperatorStats.h:115 / :121</text>
+<text x="3339" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- getOutputTiming / finishTiming  :134/:148</text>
+<text x="3339" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- blockedWallNanos  :146   - runtimeStats  :182</text>
+<text x="3339" y="1363" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- memoryStats  :155   - numDrivers  :184</text>
+<text x="3339" y="1380" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ addInputVector()  :202   + addOutputVector()  :208</text>
+<text x="3339" y="1397" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ add()  :215</text>
+</g>
+<g id="n38" class="node note" data-node="采集点（事实）">
+<rect x="4799" y="1030" width="410" height="155" rx="4" fill="#fff8d6" stroke="#c9a800" stroke-width="1.3"/>
+<polyline points="5195,1030 5195,1044 5209,1044" fill="#ffe9a8" stroke="#c9a800" stroke-width="1.2"/>
+<text x="4811" y="1050" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="start" xml:space="preserve">采集点（事实）</text>
+<text x="4809" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Driver::withDeltaCpuWallTimer 包裹 isBlocked /</text>
+<text x="4809" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  getOutput / addInput / finish (Driver.cpp:574/:611/</text>
+<text x="4809" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :631/:678)</text>
+<text x="4809" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">Driver::closeOperators → Operator::stats(true)</text>
+<text x="4809" y="1144" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  → Task::addOperatorStats (Driver.cpp:833-845)</text>
+<text x="4809" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">TraceScanNode → OperatorTraceScan</text>
+<text x="4809" y="1178" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">  (LocalPlanner.cpp:650-653)</text>
+<rect x="4799" y="1030" width="410" height="155" fill="transparent"/>
+</g>
+<g id="e0" class="edge comp" data-src="Task" data-dst="DriverFactory" data-label="driverFactories_">
+<polygon points="400.2,290.0 394.2,300.0 400.2,310.0 406.2,300.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="400.2" y1="310.0" x2="400.2" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="400.2" y1="330.0" x2="224.0" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="224.0" y1="330.0" x2="224.0" y2="354.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="224.0,354.0 219.1,343.0 228.9,343.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="318" y="312" width="116" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="322" y="325" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">driverFactories_</text>
+</g>
+<g id="e1" class="edge comp" data-src="Task" data-dst="Driver" data-label="drivers_">
+<polygon points="400.2,290.0 394.2,300.0 400.2,310.0 406.2,300.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="400.2" y1="310.0" x2="400.2" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="400.2" y1="330.0" x2="576.5" y2="330.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="576.5" y1="330.0" x2="576.5" y2="354.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="576.5,354.0 571.5,343.0 581.5,343.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="494" y="312" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="498" y="325" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">drivers_</text>
+</g>
+<g id="e2" class="edge dep" data-src="DriverFactory" data-dst="Driver">
+<polyline points="378.0,423.0 391.0,423.0 404.0,423.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="404.0,423.0 393.0,427.9 393.0,418.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+</g>
+<g id="e3" class="edge comp" data-src="Driver" data-dst="DriverCtx" data-label="ctx_">
+<polygon points="576.5,492.0 570.5,502.0 576.5,512.0 582.5,502.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="576.5" y1="512.0" x2="576.5" y2="532.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="576.5" y1="532.0" x2="275.0" y2="532.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="275.0" y1="532.0" x2="275.0" y2="556.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="275.0,556.0 270.1,545.0 279.9,545.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="432" y="514" width="35" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="436" y="527" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">ctx_</text>
+</g>
+<g id="e4" class="edge comp" data-src="Driver" data-dst="Operator «abstract»" data-label="operators_">
+<polygon points="576.5,492.0 570.5,502.0 576.5,512.0 582.5,502.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="576.5" y1="512.0" x2="576.5" y2="532.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="576.5" y1="532.0" x2="693.0" y2="532.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="693.0" y1="532.0" x2="693.0" y2="556.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="693.0,556.0 688.0,545.0 698.0,545.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="641" y="514" width="75" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="645" y="527" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">operators_</text>
+</g>
+<g id="e5" class="edge inh" data-src="Operator «abstract»" data-dst="SourceOperator">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="220.5" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="220.5" y1="751.0" x2="220.5" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e6" class="edge inh" data-src="Operator «abstract»" data-dst="FilterProject">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="551.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="551.0" y1="751.0" x2="551.0" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e7" class="edge inh" data-src="Operator «abstract»" data-dst="HashAggregation">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="881.5" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="881.5" y1="751.0" x2="881.5" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge inh" data-src="Operator «abstract»" data-dst="HashProbe">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="1201.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1201.0" y1="751.0" x2="1201.0" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e9" class="edge inh" data-src="Operator «abstract»" data-dst="HashBuild «final»">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="1538.5" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1538.5" y1="751.0" x2="1538.5" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e10" class="edge inh" data-src="Operator «abstract»" data-dst="OrderBy">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="1905.5" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1905.5" y1="751.0" x2="1905.5" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e11" class="edge inh" data-src="Operator «abstract»" data-dst="Window">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="2267.5" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2267.5" y1="751.0" x2="2267.5" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e12" class="edge inh" data-src="Operator «abstract»" data-dst="PartitionedOutput">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="2651.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2651.0" y1="751.0" x2="2651.0" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e13" class="edge inh" data-src="Operator «abstract»" data-dst="TableWriter">
+<polygon points="693.0,711.0 685.0,724.0 701.0,724.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="693.0" y1="724.0" x2="693.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="693.0" y1="751.0" x2="3036.0" y2="751.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3036.0" y1="751.0" x2="3036.0" y2="775.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e14" class="edge inh" data-src="SourceOperator" data-dst="TableScan">
+<polygon points="220.5,879.0 212.5,892.0 228.5,892.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="220.5" y1="892.0" x2="220.5" y2="953.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="220.5" y1="953.0" x2="227.5" y2="953.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="227.5" y1="953.0" x2="227.5" y2="977.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e15" class="edge inh" data-src="JoinBridge" data-dst="HashJoinBridge">
+<polygon points="235.0,1336.0 227.0,1349.0 243.0,1349.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="235.0" y1="1349.0" x2="235.0" y2="1393.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="235.0" y1="1393.0" x2="265.0" y2="1393.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="265.0" y1="1393.0" x2="265.0" y2="1417.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge comp" data-src="Exchange" data-dst="ExchangeClient" data-label="exchangeClient_">
+<polygon points="3508.5,307.0 3502.5,317.0 3508.5,327.0 3514.5,317.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="327.0" x2="3508.5" y2="347.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="347.0" x2="3508.5" y2="347.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="347.0" x2="3508.5" y2="371.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3508.5,371.0 3503.6,360.0 3513.4,360.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3514" y="329" width="109" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3518" y="342" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">exchangeClient_</text>
+</g>
+<g id="e17" class="edge comp" data-src="ExchangeClient" data-dst="ExchangeQueue" data-label="queue_">
+<polygon points="3508.5,509.0 3502.5,519.0 3508.5,529.0 3514.5,519.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="529.0" x2="3508.5" y2="549.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="549.0" x2="3497.5" y2="549.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3497.5" y1="549.0" x2="3497.5" y2="573.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3497.5,573.0 3492.6,562.0 3502.4,562.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3509" y="531" width="48" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3513" y="544" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">queue_</text>
+</g>
+<g id="e18" class="edge comp" data-src="ExchangeClient" data-dst="ExchangeSource «abstract»" data-label="sources_">
+<polygon points="3508.5,509.0 3502.5,519.0 3508.5,529.0 3514.5,519.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="529.0" x2="3508.5" y2="549.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3508.5" y1="549.0" x2="3901.0" y2="549.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3901.0" y1="549.0" x2="3901.0" y2="573.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3901.0,573.0 3896.1,562.0 3905.9,562.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3711" y="531" width="62" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3715" y="544" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">sources_</text>
+</g>
+<g id="e19" class="edge comp" data-src="OutputBufferManager" data-dst="OutputBuffer" data-label="buffers_ by taskId">
+<polygon points="3890.0,290.0 3884.0,300.0 3890.0,310.0 3896.0,300.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3890.0" y1="310.0" x2="3890.0" y2="347.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3890.0" y1="347.0" x2="3890.0" y2="347.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3890.0" y1="347.0" x2="3890.0" y2="371.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3890.0,371.0 3885.1,360.0 3894.9,360.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3896" y="329" width="129" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3900" y="342" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">buffers_ by taskId</text>
+</g>
+<g id="e20" class="edge inh" data-src="core::PartitionFunction «abstract»" data-dst="HashPartitionFunction">
+<polygon points="4239.0,222.0 4231.0,235.0 4247.0,235.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4239.0" y1="235.0" x2="4239.0" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4239.0" y1="347.0" x2="4239.0" y2="347.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4239.0" y1="347.0" x2="4239.0" y2="371.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e21" class="edge comp" data-src="TaskStats" data-dst="PipelineStats" data-label="pipelineStats">
+<polygon points="3541.5,966.0 3535.5,976.0 3541.5,986.0 3547.5,976.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3541.5" y1="986.0" x2="3541.5" y2="1006.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3541.5" y1="1006.0" x2="3515.5" y2="1006.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3515.5" y1="1006.0" x2="3515.5" y2="1030.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3515.5,1030.0 3510.6,1019.0 3520.4,1019.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3534" y="988" width="95" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3538" y="1001" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">pipelineStats</text>
+</g>
+<g id="e22" class="edge dep" data-src="TaskStats" data-dst="PlanNodeStats" data-label="toPlanStats()">
+<polyline points="3456.5,966.0 3456.5,998.0 3879.0,998.0 3879.0,1030.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3879.0,1030.0 3874.1,1019.0 3883.9,1019.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3620" y="978" width="95" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3624" y="991" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">toPlanStats()</text>
+</g>
+<g id="e23" class="edge dep" data-src="trace::OperatorTraceInputWriter" data-dst="trace::OperatorTraceScan" data-label="回放读取">
+<polyline points="3934.0,949.0 3934.0,989.5 4641.5,989.5 4641.5,1030.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4641.5,1030.0 4636.6,1019.0 4646.4,1019.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4260" y="970" width="56" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4264" y="982" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">回放读取</text>
+</g>
+<g id="e24" class="edge comp" data-src="PipelineStats" data-dst="OperatorStats" data-label="operatorStats[id]">
+<polygon points="3515.5,1134.0 3509.5,1144.0 3515.5,1154.0 3521.5,1144.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3515.5" y1="1154.0" x2="3515.5" y2="1225.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3515.5" y1="1225.0" x2="3530.5" y2="1225.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3530.5" y1="1225.0" x2="3530.5" y2="1249.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3530.5,1249.0 3525.6,1238.0 3535.4,1238.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3529" y="1207" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3533" y="1220" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">operatorStats[id]</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第7章 执行引擎 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/exec/（基线分支 gluten-20260829）；节点内行号默认相对 velox/exec/&lt;同名头文件&gt;，跨目录的写全路径</td></tr><tr><th>规模</th><td>4 个面板，36 个类/接口/结构/枚举，3 个说明便签，25 条关系</td></tr><tr><th>画布</th><td>5279 × 1591 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. 执行骨架与 Operator 层次（Task.h / Driver.h / Operator.h / LocalPlanner.cpp）</h4><p class="chips">
+<a class="chip" href="#c-n0" data-node="Task">Task</a>
+<a class="chip" href="#c-n1" data-node="DriverFactory">DriverFactory</a>
+<a class="chip" href="#c-n2" data-node="Driver">Driver</a>
+<a class="chip" href="#c-n3" data-node="DriverCtx">DriverCtx</a>
+<a class="chip" href="#c-n4" data-node="Operator «abstract»">Operator</a>
+<a class="chip" href="#c-n5" data-node="SourceOperator">SourceOperator</a>
+<a class="chip" href="#c-n6" data-node="FilterProject">FilterProject</a>
+<a class="chip" href="#c-n7" data-node="HashAggregation">HashAggregation</a>
+<a class="chip" href="#c-n8" data-node="HashProbe">HashProbe</a>
+<a class="chip" href="#c-n9" data-node="HashBuild «final»">HashBuild</a>
+<a class="chip" href="#c-n10" data-node="OrderBy">OrderBy</a>
+<a class="chip" href="#c-n11" data-node="Window">Window</a>
+<a class="chip" href="#c-n12" data-node="PartitionedOutput">PartitionedOutput</a>
+<a class="chip" href="#c-n13" data-node="TableWriter">TableWriter</a>
+<a class="chip" href="#c-n14" data-node="TableScan">TableScan</a>
+</p></div>
+<div class="panel"><h4>B. 连接桥接 / 窗口构建 / 内存回收器（JoinBridge.h / WindowBuild.h / MemoryReclaimer.h）</h4><p class="chips">
+<a class="chip" href="#c-n15" data-node="JoinBridge">JoinBridge</a>
+<a class="chip" href="#c-n17" data-node="WindowBuild «abstract»">WindowBuild</a>
+<a class="chip" href="#c-n18" data-node="SortWindowBuild">SortWindowBuild</a>
+<a class="chip" href="#c-n19" data-node="memory::MemoryReclaimer «abstract»">memory::MemoryReclaimer</a>
+<a class="chip" href="#c-n20" data-node="Operator::MemoryReclaimer">Operator::MemoryReclaimer</a>
+<a class="chip" href="#c-n16" data-node="HashJoinBridge">HashJoinBridge</a>
+</p></div>
+<div class="panel"><h4>C. Exchange 消费侧与输出缓冲（Exchange*.h / OutputBuffer*.h）</h4><p class="chips">
+<a class="chip" href="#c-n22" data-node="Exchange">Exchange</a>
+<a class="chip" href="#c-n26" data-node="OutputBufferManager">OutputBufferManager</a>
+<a class="chip" href="#c-n28" data-node="core::PartitionFunction «abstract»">core::PartitionFunction</a>
+<a class="chip" href="#c-n23" data-node="ExchangeClient">ExchangeClient</a>
+<a class="chip" href="#c-n27" data-node="OutputBuffer">OutputBuffer</a>
+<a class="chip" href="#c-n29" data-node="HashPartitionFunction">HashPartitionFunction</a>
+<a class="chip" href="#c-n24" data-node="ExchangeQueue">ExchangeQueue</a>
+<a class="chip" href="#c-n25" data-node="ExchangeSource «abstract»">ExchangeSource</a>
+<a class="chip note" href="#c-n21" data-node="桥接与等待（事实）">桥接与等待（事实）</a>
+</p></div>
+<div class="panel"><h4>D. 统计与追踪（TaskStats.h / OperatorStats.h / Trace.h）</h4><p class="chips">
+<a class="chip" href="#c-n31" data-node="TaskStats">TaskStats</a>
+<a class="chip" href="#c-n32" data-node="trace::OperatorTraceInputWriter">trace::OperatorTraceInputWriter</a>
+<a class="chip" href="#c-n33" data-node="PipelineStats">PipelineStats</a>
+<a class="chip" href="#c-n34" data-node="PlanNodeStats">PlanNodeStats</a>
+<a class="chip" href="#c-n35" data-node="trace::TaskTraceMetadataWriter">trace::TaskTraceMetadataWriter</a>
+<a class="chip" href="#c-n36" data-node="trace::OperatorTraceScan">trace::OperatorTraceScan</a>
+<a class="chip note" href="#c-n38" data-node="采集点（事实）">采集点（事实）</a>
+<a class="chip" href="#c-n37" data-node="OperatorStats">OperatorStats</a>
+<a class="chip note" href="#c-n30" data-node="数据流（事实）">数据流（事实）</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">39 项，按面板与图中位置排序。</p>
+<h3 class="group">A. 执行骨架与 Operator 层次（Task.h / Driver.h / Operator.h / LocalPlanner.cpp）</h3>
+<article class="cls" id="c-n0" data-node="Task">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>Task</h4>
+<pre>+ start(maxDrivers)  Task.h:202
++ next(future)  Task.h:233
++ terminate(state)  Task.cpp:2273
+- driverFactories_  Task.h:1200
+- drivers_  Task.h:1201
+- taskStats_ / state_  :1329/:1311</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e0">持有 <a href="#c-n1" data-node="DriverFactory">DriverFactory</a> <span class="lbl">“driverFactories_”</span></dd>
+<dd data-edge="e1">持有 <a href="#c-n2" data-node="Driver">Driver</a> <span class="lbl">“drivers_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="DriverFactory">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>DriverFactory</h4>
+<pre>- planNodes  Driver.h:696
+- consumerSupplier  :699
+- maxDrivers / numDrivers  :701/:705
++ createDriver()  :728
++ replaceOperators()  :737
+- inputDriver / outputDriver  :717/:720</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e0">被持有于 <a href="#c-n0" data-node="Task">Task</a> <span class="lbl">“driverFactories_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e2">依赖/创建 <a href="#c-n2" data-node="Driver">Driver</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="Driver">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>Driver</h4>
+<pre>- ctx_ : unique_ptr&lt;DriverCtx&gt;  Driver.h:632
+- operators_ : vector&lt;Operator&gt;  :656
+- state_ : ThreadState  :647
++ enqueue() / run()  Driver.cpp:233/:771
++ runInternal()  Driver.cpp:493
++ close()  Driver.cpp:934</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e1">被持有于 <a href="#c-n0" data-node="Task">Task</a> <span class="lbl">“drivers_”</span></dd>
+<dd data-edge="e3">持有 <a href="#c-n3" data-node="DriverCtx">DriverCtx</a> <span class="lbl">“ctx_”</span></dd>
+<dd data-edge="e4">持有 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a> <span class="lbl">“operators_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e2">被依赖/创建于 <a href="#c-n1" data-node="DriverFactory">DriverFactory</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="DriverCtx">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>DriverCtx</h4>
+<pre>- driverId / pipelineId  Driver.h:272-273
+- splitGroupId / partitionId  :276/:279
+- task : shared_ptr&lt;Task&gt;  :281
+- driver : Driver*  :282
++ addOperatorPool()  :300   + makeSpillConfig()  :305</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e3">被持有于 <a href="#c-n2" data-node="Driver">Driver</a> <span class="lbl">“ctx_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="Operator «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>Operator</h4>
+<pre>+ needsInput() = 0  Operator.h:226
++ addInput() = 0  :231
++ getOutput() = 0  :285
++ isBlocked(future) = 0  :292
++ noMoreInput()  :252   + isFinished() = 0  :299
++ reclaimableBytes() / reclaim()  :403/:416
+- stats_ : Synchronized&lt;OperatorStats&gt;  :652</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">子类 <a href="#c-n5" data-node="SourceOperator">SourceOperator</a></dd>
+<dd data-edge="e6">子类 <a href="#c-n6" data-node="FilterProject">FilterProject</a></dd>
+<dd data-edge="e7">子类 <a href="#c-n7" data-node="HashAggregation">HashAggregation</a></dd>
+<dd data-edge="e8">子类 <a href="#c-n8" data-node="HashProbe">HashProbe</a></dd>
+<dd data-edge="e9">子类 <a href="#c-n9" data-node="HashBuild «final»">HashBuild «final»</a></dd>
+<dd data-edge="e10">子类 <a href="#c-n10" data-node="OrderBy">OrderBy</a></dd>
+<dd data-edge="e11">子类 <a href="#c-n11" data-node="Window">Window</a></dd>
+<dd data-edge="e12">子类 <a href="#c-n12" data-node="PartitionedOutput">PartitionedOutput</a></dd>
+<dd data-edge="e13">子类 <a href="#c-n13" data-node="TableWriter">TableWriter</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e4">被持有于 <a href="#c-n2" data-node="Driver">Driver</a> <span class="lbl">“operators_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="SourceOperator">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SourceOperator</h4>
+<pre>: pipeline 首个算子  Operator.h:708-709
++ needsInput() = false  :724-726
++ addInput() → VELOX_FAIL  :728-730
++ noMoreInput() → VELOX_FAIL  :732-734</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+<dd data-edge="e14">子类 <a href="#c-n14" data-node="TableScan">TableScan</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="FilterProject">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>FilterProject</h4>
+<pre>= FilterNode(+ProjectNode) 融合
++ isFilter() = true  FilterProject.h:32
++ isBlocked() = kNotBlocked  :48-50
+- hasFilter_  :101
+- exprs_ : ExprSet  :109</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e6">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="HashAggregation">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>HashAggregation</h4>
+<pre>+ initialize()  HashAggregation.h:30
++ needsInput()  :36-38
++ reclaim()  :48
+- groupingSet_  :101
+- isPartialOutput_ / isGlobal_  :89-90</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="HashProbe">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>HashProbe</h4>
+<pre>+ needsInput()  HashProbe.h:36-49
++ isBlocked()  HashProbe.cpp:600-625
++ reclaim()  HashProbe.h:62
+- joinBridge_ → HashJoinBridge  :378
+- table_ : shared_ptr&lt;BaseHashTable&gt;
+  HashProbe.h:428</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="HashBuild «final»">
+<header><span class="tag">类 «final»</span><span class="where">面板 A</span></header>
+<h4>HashBuild</h4>
+<pre>- State{kRunning,kYield,kWaitForBuild,
+  kWaitForProbe,kFinish}  HashBuild.h:42-53
++ getOutput() = nullptr  :68-70
++ isBlocked()  HashBuild.cpp:959
+- joinBridge_  HashBuild.h:222</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e9">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n10" data-node="OrderBy">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>OrderBy</h4>
+<pre>: 全量排序，暂存 RowContainer  OrderBy.h:24-33
++ needsInput()  :40-42
++ isBlocked() = kNotBlocked  OrderBy.h:47-49
++ isFinished() = finished_  :51-53</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e10">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="Window">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>Window</h4>
+<pre>+ initialize() 选 WindowBuild  Window.h:46
++ needsInput()  :53-55
++ isFinished()  :63-65
++ reclaim()  :67-68
+- windowBuild_ : unique_ptr&lt;WindowBuild&gt;
+  Window.h:169</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e11">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="PartitionedOutput">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>PartitionedOutput</h4>
+<pre>+ needsInput() = true  PartitionedOutput.h:171-173
++ isBlocked() → kWaitForConsumer
+  PartitionedOutput.h:175-182
+- partitionFunction_  :215
+- bufferManager_ : weak_ptr  :218
+- destinations_ : vector&lt;Destination&gt;  :233</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n13" data-node="TableWriter">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>TableWriter</h4>
+<pre>+ isBlocked()  TableWriter.h:107
++ addInput()  :111   + noMoreInput()  :113
++ getOutput()  :148
+- dataSink_ : connector::DataSink  :264</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e13">父类 <a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="TableScan">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>TableScan</h4>
+<pre>+ getOutput()  TableScan.h:31
++ isBlocked()  :33-39   + close()  :47
++ canAddDynamicFilter()  :57-59
+- dataSource_-&gt;next()  TableScan.cpp:154</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">父类 <a href="#c-n5" data-node="SourceOperator">SourceOperator</a></dd>
+</dl>
+</article>
+<h3 class="group">B. 连接桥接 / 窗口构建 / 内存回收器（JoinBridge.h / WindowBuild.h / MemoryReclaimer.h）</h3>
+<article class="cls" id="c-n15" data-node="JoinBridge">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>JoinBridge</h4>
+<pre>+ start()  JoinBridge.h:28
++ cancel()  :32
+- mutex_ / started_  :37-38
+- promises_ : vector&lt;ContinuePromise&gt;  :39
+- cancelled_  :40</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">子类 <a href="#c-n16" data-node="HashJoinBridge">HashJoinBridge</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="WindowBuild «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 B</span></header>
+<h4>WindowBuild</h4>
+<pre>+ needsInput() = 0  WindowBuild.h:42
++ addInput() = 0  :45
++ spill() = 0  :48
++ noMoreInput() = 0  :58
++ hasNextPartition() = 0  :62
++ nextPartition() = 0  :69</pre>
+</article>
+<article class="cls" id="c-n18" data-node="SortWindowBuild">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>SortWindowBuild</h4>
+<pre>: 排序型构建  SortWindowBuild.h:27</pre>
+</article>
+<article class="cls" id="c-n19" data-node="memory::MemoryReclaimer «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 B</span></header>
+<h4>memory::MemoryReclaimer</h4>
+<pre>+ enterArbitration()
+  common/memory/MemoryArbitrator.h:342
++ reclaimableBytes()  :377
++ reclaim()  :391   + abort()  :404
++ create(priority) «static»  :331</pre>
+</article>
+<article class="cls" id="c-n20" data-node="Operator::MemoryReclaimer">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>Operator::MemoryReclaimer</h4>
+<pre>+ enterArbitration()
+  → Task::enterSuspended  Operator.cpp:664-695
++ reclaim() → op_-&gt;reclaim()  :728-784
+- driver_ : weak_ptr&lt;Driver&gt;  Operator.h:584
+- op_ : Operator*  :585</pre>
+</article>
+<article class="cls" id="c-n16" data-node="HashJoinBridge">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>HashJoinBridge</h4>
+<pre>+ start()  HashJoinBridge.h:44
++ addBuilder()  :49
++ setHashTable(table, ...)  :56/:62
+: build pipeline → probe pipeline 交付哈希表  :38-41</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">父类 <a href="#c-n15" data-node="JoinBridge">JoinBridge</a></dd>
+</dl>
+</article>
+<h3 class="group">C. Exchange 消费侧与输出缓冲（Exchange*.h / OutputBuffer*.h）</h3>
+<article class="cls" id="c-n22" data-node="Exchange">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>Exchange</h4>
+<pre>: SourceOperator 子类  Exchange.h:39
++ getOutput()  :52   + isBlocked()  :56
++ isFinished()  Exchange.cpp:142-143
+- exchangeClient_ : shared_ptr&lt;ExchangeClient&gt;
+  Exchange.h:108
+- processSplits_ (driverId==0)  :102
+- currentPages_  :117</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e16">持有 <a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a> <span class="lbl">“exchangeClient_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n26" data-node="OutputBufferManager">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>OutputBufferManager</h4>
+<pre>+ initializeTask()  OutputBufferManager.h
+  :32-36
++ enqueue()  :53-57
++ getData()  :87-93
++ acknowledge()  :67   + deleteResults()  :70
++ removeTask()  :95   + getInstanceRef()  :97</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e19">持有 <a href="#c-n27" data-node="OutputBuffer">OutputBuffer</a> <span class="lbl">“buffers_ by taskId”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="core::PartitionFunction «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 C</span></header>
+<h4>core::PartitionFunction</h4>
+<pre>+ partition(rows, partitions)
+  core/PlanNode.h:2195 / :2205</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">子类 <a href="#c-n29" data-node="HashPartitionFunction">HashPartitionFunction</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="ExchangeClient">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ExchangeClient</h4>
+<pre>+ addRemoteTaskId()  ExchangeClient.h:81
++ noMoreRemoteTasks()  :83   + close()  :86
++ next(consumerId, maxBytes, ...)  :105-106
++ stats()  :91
+- queue_ : shared_ptr&lt;ExchangeQueue&gt;  :146
+- sources_ : vector&lt;ExchangeSource&gt;  :149</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e16">被持有于 <a href="#c-n22" data-node="Exchange">Exchange</a> <span class="lbl">“exchangeClient_”</span></dd>
+<dd data-edge="e17">持有 <a href="#c-n24" data-node="ExchangeQueue">ExchangeQueue</a> <span class="lbl">“queue_”</span></dd>
+<dd data-edge="e18">持有 <a href="#c-n25" data-node="ExchangeSource «abstract»">ExchangeSource «abstract»</a> <span class="lbl">“sources_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="OutputBuffer">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>OutputBuffer</h4>
+<pre>+ enqueue(dest, page, future)
+  OutputBuffer.h:281-284
++ acknowledge()  :294   + deleteResults()  :300
++ getData(...)  :302-307   + terminate()  :311
++ isOverutilized()  :322   + stats()  :325
+- kContinuePct = 90  :330</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e19">被持有于 <a href="#c-n26" data-node="OutputBufferManager">OutputBufferManager</a> <span class="lbl">“buffers_ by taskId”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="HashPartitionFunction">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>HashPartitionFunction</h4>
+<pre>: 按 key 哈希选分区
+  HashPartitionFunction.h:30</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">父类 <a href="#c-n28" data-node="core::PartitionFunction «abstract»">core::PartitionFunction «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="ExchangeQueue">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ExchangeQueue</h4>
+<pre>+ enqueueLocked()  ExchangeQueue.h:110
++ dequeueLocked()  :130-135
++ setError()  :117
+- numberOfConsumers_ / minOutputBatchBytes_
+  ExchangeQueue.h:214-215
+- queue_ : deque&lt;SerializedPage&gt;  :223</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e17">被持有于 <a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a> <span class="lbl">“queue_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="ExchangeSource «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 C</span></header>
+<h4>ExchangeSource</h4>
+<pre>+ create(...) «static»  ExchangeSource.h:38
++ registerFactory()  :145
++ shouldRequestLocked() = 0  :56
++ request(maxBytes, maxWait) = 0  :84-86
++ requestDataSizes() = 0  :92-93   + close() = 0  :105
+- queue_ : shared_ptr&lt;ExchangeQueue&gt;  :163</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e18">被持有于 <a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a> <span class="lbl">“sources_”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n21" data-node="桥接与等待（事实）">
+<header><span class="tag">说明</span><span class="where">面板 C</span></header>
+<h4>桥接与等待（事实）</h4>
+<pre>HashBuild::setHashTable → HashJoinBridge；HashProbe 以
+kWaitForJoinBuild 等待 (HashBuild.cpp:39,
+    HashProbe.cpp:93)
+回收前校验 driver 不在非可回收区 (Operator.cpp:741-765)</pre>
+</article>
+<h3 class="group">D. 统计与追踪（TaskStats.h / OperatorStats.h / Trace.h）</h3>
+<article class="cls" id="c-n31" data-node="TaskStats">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>TaskStats</h4>
+<pre>- pipelineStats : vector&lt;PipelineStats&gt;  TaskStats.h:70
+- numBlockedDrivers  :107
+- outputBufferStats : optional&lt;OutputBuffer::Stats&gt;
+  TaskStats.h:116
+- executionStartTimeMs / endTimeMs  :73/:87</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e21">持有 <a href="#c-n33" data-node="PipelineStats">PipelineStats</a> <span class="lbl">“pipelineStats”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e22">依赖/创建 <a href="#c-n34" data-node="PlanNodeStats">PlanNodeStats</a> <span class="lbl">“toPlanStats()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="trace::OperatorTraceInputWriter">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>trace::OperatorTraceInputWriter</h4>
+<pre>+ write(rows)  OperatorTraceWriter.h:46
++ finish()  :49
+- op_input_trace.data  Trace.h:35
+- op_trace_summary.json  Trace.h:34</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">依赖/创建 <a href="#c-n36" data-node="trace::OperatorTraceScan">trace::OperatorTraceScan</a> <span class="lbl">“回放读取”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n33" data-node="PipelineStats">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>PipelineStats</h4>
+<pre>- operatorStats : vector&lt;OperatorStats&gt;
+  TaskStats.h:35
+- driverStats : vector&lt;DriverStats&gt;  :38
+- inputPipeline / outputPipeline  :41/:44</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e21">被持有于 <a href="#c-n31" data-node="TaskStats">TaskStats</a> <span class="lbl">“pipelineStats”</span></dd>
+<dd data-edge="e24">持有 <a href="#c-n37" data-node="OperatorStats">OperatorStats</a> <span class="lbl">“operatorStats[id]”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n34" data-node="PlanNodeStats">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>PlanNodeStats</h4>
+<pre>+ toPlanStats(TaskStats)  PlanNodeStats.h:161
++ toPlanStatsJson()  :163 / .cpp:245
+- 按 planNodeId 累加算子统计  :30-37</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e22">被依赖/创建于 <a href="#c-n31" data-node="TaskStats">TaskStats</a> <span class="lbl">“toPlanStats()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n35" data-node="trace::TaskTraceMetadataWriter">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>trace::TaskTraceMetadataWriter</h4>
+<pre>+ write(queryCtx, planNode)  TaskTraceWriter.h:28-31
+- task_trace_meta.json  Trace.h:31</pre>
+</article>
+<article class="cls" id="c-n36" data-node="trace::OperatorTraceScan">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>trace::OperatorTraceScan</h4>
+<pre>: SourceOperator 子类，回放算子输入
+  OperatorTraceScan.h:41
+- 经 OperatorTraceInputReader 读页
+  OperatorTraceReader.h:27 / :37</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e23">被依赖/创建于 <a href="#c-n32" data-node="trace::OperatorTraceInputWriter">trace::OperatorTraceInputWriter</a> <span class="lbl">“回放读取”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n38" data-node="采集点（事实）">
+<header><span class="tag">说明</span><span class="where">面板 D</span></header>
+<h4>采集点（事实）</h4>
+<pre>Driver::withDeltaCpuWallTimer 包裹 isBlocked /
+  getOutput / addInput / finish (Driver.cpp:574/:611/
+    :631/:678)
+Driver::closeOperators → Operator::stats(true)
+  → Task::addOperatorStats (Driver.cpp:833-845)
+TraceScanNode → OperatorTraceScan
+  (LocalPlanner.cpp:650-653)</pre>
+</article>
+<article class="cls" id="c-n37" data-node="OperatorStats">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>OperatorStats</h4>
+<pre>- isBlockedTiming / addInputTiming
+  OperatorStats.h:115 / :121
+- getOutputTiming / finishTiming  :134/:148
+- blockedWallNanos  :146   - runtimeStats  :182
+- memoryStats  :155   - numDrivers  :184
++ addInputVector()  :202   + addOutputVector()  :208
++ add()  :215</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e24">被持有于 <a href="#c-n33" data-node="PipelineStats">PipelineStats</a> <span class="lbl">“operatorStats[id]”</span></dd>
+</dl>
+</article>
+<article class="cls note" id="c-n30" data-node="数据流（事实）">
+<header><span class="tag">说明</span><span class="where">面板 D</span></header>
+<h4>数据流（事实）</h4>
+<pre>Exchange::isBlocked → ExchangeClient::next
+  → ExchangeQueue 取页 (Exchange.cpp:115)
+PartitionedOutput → OutputBufferManager::enqueue
+  → OutputBuffer (PartitionedOutput.h:218)
+OutputBuffer 持有 task_：deleteResults
+  → task-&gt;setAllOutputConsumed()
+  (TaskDriverOperatorLifecycle.md:10-16)</pre>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">25 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n0" data-node="Task">Task</a></td><td><a href="#c-n1" data-node="DriverFactory">DriverFactory</a></td><td>driverFactories_</td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n0" data-node="Task">Task</a></td><td><a href="#c-n2" data-node="Driver">Driver</a></td><td>drivers_</td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n1" data-node="DriverFactory">DriverFactory</a></td><td><a href="#c-n2" data-node="Driver">Driver</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n2" data-node="Driver">Driver</a></td><td><a href="#c-n3" data-node="DriverCtx">DriverCtx</a></td><td>ctx_</td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n2" data-node="Driver">Driver</a></td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td>operators_</td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n5" data-node="SourceOperator">SourceOperator</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n6" data-node="FilterProject">FilterProject</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n7" data-node="HashAggregation">HashAggregation</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n8" data-node="HashProbe">HashProbe</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n9" data-node="HashBuild «final»">HashBuild «final»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n10" data-node="OrderBy">OrderBy</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n11" data-node="Window">Window</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n12" data-node="PartitionedOutput">PartitionedOutput</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n4" data-node="Operator «abstract»">Operator «abstract»</a></td><td><a href="#c-n13" data-node="TableWriter">TableWriter</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n5" data-node="SourceOperator">SourceOperator</a></td><td><a href="#c-n14" data-node="TableScan">TableScan</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n15" data-node="JoinBridge">JoinBridge</a></td><td><a href="#c-n16" data-node="HashJoinBridge">HashJoinBridge</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n22" data-node="Exchange">Exchange</a></td><td><a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a></td><td>exchangeClient_</td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a></td><td><a href="#c-n24" data-node="ExchangeQueue">ExchangeQueue</a></td><td>queue_</td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n23" data-node="ExchangeClient">ExchangeClient</a></td><td><a href="#c-n25" data-node="ExchangeSource «abstract»">ExchangeSource «abstract»</a></td><td>sources_</td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n26" data-node="OutputBufferManager">OutputBufferManager</a></td><td><a href="#c-n27" data-node="OutputBuffer">OutputBuffer</a></td><td>buffers_ by taskId</td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="core::PartitionFunction «abstract»">core::PartitionFunction «abstract»</a></td><td><a href="#c-n29" data-node="HashPartitionFunction">HashPartitionFunction</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n31" data-node="TaskStats">TaskStats</a></td><td><a href="#c-n33" data-node="PipelineStats">PipelineStats</a></td><td>pipelineStats</td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n31" data-node="TaskStats">TaskStats</a></td><td><a href="#c-n34" data-node="PlanNodeStats">PlanNodeStats</a></td><td>toPlanStats()</td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n32" data-node="trace::OperatorTraceInputWriter">trace::OperatorTraceInputWriter</a></td><td><a href="#c-n36" data-node="trace::OperatorTraceScan">trace::OperatorTraceScan</a></td><td>回放读取</td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n33" data-node="PipelineStats">PipelineStats</a></td><td><a href="#c-n37" data-node="OperatorStats">OperatorStats</a></td><td>operatorStats[id]</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 5279.0, "H": 1591, "panels": [{"name": "A", "letter": "A", "title": "A. 执行骨架与 Operator 层次（Task.h / Driver.h / Operator.h / LocalPlanner.cpp）", "rect": [26, 92, 3219, 1033]}, {"name": "B", "letter": "B", "title": "B. 连接桥接 / 窗口构建 / 内存回收器（JoinBridge.h / WindowBuild.h / MemoryReclaimer.h）", "rect": [26, 1155, 1726, 410]}, {"name": "C", "letter": "C", "title": "C. Exchange 消费侧与输出缓冲（Exchange*.h / OutputBuffer*.h）", "rect": [3285, 92, 1307, 663]}, {"name": "D", "letter": "D", "title": "D. 统计与追踪（TaskStats.h / OperatorStats.h / Trace.h）", "rect": [3285, 785, 1968.0, 663]}], "nodes": [{"id": "n0", "name": "Task", "title": "Task", "st": [], "kind": "class", "panel": "A", "lines": ["+ start(maxDrivers)  Task.h:202", "+ next(future)  Task.h:233", "+ terminate(state)  Task.cpp:2273", "- driverFactories_  Task.h:1200", "- drivers_  Task.h:1201", "- taskStats_ / state_  :1329/:1311"], "x": 264.75, "y": 152, "w": 271, "h": 138}, {"id": "n1", "name": "DriverFactory", "title": "DriverFactory", "st": [], "kind": "class", "panel": "A", "lines": ["- planNodes  Driver.h:696", "- consumerSupplier  :699", "- maxDrivers / numDrivers  :701/:705", "+ createDriver()  :728", "+ replaceOperators()  :737", "- inputDriver / outputDriver  :717/:720"], "x": 70, "y": 354, "w": 308, "h": 138}, {"id": "n2", "name": "Driver", "title": "Driver", "st": [], "kind": "class", "panel": "A", "lines": ["- ctx_ : unique_ptr<DriverCtx>  Driver.h:632", "- operators_ : vector<Operator>  :656", "- state_ : ThreadState  :647", "+ enqueue() / run()  Driver.cpp:233/:771", "+ runInternal()  Driver.cpp:493", "+ close()  Driver.cpp:934"], "x": 404, "y": 354, "w": 345, "h": 138}, {"id": "n3", "name": "DriverCtx", "title": "DriverCtx", "st": [], "kind": "class", "panel": "A", "lines": ["- driverId / pipelineId  Driver.h:272-273", "- splitGroupId / partitionId  :276/:279", "- task : shared_ptr<Task>  :281", "- driver : Driver*  :282", "+ addOperatorPool()  :300   + makeSpillConfig()  :305"], "x": 70, "y": 556, "w": 410, "h": 121}, {"id": "n4", "name": "Operator «abstract»", "title": "Operator", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["+ needsInput() = 0  Operator.h:226", "+ addInput() = 0  :231", "+ getOutput() = 0  :285", "+ isBlocked(future) = 0  :292", "+ noMoreInput()  :252   + isFinished() = 0  :299", "+ reclaimableBytes() / reclaim()  :403/:416", "- stats_ : Synchronized<OperatorStats>  :652"], "x": 506, "y": 556, "w": 374, "h": 155}, {"id": "n5", "name": "SourceOperator", "title": "SourceOperator", "st": [], "kind": "class", "panel": "A", "lines": [": pipeline 首个算子  Operator.h:708-709", "+ needsInput() = false  :724-726", "+ addInput() → VELOX_FAIL  :728-730", "+ noMoreInput() → VELOX_FAIL  :732-734"], "x": 70, "y": 775, "w": 301, "h": 104}, {"id": "n6", "name": "FilterProject", "title": "FilterProject", "st": [], "kind": "class", "panel": "A", "lines": ["= FilterNode(+ProjectNode) 融合", "+ isFilter() = true  FilterProject.h:32", "+ isBlocked() = kNotBlocked  :48-50", "- hasFilter_  :101", "- exprs_ : ExprSet  :109"], "x": 397, "y": 775, "w": 308, "h": 121}, {"id": "n7", "name": "HashAggregation", "title": "HashAggregation", "st": [], "kind": "class", "panel": "A", "lines": ["+ initialize()  HashAggregation.h:30", "+ needsInput()  :36-38", "+ reclaim()  :48", "- groupingSet_  :101", "- isPartialOutput_ / isGlobal_  :89-90"], "x": 731, "y": 775, "w": 301, "h": 121}, {"id": "n8", "name": "HashProbe", "title": "HashProbe", "st": [], "kind": "class", "panel": "A", "lines": ["+ needsInput()  HashProbe.h:36-49", "+ isBlocked()  HashProbe.cpp:600-625", "+ reclaim()  HashProbe.h:62", "- joinBridge_ → HashJoinBridge  :378", "- table_ : shared_ptr<BaseHashTable>", "  HashProbe.h:428"], "x": 1058, "y": 775, "w": 286, "h": 138}, {"id": "n9", "name": "HashBuild «final»", "title": "HashBuild", "st": ["final"], "kind": "class", "panel": "A", "lines": ["- State{kRunning,kYield,kWaitForBuild,", "  kWaitForProbe,kFinish}  HashBuild.h:42-53", "+ getOutput() = nullptr  :68-70", "+ isBlocked()  HashBuild.cpp:959", "- joinBridge_  HashBuild.h:222"], "x": 1370, "y": 775, "w": 337, "h": 121}, {"id": "n10", "name": "OrderBy", "title": "OrderBy", "st": [], "kind": "class", "panel": "A", "lines": [": 全量排序，暂存 RowContainer  OrderBy.h:24-33", "+ needsInput()  :40-42", "+ isBlocked() = kNotBlocked  OrderBy.h:47-49", "+ isFinished() = finished_  :51-53"], "x": 1733, "y": 775, "w": 345, "h": 104}, {"id": "n11", "name": "Window", "title": "Window", "st": [], "kind": "class", "panel": "A", "lines": ["+ initialize() 选 WindowBuild  Window.h:46", "+ needsInput()  :53-55", "+ isFinished()  :63-65", "+ reclaim()  :67-68", "- windowBuild_ : unique_ptr<WindowBuild>", "  Window.h:169"], "x": 2104, "y": 775, "w": 327, "h": 138}, {"id": "n12", "name": "PartitionedOutput", "title": "PartitionedOutput", "st": [], "kind": "class", "panel": "A", "lines": ["+ needsInput() = true  PartitionedOutput.h:171-173", "+ isBlocked() → kWaitForConsumer", "  PartitionedOutput.h:175-182", "- partitionFunction_  :215", "- bufferManager_ : weak_ptr  :218", "- destinations_ : vector<Destination>  :233"], "x": 2457, "y": 775, "w": 388, "h": 138}, {"id": "n13", "name": "TableWriter", "title": "TableWriter", "st": [], "kind": "class", "panel": "A", "lines": ["+ isBlocked()  TableWriter.h:107", "+ addInput()  :111   + noMoreInput()  :113", "+ getOutput()  :148", "- dataSink_ : connector::DataSink  :264"], "x": 2871, "y": 775, "w": 330, "h": 104}, {"id": "n14", "name": "TableScan", "title": "TableScan", "st": [], "kind": "class", "panel": "A", "lines": ["+ getOutput()  TableScan.h:31", "+ isBlocked()  :33-39   + close()  :47", "+ canAddDynamicFilter()  :57-59", "- dataSource_->next()  TableScan.cpp:154"], "x": 70, "y": 977, "w": 315, "h": 104}, {"id": "n15", "name": "JoinBridge", "title": "JoinBridge", "st": [], "kind": "class", "panel": "B", "lines": ["+ start()  JoinBridge.h:28", "+ cancel()  :32", "- mutex_ / started_  :37-38", "- promises_ : vector<ContinuePromise>  :39", "- cancelled_  :40"], "x": 70, "y": 1215, "w": 330, "h": 121}, {"id": "n16", "name": "HashJoinBridge", "title": "HashJoinBridge", "st": [], "kind": "class", "panel": "B", "lines": ["+ start()  HashJoinBridge.h:44", "+ addBuilder()  :49", "+ setHashTable(table, ...)  :56/:62", ": build pipeline → probe pipeline 交付哈希表  :38-41"], "x": 70, "y": 1417, "w": 390, "h": 104}, {"id": "n17", "name": "WindowBuild «abstract»", "title": "WindowBuild", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["+ needsInput() = 0  WindowBuild.h:42", "+ addInput() = 0  :45", "+ spill() = 0  :48", "+ noMoreInput() = 0  :58", "+ hasNextPartition() = 0  :62", "+ nextPartition() = 0  :69"], "x": 426, "y": 1215, "w": 286, "h": 138}, {"id": "n18", "name": "SortWindowBuild", "title": "SortWindowBuild", "st": [], "kind": "class", "panel": "B", "lines": [": 排序型构建  SortWindowBuild.h:27"], "x": 738, "y": 1215, "w": 258, "h": 53}, {"id": "n19", "name": "memory::MemoryReclaimer «abstract»", "title": "memory::MemoryReclaimer", "st": ["abstract"], "kind": "abstract", "panel": "B", "lines": ["+ enterArbitration()", "  common/memory/MemoryArbitrator.h:342", "+ reclaimableBytes()  :377", "+ reclaim()  :391   + abort()  :404", "+ create(priority) «static»  :331"], "x": 1022, "y": 1215, "w": 301, "h": 121}, {"id": "n20", "name": "Operator::MemoryReclaimer", "title": "Operator::MemoryReclaimer", "st": [], "kind": "class", "panel": "B", "lines": ["+ enterArbitration()", "  → Task::enterSuspended  Operator.cpp:664-695", "+ reclaim() → op_->reclaim()  :728-784", "- driver_ : weak_ptr<Driver>  Operator.h:584", "- op_ : Operator*  :585"], "x": 1349, "y": 1215, "w": 359, "h": 121}, {"id": "n21", "name": "桥接与等待（事实）", "title": "桥接与等待（事实）", "st": [], "kind": "note", "panel": "C", "lines": ["HashBuild::setHashTable → HashJoinBridge；HashProbe 以", "kWaitForJoinBuild 等待 (HashBuild.cpp:39,", "    HashProbe.cpp:93)", "回收前校验 driver 不在非可回收区 (Operator.cpp:741-765)"], "x": 4136, "y": 573, "w": 412, "h": 104}, {"id": "n22", "name": "Exchange", "title": "Exchange", "st": [], "kind": "class", "panel": "C", "lines": [": SourceOperator 子类  Exchange.h:39", "+ getOutput()  :52   + isBlocked()  :56", "+ isFinished()  Exchange.cpp:142-143", "- exchangeClient_ : shared_ptr<ExchangeClient>", "  Exchange.h:108", "- processSplits_ (driverId==0)  :102", "- currentPages_  :117"], "x": 3329.0, "y": 152, "w": 359, "h": 155}, {"id": "n23", "name": "ExchangeClient", "title": "ExchangeClient", "st": [], "kind": "class", "panel": "C", "lines": ["+ addRemoteTaskId()  ExchangeClient.h:81", "+ noMoreRemoteTasks()  :83   + close()  :86", "+ next(consumerId, maxBytes, ...)  :105-106", "+ stats()  :91", "- queue_ : shared_ptr<ExchangeQueue>  :146", "- sources_ : vector<ExchangeSource>  :149"], "x": 3340.0, "y": 371, "w": 337, "h": 138}, {"id": "n24", "name": "ExchangeQueue", "title": "ExchangeQueue", "st": [], "kind": "class", "panel": "C", "lines": ["+ enqueueLocked()  ExchangeQueue.h:110", "+ dequeueLocked()  :130-135", "+ setError()  :117", "- numberOfConsumers_ / minOutputBatchBytes_", "  ExchangeQueue.h:214-215", "- queue_ : deque<SerializedPage>  :223"], "x": 3329, "y": 573, "w": 337, "h": 138}, {"id": "n25", "name": "ExchangeSource «abstract»", "title": "ExchangeSource", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ create(...) «static»  ExchangeSource.h:38", "+ registerFactory()  :145", "+ shouldRequestLocked() = 0  :56", "+ request(maxBytes, maxWait) = 0  :84-86", "+ requestDataSizes() = 0  :92-93   + close() = 0  :105", "- queue_ : shared_ptr<ExchangeQueue>  :163"], "x": 3692, "y": 573, "w": 418, "h": 138}, {"id": "n26", "name": "OutputBufferManager", "title": "OutputBufferManager", "st": [], "kind": "class", "panel": "C", "lines": ["+ initializeTask()  OutputBufferManager.h", "  :32-36", "+ enqueue()  :53-57", "+ getData()  :87-93", "+ acknowledge()  :67   + deleteResults()  :70", "+ removeTask()  :95   + getInstanceRef()  :97"], "x": 3714.0, "y": 152, "w": 352, "h": 138}, {"id": "n27", "name": "OutputBuffer", "title": "OutputBuffer", "st": [], "kind": "class", "panel": "C", "lines": ["+ enqueue(dest, page, future)", "  OutputBuffer.h:281-284", "+ acknowledge()  :294   + deleteResults()  :300", "+ getData(...)  :302-307   + terminate()  :311", "+ isOverutilized()  :322   + stats()  :325", "- kContinuePct = 90  :330"], "x": 3706.5, "y": 371, "w": 367, "h": 138}, {"id": "n28", "name": "core::PartitionFunction «abstract»", "title": "core::PartitionFunction", "st": ["abstract"], "kind": "abstract", "panel": "C", "lines": ["+ partition(rows, partitions)", "  core/PlanNode.h:2195 / :2205"], "x": 4092.0, "y": 152, "w": 294, "h": 70}, {"id": "n29", "name": "HashPartitionFunction", "title": "HashPartitionFunction", "st": [], "kind": "class", "panel": "C", "lines": [": 按 key 哈希选分区", "  HashPartitionFunction.h:30"], "x": 4125.5, "y": 371, "w": 227, "h": 70}, {"id": "n30", "name": "数据流（事实）", "title": "数据流（事实）", "st": [], "kind": "note", "panel": "D", "lines": ["Exchange::isBlocked → ExchangeClient::next", "  → ExchangeQueue 取页 (Exchange.cpp:115)", "PartitionedOutput → OutputBufferManager::enqueue", "  → OutputBuffer (PartitionedOutput.h:218)", "OutputBuffer 持有 task_：deleteResults", "  → task->setAllOutputConsumed()", "  (TaskDriverOperatorLifecycle.md:10-16)"], "x": 3758, "y": 1249, "w": 374, "h": 155}, {"id": "n31", "name": "TaskStats", "title": "TaskStats", "st": [], "kind": "class", "panel": "D", "lines": ["- pipelineStats : vector<PipelineStats>  TaskStats.h:70", "- numBlockedDrivers  :107", "- outputBufferStats : optional<OutputBuffer::Stats>", "  TaskStats.h:116", "- executionStartTimeMs / endTimeMs  :73/:87"], "x": 3329, "y": 845, "w": 425, "h": 121}, {"id": "n32", "name": "trace::OperatorTraceInputWriter", "title": "trace::OperatorTraceInputWriter", "st": [], "kind": "class", "panel": "D", "lines": ["+ write(rows)  OperatorTraceWriter.h:46", "+ finish()  :49", "- op_input_trace.data  Trace.h:35", "- op_trace_summary.json  Trace.h:34"], "x": 3780, "y": 845, "w": 308, "h": 104}, {"id": "n33", "name": "PipelineStats", "title": "PipelineStats", "st": [], "kind": "class", "panel": "D", "lines": ["- operatorStats : vector<OperatorStats>", "  TaskStats.h:35", "- driverStats : vector<DriverStats>  :38", "- inputPipeline / outputPipeline  :41/:44"], "x": 3354.0, "y": 1030, "w": 323, "h": 104}, {"id": "n34", "name": "PlanNodeStats", "title": "PlanNodeStats", "st": [], "kind": "class", "panel": "D", "lines": ["+ toPlanStats(TaskStats)  PlanNodeStats.h:161", "+ toPlanStatsJson()  :163 / .cpp:245", "- 按 planNodeId 累加算子统计  :30-37"], "x": 3703.0, "y": 1030, "w": 352, "h": 87}, {"id": "n35", "name": "trace::TaskTraceMetadataWriter", "title": "trace::TaskTraceMetadataWriter", "st": [], "kind": "class", "panel": "D", "lines": ["+ write(queryCtx, planNode)  TaskTraceWriter.h:28-31", "- task_trace_meta.json  Trace.h:31"], "x": 4081.0, "y": 1030, "w": 403, "h": 70}, {"id": "n36", "name": "trace::OperatorTraceScan", "title": "trace::OperatorTraceScan", "st": [], "kind": "class", "panel": "D", "lines": [": SourceOperator 子类，回放算子输入", "  OperatorTraceScan.h:41", "- 经 OperatorTraceInputReader 读页", "  OperatorTraceReader.h:27 / :37"], "x": 4510.0, "y": 1030, "w": 263, "h": 104}, {"id": "n37", "name": "OperatorStats", "title": "OperatorStats", "st": [], "kind": "class", "panel": "D", "lines": ["- isBlockedTiming / addInputTiming", "  OperatorStats.h:115 / :121", "- getOutputTiming / finishTiming  :134/:148", "- blockedWallNanos  :146   - runtimeStats  :182", "- memoryStats  :155   - numDrivers  :184", "+ addInputVector()  :202   + addOutputVector()  :208", "+ add()  :215"], "x": 3329, "y": 1249, "w": 403, "h": 155}, {"id": "n38", "name": "采集点（事实）", "title": "采集点（事实）", "st": [], "kind": "note", "panel": "D", "lines": ["Driver::withDeltaCpuWallTimer 包裹 isBlocked /", "  getOutput / addInput / finish (Driver.cpp:574/:611/", "    :631/:678)", "Driver::closeOperators → Operator::stats(true)", "  → Task::addOperatorStats (Driver.cpp:833-845)", "TraceScanNode → OperatorTraceScan", "  (LocalPlanner.cpp:650-653)"], "x": 4799.0, "y": 1030, "w": 410, "h": 155}], "edges": [{"id": "e0", "kind": "comp", "src": "Task", "dst": "DriverFactory", "label": "driverFactories_"}, {"id": "e1", "kind": "comp", "src": "Task", "dst": "Driver", "label": "drivers_"}, {"id": "e2", "kind": "dep", "src": "DriverFactory", "dst": "Driver", "label": ""}, {"id": "e3", "kind": "comp", "src": "Driver", "dst": "DriverCtx", "label": "ctx_"}, {"id": "e4", "kind": "comp", "src": "Driver", "dst": "Operator «abstract»", "label": "operators_"}, {"id": "e5", "kind": "inh", "src": "Operator «abstract»", "dst": "SourceOperator", "label": ""}, {"id": "e6", "kind": "inh", "src": "Operator «abstract»", "dst": "FilterProject", "label": ""}, {"id": "e7", "kind": "inh", "src": "Operator «abstract»", "dst": "HashAggregation", "label": ""}, {"id": "e8", "kind": "inh", "src": "Operator «abstract»", "dst": "HashProbe", "label": ""}, {"id": "e9", "kind": "inh", "src": "Operator «abstract»", "dst": "HashBuild «final»", "label": ""}, {"id": "e10", "kind": "inh", "src": "Operator «abstract»", "dst": "OrderBy", "label": ""}, {"id": "e11", "kind": "inh", "src": "Operator «abstract»", "dst": "Window", "label": ""}, {"id": "e12", "kind": "inh", "src": "Operator «abstract»", "dst": "PartitionedOutput", "label": ""}, {"id": "e13", "kind": "inh", "src": "Operator «abstract»", "dst": "TableWriter", "label": ""}, {"id": "e14", "kind": "inh", "src": "SourceOperator", "dst": "TableScan", "label": ""}, {"id": "e15", "kind": "inh", "src": "JoinBridge", "dst": "HashJoinBridge", "label": ""}, {"id": "e16", "kind": "comp", "src": "Exchange", "dst": "ExchangeClient", "label": "exchangeClient_"}, {"id": "e17", "kind": "comp", "src": "ExchangeClient", "dst": "ExchangeQueue", "label": "queue_"}, {"id": "e18", "kind": "comp", "src": "ExchangeClient", "dst": "ExchangeSource «abstract»", "label": "sources_"}, {"id": "e19", "kind": "comp", "src": "OutputBufferManager", "dst": "OutputBuffer", "label": "buffers_ by taskId"}, {"id": "e20", "kind": "inh", "src": "core::PartitionFunction «abstract»", "dst": "HashPartitionFunction", "label": ""}, {"id": "e21", "kind": "comp", "src": "TaskStats", "dst": "PipelineStats", "label": "pipelineStats"}, {"id": "e22", "kind": "dep", "src": "TaskStats", "dst": "PlanNodeStats", "label": "toPlanStats()"}, {"id": "e23", "kind": "dep", "src": "trace::OperatorTraceInputWriter", "dst": "trace::OperatorTraceScan", "label": "回放读取"}, {"id": "e24", "kind": "comp", "src": "PipelineStats", "dst": "OperatorStats", "label": "operatorStats[id]"}], "title": "第7章 执行引擎 类图", "subtitle": "源码锚点：repos/velox  velox/exec/（基线分支 gluten-20260829）；节点内行号默认相对 velox/exec/<同名头文件>，跨目录的写全路径"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

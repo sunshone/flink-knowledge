@@ -1,0 +1,47 @@
+# velox 内核知识库总结
+
+velox 列式引擎内核知识库（十章）的网页版总结：每一章一页，外加一个总览页。页面是静态的，直接用浏览器打开 `index.html` 即可，不需要联网，也不需要启动服务。
+
+## 内容来源
+
+- 章节文档：`/root/gfv/skills/velox-kernel-knowledge-base/references/ch01` 到 `ch10`。
+- 总览页的表格：`/root/gfv/skills/velox-kernel-knowledge-base/SKILL.md`。
+- 交互式类图：`/root/gfv/knowledgeBase/velox-kernel-ch01` 到 `ch10` 的页面。
+
+源码基线是 `/root/gfv/repos/velox` 的分支 `gluten-20260829`。锚点格式是 `目录/文件.扩展名:行号`，路径相对 `repos/velox/velox/`。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `index.html` | 总览：十章总表、查询路径时序图、跨章关键结论、按场景阅读、待核实清单 |
+| `01-*.html` 到 `10-*.html` | 十章的总结页 |
+| `assets/` | 页面样式与脚本 |
+| `diagrams/*.svg` | 生成的图，可单独打开 |
+| `class-diagrams/` | 十章的交互式类图页和入口页 `velox-kernel-class-diagrams.html`；各章页面链接到这里，类图页中指向章节文档的链接指向 GitHub 上的 skills 仓库 |
+| `diagrams/gfv-query-path.puml` | 时序图的 PlantUML 源文件 |
+| `diagrams/flow-evidence.md` | 每张流程图的各步骤对应的原文依据 |
+| `tools/flows.json` | 各章流程图的步骤数据 |
+| `tools/build.py` | 生成图，并把生成块写回页面 |
+
+## 构建与检查
+
+需要 Python 3；时序图还需要 Java 和 PlantUML（`bash <技能目录>/scripts/plantuml_setup.sh` 可安装）。
+
+```bash
+python3 tools/build.py                                        # 生成图，并重写页面里的生成块
+python3 "$SKILL_SCRIPTS/preview.py" --root .                  # 流程图的 PNG 预览（不含中文字形）
+python3 "$SKILL_SCRIPTS/puml.py" diagrams/gfv-query-path.puml --png -o diagrams/preview   # 时序图的 PNG 预览
+python3 "$SKILL_SCRIPTS/check_html.py" .                      # 页面结构、链接与锚点检查
+```
+
+`SKILL_SCRIPTS` 指 `flink-operator-html-analysis` 技能的 `scripts/` 目录。
+
+## 页面里的标记
+
+页面正文是转写好的静态内容。下面两类标记之间的内容由 `tools/build.py` 覆盖，不要手工修改：
+
+| 标记 | 内容 |
+|---|---|
+| `<!--DIAGRAM:名称--> … <!--/DIAGRAM:名称-->` | 内联的图，同时写入 `diagrams/名称.svg` |
+| `<!--SNIPPET:kb:名称--> … <!--/SNIPPET:kb:名称-->` | 总览页里取自 `SKILL.md` 的表格和列表 |

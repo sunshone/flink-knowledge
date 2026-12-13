@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 5 章 表达式编译与求值 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 5 章 表达式编译与求值</h1>
+<p class="lead">本章覆盖 <code>velox/expression/</code> 目录：把 <code>core::ITypedExpr</code> 树编译为可执行的 <code>Expr</code> 树，并在批次上向量化求值。编译期讲已注册重写、公共子表达式去重、扁平化、函数名解析与常量折叠；运行期讲编码剥离、空值处理、错误处理与特殊形式求值，并逐一说明求值上下文、向量函数契约、签名绑定、cast 钩子与简单函数适配的类职责。本章位于计划表示（第 4 章）与算子驱动（第 7 章）之间，依赖类型系统（第 2 章）与向量编码（第 3 章）；函数库的注册入口只讲编译期如何被解析，UDF 写法归第 6 章。</p>
+
+<h2 id="s1">5.1 定位与范围</h2>
+<ul class="points">
+  <li>本章覆盖 <code>velox/expression/</code> 目录：把 <code>core::ITypedExpr</code> 树编译为可执行的 <code>Expr</code> 树，并在批次上向量化求值。</li>
+  <li>三层表示的边界：第 4 章产出 <code>TypedExprPtr</code>，本章 <code>ExprSet</code> 构造时调用 <code>compileExpressions</code> 完成编译（<code>expression/Expr.cpp:1764</code>、<code>expression/ExprCompiler.h:29</code>）。</li>
+  <li>运行期求值的两种实现：通用 <code>VectorFunction</code>（<code>expression/VectorFunction.h:36</code>）与特殊形式 <code>SpecialForm</code>（<code>expression/SpecialForm.h:22</code>）。</li>
+  <li>函数库的注册入口（<code>registerVectorFunction</code>、<code>registerSimpleFunction</code>）本章只讲"编译期如何被解析"，UDF 写法归第 6 章。</li>
+  <li>不在本章范围：算子如何驱动 <code>ExprSet</code>（第 7 章）、内存池实现（第 8 章）。</li>
+</ul>
+
+<h2 id="s2">5.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>expression/Expr.h</code> / <code>Expr.cpp</code></td><td>可执行表达式基类、求值主流程、CSE 复用、字典记忆化</td><td><code>Expr</code>、<code>ExprSet</code>、<code>ExprSetSimplified</code>、<code>MutableRemainingRows</code>、<code>ExprStats</code></td></tr>
+    <tr><td><code>expression/ExprCompiler.h</code> / <code>ExprCompiler.cpp</code></td><td><code>TypedExpr</code> → <code>Expr</code> 编译、常量折叠、去重、扁平化、lambda 捕获</td><td><code>compileExpressions</code>、<code>Scope</code></td></tr>
+    <tr><td><code>expression/EvalCtx.h</code> / <code>EvalCtx.cpp</code></td><td>求值上下文：输入行、错误、剥离字段、行集合、向量池</td><td><code>EvalCtx</code>、<code>EvalErrors</code>、<code>ContextSaver</code>、<code>LocalSelectivityVector</code>、<code>LocalDecodedVector</code></td></tr>
+    <tr><td><code>expression/PeeledEncoding.h</code> / <code>.cpp</code></td><td>剥离公共编码层并在内层行上求值后再包装</td><td><code>PeeledEncoding</code></td></tr>
+    <tr><td><code>expression/VectorFunction.h</code> / <code>.cpp</code></td><td>向量函数接口与全局注册表</td><td><code>VectorFunction</code>、<code>VectorFunctionEntry</code>、<code>VectorFunctionMap</code></td></tr>
+    <tr><td><code>expression/FunctionMetadata.h</code></td><td>函数元数据：确定性、默认空值、扁平化</td><td><code>VectorFunctionMetadata</code></td></tr>
+    <tr><td><code>expression/SpecialForm.h</code></td><td>特殊形式基类</td><td><code>SpecialForm</code></td></tr>
+    <tr><td><code>expression/SpecialFormRegistry.h</code> / <code>.cpp</code></td><td>函数名 → <code>FunctionCallToSpecialForm</code> 的全局注册表</td><td><code>SpecialFormRegistry</code></td></tr>
+    <tr><td><code>expression/FunctionCallToSpecialForm.h</code> / <code>.cpp</code></td><td>特殊形式的类型解析与构造接口</td><td><code>FunctionCallToSpecialForm</code></td></tr>
+    <tr><td><code>expression/RegisterSpecialForm.h</code> / <code>.cpp</code></td><td>注册基础特殊形式名</td><td><code>registerFunctionCallToSpecialForms</code></td></tr>
+    <tr><td><code>expression/FieldReference.h</code> / <code>.cpp</code></td><td>输入列引用</td><td><code>FieldReference</code></td></tr>
+    <tr><td><code>expression/ConstantExpr.h</code> / <code>.cpp</code></td><td>常量字面量</td><td><code>ConstantExpr</code></td></tr>
+    <tr><td><code>expression/CastExpr.h</code> / <code>-inl.h</code> / <code>.cpp</code></td><td>cast / try_cast 特殊形式与自定义类型 cast 接口</td><td><code>CastExpr</code>、<code>CastOperator</code>、<code>CastCallToSpecialForm</code></td></tr>
+    <tr><td><code>expression/CastHooks.h</code> / <code>PrestoCastHooks.h</code> / <code>.cpp</code></td><td>cast 方言钩子</td><td><code>CastHooks</code>、<code>PrestoCastHooks</code>、<code>PolicyType</code></td></tr>
+    <tr><td><code>expression/CastTypeChecker.h</code></td><td>编译期校验 UDF 类型与向量类型同 Kind</td><td><code>CastTypeChecker&lt;T&gt;</code></td></tr>
+    <tr><td><code>expression/ConjunctExpr.h</code> / <code>.cpp</code></td><td>AND / OR 短路求值与选择性重排</td><td><code>ConjunctExpr</code></td></tr>
+    <tr><td><code>expression/SwitchExpr.h</code> / <code>.cpp</code></td><td>CASE / IF / SWITCH</td><td><code>SwitchExpr</code>、<code>IfCallToSpecialForm</code></td></tr>
+    <tr><td><code>expression/CoalesceExpr.h</code> / <code>.cpp</code></td><td>COALESCE</td><td><code>CoalesceExpr</code></td></tr>
+    <tr><td><code>expression/TryExpr.h</code> / <code>.cpp</code></td><td>TRY：错误行置 NULL</td><td><code>TryExpr</code></td></tr>
+    <tr><td><code>expression/LambdaExpr.h</code> / <code>.cpp</code></td><td>高阶函数的 lambda 与捕获</td><td><code>LambdaExpr</code></td></tr>
+    <tr><td><code>expression/RowConstructor.h</code> / <code>.cpp</code></td><td>行构造</td><td><code>RowConstructorCallToSpecialForm</code></td></tr>
+    <tr><td><code>expression/FunctionSignature.h</code> / <code>.cpp</code></td><td>函数签名与签名变量</td><td><code>FunctionSignature</code>、<code>SignatureVariable</code>、<code>FunctionSignatureBuilder</code></td></tr>
+    <tr><td><code>expression/TypeSignature.h</code> / <code>.cpp</code></td><td>签名中的类型表达式</td><td><code>TypeSignature</code></td></tr>
+    <tr><td><code>expression/SignatureBinder.h</code> / <code>.cpp</code></td><td>实参类型绑定签名并推出返回类型</td><td><code>SignatureBinderBase</code>、<code>SignatureBinder</code></td></tr>
+    <tr><td><code>expression/ReverseSignatureBinder.h</code> / <code>.cpp</code></td><td>由返回类型反推变量绑定</td><td><code>ReverseSignatureBinder</code></td></tr>
+    <tr><td><code>expression/signature_parser/</code></td><td>签名字符串解析器（flex/bison）</td><td><code>parseTypeSignature</code>（<code>expression/signature_parser/SignatureParser.h:38</code>）</td></tr>
+    <tr><td><code>expression/type_calculation/</code></td><td>整数变量约束表达式求值（flex/bison）</td><td><code>evaluate</code>（<code>expression/type_calculation/TypeCalculation.h:23</code>）</td></tr>
+    <tr><td><code>expression/SimpleFunctionAdapter.h</code></td><td>UDF → <code>VectorFunction</code> 适配模板</td><td><code>SimpleFunctionAdapter&lt;FUNC&gt;</code>、<code>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</code></td></tr>
+    <tr><td><code>expression/SimpleFunctionRegistry.h</code> / <code>.cpp</code></td><td>简单函数全局注册表与解析</td><td><code>SimpleFunctionRegistry</code>、<code>ResolvedSimpleFunction</code></td></tr>
+    <tr><td><code>expression/VectorReaders.h</code> / <code>VectorWriters.h</code> / <code>StringWriter.h</code> / <code>GenericWriter.cpp</code></td><td>UDF 读写向量的视图与写出器</td><td><code>VectorReader&lt;T&gt;</code>、<code>VectorWriter&lt;T&gt;</code>、<code>StringWriter</code>、<code>GenericWriter</code></td></tr>
+    <tr><td><code>expression/ComplexViewTypes.h</code> / <code>ComplexWriterTypes.h</code></td><td>复杂类型视图/写出器实现</td><td><code>ArrayView</code>、<code>MapView</code>、<code>RowView</code>、<code>GenericView</code>、<code>VectorWriterBase</code></td></tr>
+    <tr><td><code>expression/UdfTypeResolver.h</code></td><td>UDF 类型 ↔ 视图/写出器类型的映射</td><td><code>resolver&lt;T&gt;</code></td></tr>
+    <tr><td><code>expression/DecodedArgs.h</code></td><td>为函数参数批量解码</td><td><code>DecodedArgs</code></td></tr>
+    <tr><td><code>expression/ExprToSubfieldFilter.h</code> / <code>.cpp</code></td><td>叶子谓词 → 子列过滤器（reader 下推）</td><td><code>ExprToSubfieldFilterParser</code>、<code>PrestoExprToSubfieldFilterParser</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">5.3 核心概念</h2>
+<dl class="terms">
+  <dt>TypedExpr（计划层表达式）</dt><dd>带类型的不可变表达式树节点，是编译输入（<code>core/Expressions.h:210</code>）。</dd>
+  <dt>Expr（可执行表达式）</dt><dd>编译产物，持有输入 <code>Expr</code>、可选 <code>VectorFunction</code> 与元数据（<code>expression/Expr.h:141</code>）。</dd>
+  <dt>ExprSet</dt><dd>一起求值的一组顶层 <code>Expr</code>，负责公共子表达式去重后的复用与重置（<code>expression/Expr.h:701-711</code>）。</dd>
+  <dt>EvalCtx</dt><dd>一次求值的上下文：基行、错误集合、剥离后的字段、是否最终选择集（<code>expression/EvalCtx.h:218-220</code>）。</dd>
+  <dt>SelectivityVector</dt><dd>当前需要求值的行集合；特殊形式会在其子集上递归求值（<code>expression/Expr.h:174-178</code>）。</dd>
+  <dt>特殊形式（SpecialForm）</dt><dd>需要自定义参数求值或错误处理的表达式，重写 <code>evalSpecialForm</code>（<code>expression/Expr.h:211-214</code>）。</dd>
+  <dt>VectorFunction</dt><dd>对整列向量计算的函数抽象，核心接口是 <code>apply</code>（<code>expression/VectorFunction.h:79-84</code>）。</dd>
+  <dt>默认空值行为（defaultNullBehavior）</dt><dd>任一参数为 NULL 则结果为 NULL，引擎保证 <code>apply</code> 看不到这些行（<code>expression/FunctionMetadata.h:39-42</code>）。</dd>
+  <dt>编码剥离（Peeling）</dt><dd>把输入列的公共 CONSTANT/DICTIONARY/SEQUENCE 外层剥掉，在内层行上计算后再包装回去（<code>expression/PeeledEncoding.h:29-33</code>）。</dd>
+  <dt>确定性（deterministic）</dt><dd>当前函数确定性由元数据决定，表达式确定性 = 自身确定性 AND 全部输入确定性（<code>expression/Expr.cpp:213-238</code>）。</dd>
+  <dt>函数签名（FunctionSignature）</dt><dd>返回类型签名、参数类型签名列表、变量表、是否变参（<code>expression/FunctionSignature.h:110-130</code>）。</dd>
+  <dt>签名绑定（SignatureBinder）</dt><dd>用实参类型解析签名中的类型变量与整数变量，并计算返回类型（<code>expression/SignatureBinder.h:60-68</code>）。</dd>
+  <dt>常量折叠</dt><dd>编译期对常量表达式试算一次并替换为 <code>ConstantExpr</code>（<code>expression/ExprCompiler.cpp:302-342</code>）。</dd>
+</dl>
+
+<h2 id="s4">5.4 关键类详解</h2>
+<h3>Expr</h3>
+<p>职责：统一的求值入口；非特殊形式时负责求参数、处理空值与错误、调用 <code>VectorFunction</code>（<code>expression/Expr.cpp:1400-1453</code>）。</p>
+<ul class="points">
+  <li>关键接口：<code>eval(rows, context, result, parentExprSet)</code>（<code>expression/Expr.h:174-178</code>）；<code>evalFlatNoNulls</code> 快路径（<code>expression/Expr.h:193-197</code>）；<code>evalSimplified</code> 简化路径（<code>expression/Expr.h:206-209</code>）。</li>
+  <li>虚接口：<code>evalSpecialForm</code> 默认 <code>VELOX_NYI</code>，仅特殊形式重写（<code>expression/Expr.h:214-219</code>）；<code>isConditional</code> 默认 false（<code>expression/Expr.h:285-287</code>）；<code>computeDistinctFields</code>（<code>expression/Expr.h:579</code>）。</li>
+  <li>关键成员：<code>type_</code>、<code>inputs_</code>、<code>vectorFunction_</code>、<code>vectorFunctionMetadata_</code>、<code>specialForm_</code> 均为 const（<code>expression/Expr.h:581-588</code>）。</li>
+  <li>元数据：<code>distinctFields_</code>、<code>propagatesNulls_</code>、<code>deterministic_</code>、<code>hasConditionals_</code>、<code>isMultiplyReferenced_</code>，由 <code>computeMetadata</code> 计算（<code>expression/Expr.h:596-615</code>、<code>expression/Expr.cpp:222-293</code>）。</li>
+  <li>不变量：<code>specialForm_</code> 为 true 时 <code>vectorFunction_</code> 为空，<code>isCurrentFunctionDeterministic</code> 对特殊形式恒返回 true（<code>expression/Expr.cpp:213-220</code>）。</li>
+  <li>不变量：<code>supportsFlatNoNullsFastPath_</code> 要求函数支持、结果为定宽原始类型且全部输入支持（<code>expression/Expr.cpp:125-128</code>）。</li>
+  <li>不变量：常量输入在构造时缓存到 <code>constantInputs_</code>，快路径直接搬运不再求值（<code>expression/Expr.cpp:130-140</code>、<code>expression/Expr.cpp:741-759</code>）。</li>
+  <li><code>propagatesNulls_</code> 规则：特殊形式调用 <code>computePropagatesNulls</code>；无默认空值行为的函数为 false；否则要求非传播参数依赖的字段集合是传播参数字段集合的子集（<code>expression/Expr.cpp:246-281</code>）。</li>
+</ul>
+<h3>ExprSet</h3>
+<p>职责：持有顶层 <code>exprs_</code>，构造时编译并合并 <code>distinctFields_</code>/<code>multiplyReferencedFields_</code>（<code>expression/Expr.cpp:1759-1770</code>）。</p>
+<ul class="points">
+  <li>关键接口：<code>eval(begin, end, initialize, rows, ctx, result)</code>，<code>initialize</code> 为 true 时先 <code>clearSharedSubexprs</code>（<code>expression/Expr.cpp:1898-1942</code>）。</li>
+  <li>求值前先为所有被多个表达式引用的字段加载 LazyVector，避免条件表达式只加载部分行（<code>expression/Expr.cpp:1910-1919</code>）。</li>
+  <li>构造参数 <code>enableConstantFolding</code>：<code>ExprSetSimplified</code> 固定传 false（<code>expression/Expr.h:807-812</code>）。</li>
+  <li>工厂 <code>makeExprSetFromFlag</code>：<code>expression.eval_simplified</code> 或 gflag <code>force_eval_simplified</code> 为真时返回 <code>ExprSetSimplified</code>（<code>expression/Expr.cpp:1981-1989</code>）。</li>
+  <li>不变量：<code>eval</code> 对每个顶层表达式传入 <code>this</code> 作为 <code>parentExprSet</code>，用于异常上下文（<code>expression/Expr.cpp:1939-1941</code>）。</li>
+</ul>
+<h3>EvalCtx</h3>
+<p>职责：保存基行 <code>row_</code>、错误集合 <code>errors_</code>、剥离字段 <code>peeledFields_</code>、<code>isFinalSelection_</code>/<code>finalSelection_</code>（<code>expression/EvalCtx.h:567-598</code>）。</p>
+<ul class="points">
+  <li>构造时检查全部子列是否为 flat/constant 且无 NULL，得到 <code>inputFlatNoNulls_</code>（<code>expression/EvalCtx.cpp:28-44</code>）。</li>
+  <li>字段访问：<code>getField</code> 优先返回 <code>peeledFields_[index]</code>，已加载的 LazyVector 返回其加载结果（<code>expression/EvalCtx.cpp:280-292</code>）。</li>
+  <li>惰性加载：<code>ensureFieldLoaded</code> 按 <code>finalSelection_</code> 决定加载行集，并把结果写回行或剥离字段（<code>expression/EvalCtx.cpp:294-321</code>）。</li>
+  <li>错误：<code>setError/setErrors</code> 记录行级异常；<code>applyToSelectedNoThrow</code> 逐行捕获，非用户错误的 <code>VeloxException</code> 直接抛出（<code>expression/EvalCtx.h:281-312</code>）。</li>
+  <li>错误模式：<code>throwOnError_</code> 决定抛出还是暂存；<code>captureErrorDetails_</code> 决定是否保存异常对象（<code>expression/EvalCtx.h:381-402</code>）。</li>
+  <li>剥离配套：<code>saveAndReset</code>/<code>restore</code> 配合 <code>ContextSaver</code> 在作用域内替换字段与行集（<code>expression/EvalCtx.h:259-262</code>、<code>expression/EvalCtx.h:605-625</code>）。</li>
+  <li>向量复用：<code>getVector</code>/<code>releaseVector</code>/<code>ensureWritable</code> 全部委托给 <code>ExecCtx</code> 的向量池与内存池（<code>expression/EvalCtx.h:488-516</code>）。</li>
+  <li>结果合并：<code>moveOrCopyResult</code> 在非最终选择集且需保留已有值时拷贝，否则直接移动指针（<code>expression/EvalCtx.h:451-475</code>）。</li>
+  <li>优化开关只读自 <code>ExecCtx::OptimizationParams</code>：字典记忆化、剥离、共享子表达式复用、延迟加载（<code>expression/EvalCtx.h:525-549</code>）。</li>
+</ul>
+<h3>VectorFunction</h3>
+<p>职责：定义整向量函数契约（<code>expression/VectorFunction.h:35-36</code>）。</p>
+<ul class="points">
+  <li>核心接口 <code>apply(rows, args, outputType, context, result)</code>：<code>args</code> 非 const 以允许复用参数内存（<code>expression/VectorFunction.h:79-84</code>）。</li>
+  <li>契约：<code>context.isFinalSelection()</code> 为 false 时结果可能已被部分填充，函数不得覆盖未选中的行（<code>expression/VectorFunction.h:56-66</code>）。</li>
+  <li>契约：<code>result</code> 非空时可能只读，写入前须 <code>BaseVector::ensureWritable</code>（<code>expression/VectorFunction.h:68-73</code>）。</li>
+  <li>可选接口：<code>supportsFlatNoNullsFastPath</code>（<code>expression/VectorFunction.h:86-92</code>）、字符串编码传播接口（<code>expression/VectorFunction.h:94-119</code>）、<code>getCanonicalName</code>（<code>expression/VectorFunction.h:121-123</code>）。</li>
+  <li>辅助实现：<code>AlwaysFailingVectorFunction</code> 延迟报告错误；<code>ApplyNeverCalled</code> 用于字面量 NULL 的默认空值函数（<code>expression/VectorFunction.h:131-161</code>）。</li>
+  <li>注册表：<code>vectorFunctionFactories()</code> 是进程级 <code>folly::Synchronized</code> 映射，键为小写化的函数名（<code>expression/VectorFunction.cpp:60-63</code>、<code>expression/VectorFunction.cpp:25-34</code>）。</li>
+  <li>两种注册：无状态 <code>registerVectorFunction</code> 共享同一实例，内部转为返回固定实例的工厂；有状态 <code>registerStatefulVectorFunction</code> 每个表达式创建新实例（<code>expression/VectorFunction.cpp:157-196</code>）。</li>
+</ul>
+<h3>SpecialForm、FunctionCallToSpecialForm 与 SpecialFormRegistry</h3>
+<ul class="points">
+  <li><code>SpecialForm : public Expr</code>，构造时 <code>specialForm=true</code>，新增 <code>computePropagatesNulls</code> 虚函数（<code>expression/SpecialForm.h:22-43</code>）。</li>
+  <li><code>FunctionCallToSpecialForm</code> 两个纯虚接口：<code>resolveType(argTypes)</code> 与 <code>constructSpecialForm(type, children, trackCpuUsage, config)</code>（<code>expression/FunctionCallToSpecialForm.h:23-40</code>）。</li>
+  <li><code>SpecialFormRegistry</code> 是进程单例，内部为 <code>folly::Synchronized&lt;RegistryType&gt;</code>，键经 <code>sanitizeName</code> 小写化（<code>expression/SpecialFormRegistry.cpp:23-36</code>）。</li>
+</ul>
+<p>基础特殊形式映射表（<code>registerFunctionCallToSpecialForms</code>）：</p>
+<table class="grid">
+  <thead><tr><th>函数名</th><th>构造器</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>and</code> / <code>or</code></td><td><code>ConjunctCallToSpecialForm(isAnd)</code></td><td><code>expression/RegisterSpecialForm.cpp:31-32</code>、<code>expression/RegisterSpecialForm.cpp:42</code></td></tr>
+    <tr><td><code>cast</code> / <code>try_cast</code></td><td><code>CastCallToSpecialForm</code> / <code>TryCastCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:33-36</code></td></tr>
+    <tr><td><code>coalesce</code></td><td><code>CoalesceCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:37-38</code></td></tr>
+    <tr><td><code>if</code></td><td><code>IfCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:39-40</code></td></tr>
+    <tr><td><code>switch</code></td><td><code>SwitchCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:43-44</code></td></tr>
+    <tr><td><code>try</code></td><td><code>TryCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:45-46</code></td></tr>
+    <tr><td><code>row_constructor</code></td><td><code>RowConstructorCallToSpecialForm</code></td><td><code>expression/RegisterSpecialForm.cpp:47-49</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li><code>row_constructor</code> 的构造器返回普通 <code>Expr</code>，其函数来自向量函数表中同名条目，未注册则 <code>VELOX_FAIL</code>（<code>expression/RowConstructor.cpp:34-60</code>）。</li>
+  <li>分工：参数需要条件求值、短路或自定义错误处理时用特殊形式；否则用 <code>VectorFunction</code> 由引擎统一处理参数、空值与错误（<code>expression/Expr.h:211-214</code>、<code>expression/Expr.cpp:1400-1453</code>）。</li>
+</ul>
+<h3>各特殊形式</h3>
+<ul class="points">
+  <li><code>FieldReference</code>：<code>inputs_</code> 为空时表示输入列，并把自身加入 <code>distinctFields_</code>；有输入时表示嵌套字段访问（<code>expression/FieldReference.cpp:23-31</code>、<code>expression/FieldReference.cpp:83-84</code>）。</li>
+  <li><code>FieldReference::index</code> 首次按字段名在行类型中查列下标并缓存到 <code>index_</code>（<code>expression/FieldReference.h:57-65</code>）。</li>
+  <li><code>ConstantExpr</code>：要求值为 CONSTANT 编码，并复制一份避免跨线程共享（<code>expression/ConstantExpr.h:23-36</code>）；求值直接返回包装后的常量（<code>expression/ConstantExpr.cpp:20-46</code>）。</li>
+  <li><code>CastExpr</code>：见 5.4.8。</li>
+  <li><code>ConjunctExpr</code>：<code>isConditional</code> 为 true，<code>propagatesNulls_</code> 恒 false；AND 的参数行集单调不增（<code>expression/ConjunctExpr.h:62-64</code>、<code>expression/ConjunctExpr.h:82-96</code>）。</li>
+  <li><code>ConjunctExpr</code> 求值：先关闭 <code>throwOnError</code>，结果初始化为全 true（AND）/全 false（OR），逐参数在 <code>activeRows</code> 上求值并收缩（<code>expression/ConjunctExpr.cpp:93-166</code>）。</li>
+  <li><code>ConjunctExpr</code> 重排：按配置 <code>adaptive_filter_reordering_enabled</code> 决定是否调用 <code>maybeReorderInputs</code>（<code>expression/ConjunctExpr.cpp:169-178</code>）。</li>
+  <li><code>SwitchExpr</code>：输入按 <code>{condition1, result1, ...[, else]}</code> 排列；求值前把最终选择集固定为 <code>rows</code>（<code>expression/SwitchExpr.h:42-47</code>、<code>expression/SwitchExpr.cpp:68-69</code>）。</li>
+  <li><code>CoalesceExpr</code>：逐参数求值，只在仍为 NULL 的行上继续（<code>expression/CoalesceExpr.cpp:61-85</code>）。</li>
+  <li><code>TryExpr</code>：关闭错误抛出并暂时清空上下文错误，只处理子表达式产生的错误行，将其置 NULL（<code>expression/TryExpr.cpp:21-48</code>、<code>expression/TryExpr.cpp:106-117</code>）。</li>
+  <li><code>LambdaExpr</code>：<code>isConstant</code> 恒 false、<code>propagatesNulls_</code> 恒 false；求值产出 <code>FunctionVector</code>，捕获列拼成 <code>RowVector</code> 供函数体使用（<code>expression/LambdaExpr.h:38-40</code>、<code>expression/LambdaExpr.h:59-62</code>、<code>expression/LambdaExpr.cpp:232-266</code>）。</li>
+</ul>
+<h3>FunctionSignature、TypeSignature 与 SignatureBinder</h3>
+<ul class="points">
+  <li><code>TypeSignature</code> = 基础名 + 参数列表 + 可选字段名，基础名可为具体类型或变量（<code>expression/TypeSignature.h:26-42</code>）。</li>
+  <li><code>SignatureVariable</code> 分类型参数与整数参数，可带约束表达式；类型参数可限定 known/orderable/comparable（<code>expression/FunctionSignature.h:37</code>、<code>expression/FunctionSignature.h:50-58</code>）。</li>
+  <li><code>FunctionSignature</code> 持有 <code>variables_</code>、<code>returnType_</code>、<code>argumentTypes_</code>、<code>constantArguments_</code>、<code>variableArity_</code>（<code>expression/FunctionSignature.h:191-195</code>）。</li>
+  <li><code>FunctionSignatureBuilder</code> 提供链式构造：<code>returnType</code>/<code>argumentType</code>/<code>variableArity</code> 等经 <code>parseTypeSignature</code> 解析字符串（<code>expression/FunctionSignature.h:295-338</code>）。</li>
+  <li><code>SignatureBinderBase::tryBind(typeSignature, actualType)</code>：<code>any</code> 直接匹配；变量已绑定时要求 <code>equivalent</code>；非变量要求类型名与参数个数一致并递归（<code>expression/SignatureBinder.cpp:160-235</code>）。</li>
+  <li><code>SignatureBinder::tryBind</code> 先校验参数个数（变参至少 <code>formal-1</code> 个，多余参数须与最后一个形参 <code>equivalent</code>），再逐参数绑定（<code>expression/SignatureBinder.cpp:99-136</code>）。</li>
+  <li><code>tryResolveType</code> 用绑定结果重建返回类型；整数变量按约束经 <code>type_calculation</code> 求值（<code>expression/SignatureBinder.cpp:237-295</code>、<code>expression/SignatureBinder.cpp:72-81</code>）。</li>
+  <li><code>ReverseSignatureBinder</code> 由具体返回类型反推变量绑定，未确定的变量映射为 nullptr（<code>expression/ReverseSignatureBinder.h:24-46</code>）。</li>
+</ul>
+<h3>CastExpr、CastHooks 与 CastTypeChecker</h3>
+<ul class="points">
+  <li><code>CastExpr : public SpecialForm</code>，单输入，<code>supportsFlatNoNullsFastPath=false</code>，成员 <code>nullOnFailure_</code> 与 <code>hooks_</code>（<code>expression/CastExpr.h:81-99</code>、<code>expression/CastExpr.h:319-322</code>）。</li>
+  <li><code>evalSpecialForm</code>：求输入后调用 <code>apply</code>；<code>try_cast</code> 时关闭 <code>throwOnError</code> 与错误详情捕获（<code>expression/CastExpr.cpp:989-1012</code>）。</li>
+  <li><code>apply</code>：剔除错误行与 NULL 行，恒等映射时直接 <code>applyPeeled</code>，否则先剥离编码再算并包装（<code>expression/CastExpr.cpp:921-987</code>）。</li>
+  <li><code>applyPeeled</code> 分派顺序：自定义 <code>CastOperator</code> → 日期/区间 → decimal → 时间戳转字符串 → VARBINARY → MAP/ARRAY/ROW → 原始类型（<code>expression/CastExpr.cpp:694-853</code>）。</li>
+  <li>自定义类型：<code>getCastOperator</code> 按类型名查缓存，未命中调用 <code>getCustomTypeCastOperator</code>（<code>expression/CastExpr.cpp:1036-1051</code>、<code>type/Type.cpp:1093-1100</code>）。</li>
+  <li><code>CastOperator</code> 接口：<code>isSupportedFromType</code>/<code>isSupportedToType</code>/<code>castTo</code>/<code>castFrom</code>，错误经 <code>context.setError</code> 上报而非抛出（<code>expression/CastExpr.h:29-79</code>）。</li>
+  <li><code>CastHooks</code> 定义方言差异点：字符串转时间戳/日期/浮点、空白裁剪、时间戳转字符串选项、是否截断、策略枚举（<code>expression/CastHooks.h:31-66</code>）。</li>
+  <li><code>PrestoCastHooks</code>：<code>legacyCast_</code> 来自 <code>legacy_cast</code>；非 legacy 时按 <code>adjust_timestamp_to_session_timezone</code> 与 <code>session_timezone</code> 设置选项；<code>truncate()</code> 为 false（<code>expression/PrestoCastHooks.cpp:29-39</code>、<code>expression/PrestoCastHooks.cpp:141-144</code>、<code>expression/PrestoCastHooks.h:58-60</code>）。</li>
+  <li>默认 <code>cast</code>/<code>try_cast</code> 构造器均创建 <code>PrestoCastHooks</code>，且 <code>resolveType</code> 直接 <code>VELOX_FAIL</code>（<code>expression/CastExpr.cpp:1053-1105</code>）。</li>
+  <li><code>CastTypeChecker&lt;T&gt;</code> 递归校验 UDF 类型参数与向量类型的 Kind 一致，被 <code>ComplexWriterTypes.h</code> 的写出器使用（<code>expression/CastTypeChecker.h:24-75</code>、<code>expression/ComplexWriterTypes.h:1056</code>）。</li>
+</ul>
+<h3>SimpleFunctionAdapter 与 SimpleFunctionRegistry</h3>
+<ul class="points">
+  <li><code>SimpleFunctionAdapter&lt;FUNC&gt; : public VectorFunction</code>，<code>FUNC</code> 是 UDF 生成的执行类，<code>fn_</code> 持有其实例（<code>expression/SimpleFunctionAdapter.h:67-80</code>）。</li>
+  <li>构造时若 UDF 提供 <code>initialize</code> 则以常量参数调用；非运行时异常保存到 <code>initializeException_</code> 延迟到 <code>apply</code> 报告（<code>expression/SimpleFunctionAdapter.h:245-259</code>、<code>expression/SimpleFunctionAdapter.h:344-350</code>）。</li>
+  <li><code>apply</code>：必要时复用同类型定宽参数向量作结果；按参数编码选择 <code>unpack</code> 路径并逐行调用 UDF（<code>expression/SimpleFunctionAdapter.h:308-415</code>）。</li>
+  <li><code>supportsFlatNoNullsFastPath</code>：UDF 可产生 NULL 输出时为 false（<code>expression/SimpleFunctionAdapter.h:439-452</code>）。</li>
+  <li>工厂 <code>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;::createVectorFunction</code> 每次新建一个适配器（<code>expression/SimpleFunctionAdapter.h:960-977</code>）。</li>
+  <li><code>SimpleFunctionRegistry</code> 结构：函数名 → 签名映射 → <code>FunctionEntry</code> 列表；注册默认 <code>overwrite=true</code>（<code>expression/SimpleFunctionRegistry.h:58-61</code>、<code>functions/Registerer.h:43-54</code>）。</li>
+  <li>注册约束：同一逻辑签名下的实现必须具有相同的默认空值行为与确定性（<code>expression/SimpleFunctionRegistry.cpp:57-62</code>）。</li>
+  <li><code>resolveFunction</code>：对每个签名 <code>tryBind</code>，再匹配物理类型，按 <code>priority</code> 选最小者（<code>expression/SimpleFunctionRegistry.cpp:152-206</code>）。</li>
+  <li><code>ResolvedSimpleFunction::metadata()</code> 把 UDF 元数据转为 <code>VectorFunctionMetadata</code>，<code>supportsFlattening</code> 固定 false（<code>expression/SimpleFunctionRegistry.h:141-146</code>）。</li>
+</ul>
+<h3>PeeledEncoding</h3>
+<ul class="points">
+  <li><code>peel(vectors, rows, decoded, canPeelsHaveNulls, peeledVectors)</code> 成功返回对象，失败返回 nullptr（<code>expression/PeeledEncoding.h:110-130</code>）。</li>
+  <li><code>isPeelable</code> 仅对 CONSTANT、DICTIONARY、SEQUENCE 返回 true（<code>expression/PeeledEncoding.h:133-142</code>）。</li>
+  <li><code>translateToInnerRows</code> 把外层行号映射为内层行号；<code>wrap</code> 用剥离层重新包装结果（<code>expression/PeeledEncoding.h:150-157</code>）。</li>
+  <li>当基向量大小超过选中行数 8 倍时不保存字典层，改为存扁平化副本（<code>expression/PeeledEncoding.h:35-38</code>）。</li>
+</ul>
+<h3>ExprToSubfieldFilterParser</h3>
+<ul class="points">
+  <li>职责：把不含合取的叶子调用表达式转换为"子列 + <code>common::Filter</code>"，供 reader 过滤下推（<code>expression/ExprToSubfieldFilter.h:415-442</code>）。</li>
+  <li>支持通过 <code>registerParserFactory</code> 替换解析器，默认工厂返回 <code>PrestoExprToSubfieldFilterParser</code>（<code>expression/ExprToSubfieldFilter.h:421-431</code>、<code>expression/ExprToSubfieldFilter.cpp:121</code>）。</li>
+  <li>Presto 解析器识别 <code>eq/neq/lte/lt/gte/gt/between/in</code> 等并按 <code>negated</code> 取反（<code>expression/ExprToSubfieldFilter.cpp:473-516</code>）。</li>
+  <li>调用方：Hive 连接器提取剩余过滤器时调用，同一子列的过滤器用 <code>mergeWith</code> 合并（<code>connectors/hive/HiveConnectorUtil.cpp:865-873</code>）。</li>
+</ul>
+
+<h2 id="s5">5.5 关键流程</h2>
+<h3>编译流程（ExprSet 构造 → compileExpressions）</h3>
+<figure class="diagram" id="fig-flow-ch05">
+<div class="frame">
+<!--DIAGRAM:flow-ch05-->
+<svg class="diagram-svg" id="svg-flow-ch05" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 377 681" width="377" height="681" role="img" aria-label="svg-flow-ch05"><defs><marker id="svg-flow-ch05-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch05-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch05-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch05-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch05 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch05 .s{font-size:11px;fill:#64748b}#svg-flow-ch05 .b{font-size:14px;font-weight:600}#svg-flow-ch05 .h{font-size:12.5px;font-weight:600}#svg-flow-ch05 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="377" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch05-arrow)" stroke-linejoin="round"/><rect x="164.5" y="29.0" width="191.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="186.6" y="50.5"><tspan x="186.6" class="t">构造 ExprSet 触发编译</tspan></text><rect x="186.0" y="114.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="136.5"><tspan x="202.1" class="t">创建作用域应用重写</tspan></text><rect x="186.0" y="200.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="222.5"><tspan x="202.1" class="t">复用已编译子表达式</tspan></text><rect x="186.0" y="286.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="308.5"><tspan x="202.1" class="t">递归编译并展平输入</tspan></text><rect x="169.0" y="372.0" width="182.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="185.3" y="394.5"><tspan x="185.3" class="t">转换行构造与 cast 节点</tspan></text><rect x="179.5" y="458.0" width="161.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="480.5"><tspan x="195.6" class="t">三级顺序解析函数调用</tspan></text><rect x="159.0" y="544.0" width="202.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="175.0" y="566.5"><tspan x="175.0" class="t">转换字段引用常量与 lambda</tspan></text><rect x="173.5" y="631.0" width="173.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="652.5"><tspan x="195.6" class="t">计算元数据并常量折叠</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch05.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch05-->
+</div>
+<figcaption><b>图 5-1</b> 编译流程（ExprSet 构造 → compileExpressions）</figcaption>
+</figure>
+<ol class="steps">
+  <li><code>ExprSet</code> 构造调用 <code>compileExpressions(sources, execCtx, this, enableConstantFolding)</code>，再合并各表达式的字段集合（<code>expression/Expr.cpp:1759-1770</code>）。</li>
+  <li>创建顶层 <code>Scope</code>，先收集支持扁平化的函数名集合，只对注册表加一次读锁（<code>expression/ExprCompiler.cpp:594-600</code>）。</li>
+  <li>每个表达式先经 <code>rewriteExpression</code> 应用已注册重写，首个返回非空的重写生效（<code>expression/ExprCompiler.cpp:360-367</code>、<code>expression/ExprCompiler.cpp:538-541</code>）。</li>
+  <li>若 <code>ITypedExpr</code> 已在当前作用域编译过，则复用并标记 <code>setMultiplyReferenced</code>、加入 <code>toReset_</code>，重新计算元数据（<code>expression/ExprCompiler.cpp:376-387</code>）。</li>
+  <li><code>compileInputs</code> 递归编译输入；对 <code>and</code>/<code>or</code> 及支持扁平化的同名调用，把嵌套调用展平为一个参数列表（<code>expression/ExprCompiler.cpp:173-212</code>、<code>expression/ExprCompiler.cpp:109-122</code>）。</li>
+  <li><code>ConcatTypedExpr</code> 编译为 <code>row_constructor</code> 特殊形式（<code>expression/ExprCompiler.cpp:397-403</code>）。</li>
+  <li><code>CastTypedExpr</code>：源类型与目标类型相同时直接返回输入，否则按 <code>nullOnFailure</code> 选择 <code>try_cast</code> 或 <code>cast</code>（<code>expression/ExprCompiler.cpp:404-415</code>）。</li>
+  <li><code>CallTypedExpr</code> 按三级顺序解析：特殊形式注册表 → 向量函数表 → 简单函数表（<code>expression/ExprCompiler.cpp:416-453</code>）。</li>
+  <li>特殊形式命中：<code>specialFormRegistry().getSpecialForm(name)</code> 后调用 <code>constructSpecialForm</code>（<code>expression/ExprCompiler.cpp:417-419</code>）。</li>
+  <li>向量函数命中：<code>getVectorFunctionWithMetadata(name, inputTypes, constantInputs, config)</code> 对每个签名 <code>tryBind</code>，首个成功者创建函数实例（<code>expression/VectorFunction.cpp:140-149</code>）。</li>
+  <li>简单函数命中：<code>resolveFunction</code> 后校验返回类型与计划类型 <code>equivalent</code>，否则 <code>VELOX_USER_CHECK</code> 失败（<code>expression/ExprCompiler.cpp:436-443</code>）。</li>
+  <li>三者均未命中：无任何签名时报"函数名未注册"，否则列出全部签名报"参数类型未注册"（<code>expression/ExprCompiler.cpp:471-483</code>）。</li>
+  <li><code>FieldAccessTypedExpr</code> → <code>FieldReference(字段名)</code>，顶层列引用登记到 lambda 捕获（<code>expression/ExprCompiler.cpp:485-495</code>）。</li>
+  <li><code>DereferenceTypedExpr</code> → <code>FieldReference(下标)</code>；<code>ConstantTypedExpr</code> → <code>ConstantExpr</code>；<code>InputTypedExpr</code> 直接 <code>VELOX_UNSUPPORTED</code>（<code>expression/ExprCompiler.cpp:496-507</code>）。</li>
+  <li><code>LambdaTypedExpr</code>：新建作用域编译函数体，把未在局部定义的引用转成捕获字段，产出 <code>LambdaExpr</code>（<code>expression/ExprCompiler.cpp:257-300</code>）。</li>
+  <li>编译后调用 <code>computeMetadata</code> 计算确定性、字段集合、空值传播等（<code>expression/ExprCompiler.cpp:521</code>）。</li>
+  <li>常量折叠：<code>enableConstantFolding</code> 且不是字面量时，<code>tryFoldIfConstant</code> 用单行空 <code>RowVector</code> 试算，成功则替换为 <code>ConstantExpr</code>；抛 <code>VeloxUserError</code> 则保留原表达式（<code>expression/ExprCompiler.cpp:302-342</code>、<code>expression/ExprCompiler.cpp:524-526</code>）。</li>
+</ol>
+<h3>运行期求值流程（Expr::eval）</h3>
+<ol class="steps">
+  <li>满足"支持快路径 + <code>throwOnError</code> + 输入全 flat 无 NULL + 选中行数 &lt; 1000"时走 <code>evalFlatNoNulls</code>（<code>expression/Expr.cpp:767-772</code>）。</li>
+  <li>设置异常上下文，使异常信息包含当前表达式（<code>expression/Expr.cpp:776-780</code>）。</li>
+  <li>延迟加载决策：无条件件、或仅一个字段、或共享子表达式、或未启用延迟加载时，加载全部 <code>distinctFields_</code>（<code>expression/Expr.cpp:813-819</code>）。</li>
+  <li>无输入的表达式直接 <code>evalAll</code>，其余进入 <code>evalEncodings</code>（<code>expression/Expr.cpp:831-837</code>）。</li>
+  <li><code>evalEncodings</code>：确定性、未跳过字段优化、启用剥离且所有字段均非 flat 时尝试剥离（<code>expression/Expr.cpp:1047-1057</code>）。</li>
+  <li>剥离成功后在 <code>withContextSaver</code> 内切换到内层行，单字典字段可走 <code>evalWithMemo</code>，否则 <code>evalWithNulls</code>，结果用 <code>wrap</code> 包装回去（<code>expression/Expr.cpp:1061-1093</code>）。</li>
+  <li><code>evalWithNulls</code>：空值传播表达式先用 <code>removeSureNulls</code> 剔除确定为 NULL 的行，再 <code>evalAll</code> 并补 NULL（<code>expression/Expr.cpp:1143-1180</code>）。</li>
+  <li><code>evalAll</code> 对确定性且被多处引用的子表达式走 <code>evaluateSharedSubexpr</code> 缓存复用（<code>expression/Expr.cpp:1380-1390</code>、<code>expression/Expr.h:496-499</code>）。</li>
+  <li><code>evalAllImpl</code>：特殊形式转 <code>evalSpecialFormWithStats</code>（<code>expression/Expr.cpp:1407-1410</code>）。</li>
+  <li>默认空值函数用 <code>evalArgsDefaultNulls</code>：参数为 NULL 的行被移出 <code>rows</code>，错误与 NULL 并存时该行按 NULL 处理（<code>expression/Expr.cpp:345-417</code>、<code>expression/Expr.cpp:1417-1428</code>）。</li>
+  <li>非默认空值函数用 <code>evalArgsWithNulls</code>：NULL 不移除行，仅错误移除（<code>expression/Expr.cpp:419-438</code>、<code>expression/Expr.cpp:1429-1441</code>）。</li>
+  <li>当前函数确定且全部参数可剥离时优先 <code>applyFunctionWithPeeling</code>，否则直接 <code>applyFunction</code>（<code>expression/Expr.cpp:1411</code>、<code>expression/Expr.cpp:1443-1446</code>）。</li>
+  <li><code>applyFunction</code> 更新统计、计算字符串编码标记，调用 <code>vectorFunction_-&gt;apply</code>，把 <code>std::exception</code> 转为 <code>VELOX_USER_FAIL</code>（<code>expression/Expr.cpp:1516-1535</code>）。</li>
+  <li>函数既未产生结果也未抛异常时，对所有非错误行设置错误，结果置为 NULL 常量（<code>expression/Expr.cpp:1537-1556</code>）。</li>
+  <li>被跳过的行统一通过 <code>addNulls</code> 写为 NULL（<code>expression/Expr.cpp:1450-1452</code>、<code>expression/EvalCtx.cpp:364</code>）。</li>
+</ol>
+<h3>cast 流程</h3>
+<ol class="steps">
+  <li>编译期 <code>CastTypedExpr</code> 转为 <code>CastExpr</code> 特殊形式，并注入 <code>PrestoCastHooks</code>（<code>expression/ExprCompiler.cpp:404-415</code>、<code>expression/CastExpr.cpp:1076-1081</code>）。</li>
+  <li>运行期 <code>evalSpecialForm</code> 求输入，<code>try_cast</code> 关闭错误抛出（<code>expression/CastExpr.cpp:989-1012</code>）。</li>
+  <li><code>apply</code> 剔除错误与 NULL 行，剥离编码后调用 <code>applyPeeled</code>，最后为剔除行补 NULL（<code>expression/CastExpr.cpp:921-987</code>）。</li>
+  <li><code>applyPeeled</code> 先检查自定义 <code>CastOperator</code> 的支持性，再按目标/源类型分派到具体内核（<code>expression/CastExpr.cpp:694-853</code>）。</li>
+  <li>Row cast 默认按位置匹配，<code>cast_match_struct_by_name</code> 为 true 时按名匹配（<code>expression/CastExpr.cpp:539</code>）。</li>
+</ol>
+<h3>简单函数适配流程</h3>
+<ol class="steps">
+  <li>第 6 章注册：<code>registerFunction&lt;...&gt;</code> 生成 <code>UDFHolder</code> 并调用 <code>registerSimpleFunction</code>（<code>functions/Registerer.h:43-54</code>、<code>expression/SimpleFunctionRegistry.h:189-197</code>）。</li>
+  <li>编译期解析：<code>resolveFunction</code> 绑定签名并选出实现（<code>expression/SimpleFunctionRegistry.cpp:152-206</code>）。</li>
+  <li>创建适配器：<code>createFunction()-&gt;createVectorFunction(inputTypes, constantInputs, config)</code>（<code>expression/ExprCompiler.cpp:445-446</code>）。</li>
+  <li>适配器以 UDF 元数据构造普通 <code>Expr</code>，运行期与其他 <code>VectorFunction</code> 走同一条求值路径（<code>expression/ExprCompiler.cpp:447-453</code>）。</li>
+</ol>
+
+<h2 id="s6">5.6 配置项与开关</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>enable_expression_evaluation_cache</code></td><td>true</td><td>求值缓存总开关：向量池、解码池、选择向量池与字典记忆化</td><td><code>core/QueryConfig.h:380</code>、<code>core/QueryConfig.h:940</code>、<code>core/QueryCtx.h:251-254</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_peeling</code></td><td>false</td><td>关闭编码剥离</td><td><code>core/QueryConfig.h:440</code>、<code>core/QueryCtx.h:255</code></td></tr>
+    <tr><td><code>debug_disable_common_sub_expressions</code></td><td>false</td><td>关闭共享子表达式结果复用</td><td><code>core/QueryConfig.h:445</code>、<code>core/QueryCtx.h:256-257</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_memoization</code></td><td>false</td><td>关闭字典记忆化</td><td><code>core/QueryConfig.h:451</code>、<code>core/QueryCtx.h:252-254</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_lazy_inputs</code></td><td>false</td><td>关闭 LazyVector 延迟加载</td><td><code>core/QueryConfig.h:456</code>、<code>core/QueryCtx.h:258-259</code></td></tr>
+    <tr><td><code>max_shared_subexpr_results_cached</code></td><td>10</td><td>每个共享子表达式缓存的不同输入数上限</td><td><code>core/QueryConfig.h:387</code>、<code>core/QueryConfig.h:957</code></td></tr>
+    <tr><td><code>expression.eval_simplified</code></td><td>false</td><td>使用 <code>ExprSetSimplified</code> 简化求值路径</td><td><code>core/QueryConfig.h:58</code>、<code>expression/Expr.cpp:1984-1986</code></td></tr>
+    <tr><td><code>expression.track_cpu_usage</code></td><td>false</td><td>为每个表达式记录 CPU/墙钟时间</td><td><code>core/QueryConfig.h:64</code>、<code>expression/ExprCompiler.cpp:389</code></td></tr>
+    <tr><td><code>legacy_cast</code></td><td>false</td><td>Presto 旧式 cast 语义（解析模式、时间戳格式）</td><td><code>core/QueryConfig.h:74</code>、<code>expression/PrestoCastHooks.cpp:29-39</code></td></tr>
+    <tr><td><code>adjust_timestamp_to_session_timezone</code></td><td>false</td><td>无时区时间戳转换按会话时区调整</td><td><code>core/QueryConfig.h:53</code>、<code>expression/PrestoCastHooks.cpp:35</code></td></tr>
+    <tr><td><code>session_timezone</code></td><td><code>""</code></td><td>会话时区名，用于时间戳 cast 选项</td><td><code>core/QueryConfig.h:41</code>、<code>expression/PrestoCastHooks.cpp:34</code></td></tr>
+    <tr><td><code>cast_match_struct_by_name</code></td><td>false</td><td>Row cast 按字段名而非位置匹配</td><td><code>core/QueryConfig.h:78</code>、<code>expression/CastExpr.cpp:539</code></td></tr>
+    <tr><td><code>adaptive_filter_reordering_enabled</code></td><td>true</td><td>AND/OR 按历史选择性重排输入</td><td><code>core/QueryConfig.h:194</code>、<code>expression/ConjunctExpr.cpp:170-173</code></td></tr>
+    <tr><td>gflag <code>force_eval_simplified</code></td><td>false</td><td>强制简化求值路径</td><td><code>flag_definitions/flags.cpp:77-81</code>、<code>expression/Expr.cpp:1984-1985</code></td></tr>
+    <tr><td>gflag <code>velox_save_input_on_expression_any_failure_path</code></td><td><code>""</code></td><td>求值失败时保存输入向量与表达式 SQL 的目录</td><td><code>flag_definitions/flags.cpp:62-67</code>、<code>expression/Expr.cpp:1858-1865</code></td></tr>
+    <tr><td>gflag <code>velox_save_input_on_expression_system_failure_path</code></td><td><code>""</code></td><td>仅系统错误时保存，被上一项覆盖</td><td><code>flag_definitions/flags.cpp:69-75</code>、<code>expression/Expr.cpp:1860-1862</code></td></tr>
+    <tr><td>gflag <code>velox_experimental_save_input_on_fatal_signal</code></td><td>false</td><td>致命信号时序列化当前输入与 SQL</td><td><code>flag_definitions/flags.cpp:83-95</code>、<code>expression/Expr.cpp:1921-1937</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>编译期程序化开关：<code>ExprSet</code> 构造参数 <code>enableConstantFolding</code>，<code>ExprSetSimplified</code> 固定为 false（<code>expression/Expr.h:713-716</code>、<code>expression/Expr.h:812</code>）。</li>
+</ul>
+
+<h2 id="s7">5.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>4 Plan 表示与接入</strong>：<code>TypedExprPtr</code> 树是 <code>compileExpressions</code> 的输入；方向 4 → 5（<code>expression/ExprCompiler.h:29-33</code>）。</li>
+  <li><strong>4 Plan 表示与接入</strong>：<code>core::ExpressionEvaluator</code> 抽象接口由 <code>SimpleExpressionEvaluator</code> 实现；方向 5 实现 4（<code>core/ExpressionEvaluator.h:35-56</code>、<code>expression/Expr.h:895-922</code>）。</li>
+  <li><strong>2 类型系统</strong>：<code>TypePtr</code> 作为表达式类型与签名绑定结果；自定义类型 cast 经 <code>getCustomTypeCastOperator</code>；方向 5 → 2（<code>expression/CastExpr.cpp:1044</code>、<code>type/Type.h:2142</code>）。</li>
+  <li><strong>3 向量与编码</strong>：<code>VectorPtr</code>、<code>RowVector</code>、<code>DecodedVector</code>、<code>SelectivityVector</code>；剥离只处理 CONSTANT/DICTIONARY/SEQUENCE；方向 5 → 3（<code>expression/PeeledEncoding.h:133-142</code>）。</li>
+  <li><strong>6 函数库与注册机制</strong>：注册入口 <code>registerVectorFunction</code>、<code>registerStatefulVectorFunction</code>、<code>registerSimpleFunction</code>、<code>registerFunctionCallToSpecialForm</code>；方向 6 → 5（<code>expression/VectorFunction.h:218-223</code>、<code>expression/VectorFunction.h:270-275</code>、<code>expression/SimpleFunctionRegistry.h:190</code>、<code>expression/SpecialFormRegistry.h:57-59</code>）。</li>
+  <li><strong>6 函数库与注册机制</strong>：回调契约 <code>VectorFunction::apply</code> 与 UDF 视图/写出器 <code>VectorReader</code>/<code>VectorWriter</code>；方向 5 → 6（<code>expression/VectorFunction.h:79-84</code>、<code>expression/VectorReaders.h:43</code>、<code>expression/VectorWriters.h:37</code>）。</li>
+  <li><strong>7 执行引擎</strong>：算子用 <code>makeExprSetFromFlag</code> 创建 <code>ExprSet</code> 并调用 <code>ExprSet::eval</code>；方向 7 → 5（<code>exec/FilterProject.cpp:126</code>、<code>expression/Expr.cpp:1898</code>）。</li>
+  <li><strong>8 内存管理与溢写/仲裁</strong>：内存池与向量池来自 <code>ExecCtx</code>；<code>ExprSet::clearCache</code> 供仲裁回收缓存；方向 5 → 8（<code>expression/EvalCtx.h:488-502</code>、<code>expression/Expr.cpp:1959-1963</code>）。</li>
+  <li><strong>9 连接器、文件格式与序列化</strong>：<code>ExprToSubfieldFilterParser</code> 把叶子谓词转为 <code>common::Filter</code> 供 reader 下推；方向 9 → 5（<code>connectors/hive/HiveConnectorUtil.cpp:865-867</code>）。</li>
+  <li><strong>10 上游基线与 GFV 增项边界</strong>：velox4j FLINK preset 在 sparksql 注册之上叠加 flinksql 函数；sparksql 覆盖 <code>cast</code> 特殊形式；方向 10 → 5（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224-234</code>、<code>functions/sparksql/registration/RegisterSpecialForm.cpp:45-48</code>）。</li>
+</ul>
+
+<h2 id="s8">5.8 GFV 关注点</h2>
+<ul class="points">
+  <li>函数名解析不分命名空间：velox 用 <code>sanitizeName</code> 小写化后在同一张全局表里查找，flinksql 与 sparksql 共享表（<code>expression/VectorFunction.cpp:25-34</code>、<code>expression/SimpleFunctionRegistry.cpp:79-85</code>）。</li>
+  <li>velox4j 的 FLINK preset 先执行 <code>initForSpark()</code> 再调用 <code>functions::flinksql::registerFunctions()</code>，flinksql 以无前缀方式叠加在 sparksql 基线之上（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224-234</code>）。</li>
+  <li>flinksql 函数全部经 <code>registerFunction</code> 注册为简单函数，覆盖规则是"同函数名、同物理签名则替换"（<code>functions/flinksql/registration/ArithmeticFunctionsRegistration.cpp:48-51</code>、<code>expression/SimpleFunctionRegistry.cpp:44-55</code>）。</li>
+  <li>因此 flinksql 只能按签名粒度覆盖 sparksql，未被覆盖的签名仍回落到 sparksql 实现（<code>expression/SimpleFunctionRegistry.cpp:46-66</code>）。</li>
+  <li>gluten-flink planner 把 Flink 算子名映射为不带前缀的 velox 函数名（如 <code>TO_DATE</code> → <code>to_date</code>、<code>ABS</code> → <code>abs</code>），由 velox 的注册顺序决定实际实现（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:116-125</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:175</code>）。</li>
+  <li>cast 方言：基础 <code>registerFunctionCallToSpecialForms</code> 注册 <code>PrestoCastHooks</code> 版本的 <code>cast</code>（<code>expression/CastExpr.cpp:1076-1081</code>）。</li>
+  <li>sparksql 注册时用 <code>SparkCastCallToSpecialForm</code>/<code>SparkTryCastCallToSpecialForm</code> 覆盖 <code>cast</code>/<code>try_cast</code>（<code>functions/sparksql/registration/RegisterSpecialForm.cpp:45-48</code>）。</li>
+  <li>flinksql 注册入口未调用任何特殊形式注册，因此 GFV 运行时的 <code>cast</code> 特殊形式由 sparksql 注册决定（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20-27</code>）。</li>
+  <li>GFV 集群实际使用的 preset 与是否另行覆盖 cast 钩子：（待核实）。</li>
+  <li>gluten-flink planner 在计划期拒绝涉及 TIME 类型的 <code>CAST</code>，理由是 velox 会降级为对原生整数的 cast（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:108-134</code>）。</li>
+  <li><code>legacy_cast</code>、<code>adjust_timestamp_to_session_timezone</code>、<code>session_timezone</code> 只影响 <code>PrestoCastHooks</code>；GFV 中是否对 Spark 钩子生效：（待核实）。</li>
+  <li>Row cast 默认按位置匹配字段；Flink <code>ROW</code> 按位置对应，一般无需开启 <code>cast_match_struct_by_name</code>（<code>expression/CastExpr.cpp:539</code>、<code>core/QueryConfig.h:78</code>）。</li>
+  <li>非确定性函数：velox 仅用 <code>deterministic</code> 元数据关闭常量折叠、编码剥离与共享子表达式复用，不做特殊重排（<code>expression/Expr.cpp:1659-1662</code>、<code>expression/Expr.cpp:1047</code>、<code>expression/Expr.h:496-499</code>）。</li>
+</ul>
+
+<h2 id="s9">5.9 常见陷阱</h2>
+<ol class="steps">
+  <li>陷阱：UDF 抛出 <code>std::exception</code> 子类期望原样传播。正确做法：velox 会在 <code>applyFunction</code> 把非 <code>VeloxException</code> 转为 <code>VELOX_USER_FAIL</code>；需要行级错误时用 <code>context.setError</code>（<code>expression/Expr.cpp:1529-1535</code>、<code>expression/EvalCtx.h:269</code>）。</li>
+  <li>陷阱：默认空值函数的 <code>apply</code> 内再次判 NULL。正确做法：引擎保证 <code>rows</code> 不含任一参数为 NULL 的行，直接处理即可（<code>expression/FunctionMetadata.h:39-42</code>、<code>expression/Expr.cpp:345-417</code>）。</li>
+  <li>陷阱：<code>isFinalSelection()</code> 为 false 时整列覆写结果。正确做法：只写 <code>rows</code> 选中的行，并先 <code>BaseVector::ensureWritable</code>（<code>expression/VectorFunction.h:56-73</code>）。</li>
+  <li>陷阱：函数既不写结果也不报错。正确做法：要么填充结果，要么 <code>setErrors</code>；否则引擎会标记全部行为错误并把结果置 NULL（<code>expression/Expr.cpp:1537-1556</code>）。</li>
+  <li>陷阱：依赖编译期常量折叠一定发生。正确做法：折叠抛 <code>VeloxUserError</code> 时保留原表达式，错误延迟到运行期；<code>ExprSetSimplified</code> 根本不折叠（<code>expression/ExprCompiler.cpp:327-339</code>、<code>expression/Expr.h:812</code>）。</li>
+  <li>陷阱：在 <code>CallTypedExpr</code> 中用 <code>cast</code> 名字注册向量函数来改变 cast 行为。正确做法：特殊形式注册表优先于向量函数表查找，须注册 <code>FunctionCallToSpecialForm</code>（<code>expression/ExprCompiler.cpp:416-425</code>）。</li>
+  <li>陷阱：同一函数名下不同实现的默认空值行为或确定性不一致。正确做法：注册期 <code>VELOX_USER_CHECK_EQ</code> 会失败，须保持一致（<code>expression/SimpleFunctionRegistry.cpp:57-62</code>）。</li>
+  <li>陷阱：简单函数解析出的返回类型与计划层类型不一致。正确做法：两者须 <code>equivalent</code>，否则编译期 <code>VELOX_USER_CHECK</code> 失败（<code>expression/ExprCompiler.cpp:436-443</code>）。</li>
+  <li>陷阱：特殊形式直接用 <code>Expr</code> 默认的 <code>evalSpecialForm</code>。正确做法：默认实现是 <code>VELOX_NYI</code>，必须重写（<code>expression/Expr.h:214-219</code>）。</li>
+  <li>陷阱：自定义类型的 cast 直接抛异常。正确做法：<code>CastOperator::castTo/castFrom</code> 应通过 <code>context.setError</code> 报告行级错误（<code>expression/CastExpr.h:41-47</code>）。</li>
+  <li>陷阱：在表达式树外复用 LazyVector 却不预加载。正确做法：<code>ExprSet</code> 只保证加载被多个表达式引用的字段，其余按需加载（<code>expression/Expr.h:705-710</code>、<code>expression/Expr.cpp:1917-1919</code>）。</li>
+  <li>陷阱：认为 <code>AND</code>/<code>OR</code> 会传播 NULL。正确做法：<code>ConjunctExpr::computePropagatesNulls</code> 把 <code>propagatesNulls_</code> 设为 false（<code>expression/ConjunctExpr.h:82-84</code>）。</li>
+</ol>
+
+<h2 id="s10">5.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch05-expression-eval.html">第 5 章类图（交互式查看页）</a>。</p>
+<ul class="points">
+  <li>图共 4 个面板、34 个节点、36 条边；脚本 <code>tools/diagrams/ch05.py</code>。</li>
+  <li>面板 A「Expr 层次与求值驱动」：<code>Expr</code> 为根，<code>SpecialForm</code> 继承自它；<code>FieldReference</code>、<code>ConstantExpr</code>、<code>CastExpr</code>、<code>ConjunctExpr</code>、<code>SwitchExpr</code>、<code>CoalesceExpr</code>、<code>TryExpr</code>、<code>LambdaExpr</code> 继承 <code>SpecialForm</code>。</li>
+  <li>面板 A 的驱动关系：<code>ExprSet</code> 组合 <code>Expr</code>（<code>exprs_ 1..*</code>）；<code>Expr</code> 依赖 <code>EvalCtx</code>（<code>eval</code> 的上下文参数）与 <code>PeeledEncoding</code>（<code>peelEncodings</code>）。</li>
+  <li>面板 C「VectorFunction、特殊形式注册与简单函数适配」：<code>SimpleFunctionAdapter&lt;FUNC&gt;</code> 继承 <code>VectorFunction</code>；<code>SpecialFormRegistry</code> 组合 <code>FunctionCallToSpecialForm</code>（<code>registry_ 1..*</code>）。</li>
+  <li>面板 C 的特殊形式构造器：<code>CastCallToSpecialForm</code>、<code>TryCastCallToSpecialForm</code>、<code>ConjunctCallToSpecialForm</code>、<code>SwitchCallToSpecialForm</code>、<code>CoalesceCallToSpecialForm</code>、<code>TryCallToSpecialForm</code> 继承 <code>FunctionCallToSpecialForm</code> 接口。</li>
+  <li>面板 C 的适配链：<code>SimpleFunctionRegistry</code> 依赖 <code>SimpleFunctionAdapterFactory</code>（<code>FunctionEntry::factory_</code>），<code>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</code> 继承该接口并创建 <code>SimpleFunctionAdapter&lt;FUNC&gt;</code>。</li>
+  <li>面板 D「签名与绑定」：<code>FunctionSignature</code> 组合 <code>TypeSignature</code>（<code>returnType_</code>/<code>argumentTypes_</code>）；<code>SignatureBinderBase</code> 被 <code>SignatureBinder</code> 与 <code>ReverseSignatureBinder</code> 继承，并依赖 <code>FunctionSignature</code>（<code>signature_</code>）。</li>
+  <li>面板 B「cast 钩子」：<code>PrestoCastHooks</code> 继承 <code>CastHooks</code>；<code>CastOperator</code> 为自定义类型 cast 接口。</li>
+  <li>跨面板边：<code>Expr</code> 关联 <code>VectorFunction</code>（<code>vectorFunction_</code> → <code>apply()</code>）；<code>CastCallToSpecialForm</code>/<code>ConjunctCallToSpecialForm</code> 依赖 <code>CastExpr</code>/<code>ConjunctExpr</code>（<code>constructSpecialForm</code> 创建）；<code>ExprSet</code> 依赖 <code>SpecialFormRegistry</code>（编译期查表）；<code>VectorFunction</code> 与 <code>SimpleFunctionRegistry</code> 依赖 <code>SignatureBinder</code>（逐签名 <code>tryBind</code>）；<code>CastExpr</code> 依赖 <code>CastHooks</code>（<code>hooks_</code>）与 <code>CastOperator</code>（<code>getCastOperator</code>）。</li>
+  <li>关系含义：实线空心三角为继承，菱形为组合/持有，虚线箭头为依赖/创建，实线箭头为关联；节点成员后的行号为所在注释行标注文件的源码行号。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch05-expression-eval.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

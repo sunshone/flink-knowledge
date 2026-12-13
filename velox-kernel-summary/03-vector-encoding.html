@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 章 向量与编码 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 3 章 向量与编码</h1>
+<p class="lead">本章讲 velox 的向量与编码：一列值在内存里长什么样（<code>BaseVector</code> 及其编码）、怎么读写它（<code>DecodedVector</code>/<code>SelectivityVector</code>/copy 系列）、内存从哪来到哪去（<code>Buffer</code>/<code>VectorPool</code>/<code>LazyVector</code>）。内容覆盖 <code>velox/vector/</code>（向量与编码）、<code>velox/buffer/</code>（向量载荷的内存载体）与 <code>velox/vector/arrow/</code>（Arrow C Data Interface 桥接）。在内核中向量是 velox 全栈统一的数据单元：算子之间、表达式输入输出、连接器读取结果都以 <code>RowVector</code> 为单位传递；它按第 2 章的类型创建向量，向第 8 章的内存池取内存。GFV 视角下，Flink <code>RowData</code> 与 velox <code>RowVector</code> 经 Arrow 桥接互转，这是数据进入与离开 velox 的边界。基线为 <code>repos/velox</code> 分支 <code>gluten-20260829</code>，锚点路径相对 <code>repos/velox/velox/</code>，跨仓库锚点带 <code>gluten:</code>、<code>velox4j:</code> 前缀。</p>
+
+<h2 id="s1">3.1 定位与范围</h2>
+<ul class="points">
+  <li>本章回答三个问题：一列值在内存里长什么样（<code>BaseVector</code> 及其编码）、怎么读写它（<code>DecodedVector</code>/<code>SelectivityVector</code>/copy 系列）、内存从哪来到哪去（<code>Buffer</code>/<code>VectorPool</code>/<code>LazyVector</code>）。</li>
+  <li>向量是 velox 全栈统一的数据单元：算子之间、表达式输入输出、连接器读取结果都以 <code>RowVector</code> 为单位传递（<code>vector/TypeAliases.h:29</code> 定义行号类型 <code>vector_size_t = int32_t</code>）。</li>
+  <li>覆盖目录：<code>velox/vector/</code>（向量与编码）、<code>velox/buffer/</code>（向量载荷的内存载体）、<code>velox/vector/arrow/</code>（Arrow C Data Interface 桥接）。</li>
+  <li>不在范围内：内存池的分配/仲裁细节（第 8 章）、表达式中向量的求值顺序（第 5 章）、<code>VectorStream</code> 的序列化格式细节（第 9 章，本章只给入口）。</li>
+</ul>
+
+<h2 id="s2">3.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>vector/VectorEncoding.h</code></td><td>编码枚举 <code>VectorEncoding::Simple</code> 与名称映射</td><td><code>Simple</code>、<code>mapSimpleToName</code>（<code>vector/VectorEncoding.h:32</code>）</td></tr>
+    <tr><td><code>vector/BaseVector.h</code>、<code>.cpp</code></td><td>所有向量的基类：编码标签、nulls、长度、工厂、copy/wrap/validate</td><td><code>BaseVector</code>、<code>VectorPtr</code>、<code>create()</code>、<code>wrapInDictionary()</code>（<code>vector/BaseVector.h:68</code>）</td></tr>
+    <tr><td><code>vector/SimpleVector.h</code></td><td>标量向量抽象：<code>valueAt</code>、比较、哈希、min/max 统计</td><td><code>SimpleVector&lt;T&gt;</code>、<code>SimpleVectorStats</code>、<code>AsciiInfo</code>（<code>vector/SimpleVector.h:106</code>）</td></tr>
+    <tr><td><code>vector/FlatVector.h</code>、<code>-inl.h</code>、<code>.cpp</code></td><td>平铺编码；字符串缓冲区管理</td><td><code>FlatVector&lt;T&gt;</code>（<code>vector/FlatVector.h:34</code>）</td></tr>
+    <tr><td><code>vector/ConstantVector.h</code>、<code>DictionaryVector.h</code>、<code>SequenceVector.h</code>、<code>BiasVector.h</code></td><td>包装/压缩编码</td><td><code>ConstantVector&lt;T&gt;</code>、<code>DictionaryVector&lt;T&gt;</code>、<code>SequenceVector&lt;T&gt;</code>、<code>BiasVector&lt;T&gt;</code></td></tr>
+    <tr><td><code>vector/LazyVector.h</code>、<code>.cpp</code></td><td>惰性求值向量与加载器接口</td><td><code>LazyVector</code>、<code>VectorLoader</code>、<code>ValueHook</code>（<code>vector/LazyVector.h:177</code>）</td></tr>
+    <tr><td><code>vector/ComplexVector.h</code>、<code>.cpp</code></td><td>复合向量 ROW/ARRAY/MAP</td><td><code>RowVector</code>、<code>ArrayVectorBase</code>、<code>ArrayVector</code>、<code>MapVector</code>（<code>vector/ComplexVector.h:32</code>）</td></tr>
+    <tr><td><code>vector/DecodedVector.h</code>、<code>.cpp</code></td><td>剥离包装编码，得到 flat 基向量 + 单层索引</td><td><code>DecodedVector</code>（<code>vector/DecodedVector.h:76</code>）</td></tr>
+    <tr><td><code>vector/SelectivityVector.h</code>、<code>.cpp</code></td><td>行选择位图，过滤阶段间传递</td><td><code>SelectivityVector</code>（<code>vector/SelectivityVector.h:39</code>）</td></tr>
+    <tr><td><code>vector/VectorPool.h</code>、<code>.cpp</code></td><td>flat 向量回收复用</td><td><code>VectorPool</code>、<code>VectorRecycler</code>（<code>vector/VectorPool.h:30</code>）</td></tr>
+    <tr><td><code>vector/VectorTypeUtils.h</code></td><td>TypeKind → flat 向量类型的编译期映射（基线中无 <code>BufferTypeUtils.h</code>）</td><td><code>KindToFlatVector&lt;K&gt;</code>（<code>vector/VectorTypeUtils.h:27</code>）</td></tr>
+    <tr><td><code>vector/BuilderTypeUtils.h</code></td><td>判定 T 能否用于 biased/dictionary 编码</td><td><code>admitsBias&lt;T&gt;</code>、<code>admitsDictionary&lt;T&gt;</code>（<code>vector/BuilderTypeUtils.h:36</code>）</td></tr>
+    <tr><td><code>vector/NullsBuilder.h</code></td><td>首次遇到 null 才分配 nulls 缓冲区</td><td><code>NullsBuilder</code>（<code>vector/NullsBuilder.h:23</code>）</td></tr>
+    <tr><td><code>vector/EncodedVectorCopy.h</code>、<code>.cpp</code></td><td>保编码拷贝（避免展平）</td><td><code>encodedVectorCopy()</code>（<code>vector/EncodedVectorCopy.h:58</code>）</td></tr>
+    <tr><td><code>vector/VectorSaver.h</code>、<code>.cpp</code></td><td>向量二进制落盘/恢复（调试与测试基线）</td><td><code>saveVector()</code>、<code>restoreVector()</code>（<code>vector/VectorSaver.h:35</code>）</td></tr>
+    <tr><td><code>vector/VectorPrinter.h</code>、<code>.cpp</code></td><td>向量文本化打印</td><td><code>printVector()</code>、<code>VectorPrinter</code>（<code>vector/VectorPrinter.h:43</code>）</td></tr>
+    <tr><td><code>vector/FunctionVector.h</code></td><td>lambda 函数向量</td><td><code>FunctionVector</code>（<code>vector/FunctionVector.h:80</code>）</td></tr>
+    <tr><td><code>vector/VectorMap.h</code></td><td>值 → 字典位置的映射（字典合并/重编码）</td><td><code>VectorMap</code>（<code>vector/VectorMap.h:53</code>）</td></tr>
+    <tr><td><code>vector/TypeAliases.h</code></td><td>行号/字节数类型别名</td><td><code>vector_size_t</code>、<code>ByteCount</code>、<code>SequenceLength</code>（<code>vector/TypeAliases.h:29</code>）</td></tr>
+    <tr><td><code>vector/VariantToVector.h</code></td><td><code>variant</code> 数组 → 单行 ArrayVector</td><td><code>variantArrayToVector()</code>（<code>vector/VariantToVector.h:25</code>）</td></tr>
+    <tr><td><code>vector/StringVectorBuffer.h</code></td><td>面向追加写入的字符串缓冲区</td><td><code>StringVectorBuffer</code>（<code>vector/StringVectorBuffer.h:35</code>）</td></tr>
+    <tr><td><code>vector/arrow/Abi.h</code></td><td>Arrow C Data Interface 结构体的 drop-in 副本</td><td><code>ArrowSchema</code>、<code>ArrowArray</code>（<code>vector/arrow/Abi.h:37</code>）</td></tr>
+    <tr><td><code>vector/arrow/Bridge.h</code>、<code>.cpp</code></td><td>velox ↔ Arrow 的导入/导出实现</td><td><code>exportToArrow()</code>、<code>importFromArrowAsViewer()</code>、<code>importFromArrowAsOwner()</code>（<code>vector/arrow/Bridge.h:73</code>）</td></tr>
+    <tr><td><code>buffer/Buffer.h</code>、<code>.cpp</code></td><td>引用计数缓冲区：自有内存与视图两类</td><td><code>Buffer</code>、<code>AlignedBuffer</code>、<code>BufferView&lt;R&gt;</code>（<code>buffer/Buffer.h:53</code>）</td></tr>
+    <tr><td><code>buffer/StringViewBufferHolder.h</code></td><td>把外部字符串拷贝为自持有 <code>StringView</code></td><td><code>StringViewBufferHolder</code>（<code>buffer/StringViewBufferHolder.h:29</code>）</td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">3.3 核心概念</h2>
+<dl class="terms">
+  <dt>向量（vector）</dt>
+  <dd>一列 <code>length_</code> 行的类型化值，带可选 null 位图；句柄类型 <code>VectorPtr = std::shared_ptr&lt;BaseVector&gt;</code>（<code>vector/BaseVector.h:52</code>）。</dd>
+  <dt>编码（encoding）</dt>
+  <dd>同一个逻辑列可用不同物理布局表示；<code>BaseVector::encoding()</code> 返回 <code>VectorEncoding::Simple</code>（<code>vector/BaseVector.h:88</code>）。</dd>
+  <dt>FLAT</dt>
+  <dd>定宽值数组 <code>values_</code> + 位图 <code>nulls_</code>，是最通用的可写形态（<code>vector/FlatVector.h:580</code>）。</dd>
+  <dt>CONSTANT</dt>
+  <dd>整列同一个值，只存一份（<code>vector/ConstantVector.h:37</code>）。</dd>
+  <dt>DICTIONARY</dt>
+  <dd>整列是某个基向量按 <code>indices_</code> 的映射（<code>vector/DictionaryVector.h:37</code>）。</dd>
+  <dt>SEQUENCE</dt>
+  <dd>游程编码，<code>sequenceLengths_</code> 记录每个值重复多少次（<code>vector/SequenceVector.h:26</code>）。</dd>
+  <dt>BIASED</dt>
+  <dd>每个值减去公共 <code>bias_</code> 后用更窄的整型存储（<code>vector/BiasVector.h:56</code>）。</dd>
+  <dt>LAZY</dt>
+  <dd>首次访问才通过 <code>VectorLoader</code> 产生值（<code>vector/LazyVector.h:212</code>）。</dd>
+  <dt>ROW / ARRAY / MAP</dt>
+  <dd>带子向量的复合编码（<code>vector/ComplexVector.h:311</code>）。</dd>
+  <dt>FUNCTION</dt>
+  <dd>持有 lambda 调用对象的向量（<code>vector/FunctionVector.h:77</code>）。</dd>
+  <dt>null 位图约定</dt>
+  <dd>位<strong>置 1 表示非 null</strong>，清零表示 null；<code>isBitNull</code> 即 <code>isBitSet(...) == kNull</code>（<code>common/base/Nulls.h:26</code>、<code>common/base/Nulls.h:37</code>）。</dd>
+  <dt><code>nulls_ == nullptr</code></dt>
+  <dd>表示"确定无 null"；<code>mayHaveNulls()</code> 直接返回 <code>rawNulls_</code>（<code>vector/BaseVector.h:98</code>）。</dd>
+  <dt>行号类型 <code>vector_size_t</code></dt>
+  <dd>为 <code>int32_t</code>，单向量行数上限约 2^31（<code>vector/TypeAliases.h:29</code>）。</dd>
+  <dt><code>SelectivityVector</code></dt>
+  <dd>位图形式的"选中行集合"，在过滤阶段间原地传递，不重排数据（<code>vector/SelectivityVector.h:33</code>）。</dd>
+  <dt><code>DecodedVector</code></dt>
+  <dd>把任意包装编码归一为"flat 基向量 + 单层 indices + 合并后的 nulls"的只读视图（<code>vector/DecodedVector.h:32</code>）。</dd>
+  <dt><code>Buffer</code></dt>
+  <dd>向量的实际载荷（值数组、null 位图、字符串数据）；<code>BufferPtr</code> 是侵入式引用计数指针 <code>boost::intrusive_ptr&lt;Buffer&gt;</code>（<code>buffer/Buffer.h:35</code>）。</dd>
+  <dt>Buffer 两类形态</dt>
+  <dd>自有内存的 <code>AlignedBuffer</code>（从 <code>MemoryPool</code> 分配）与外部内存的视图 <code>BufferView</code>（<code>buffer/Buffer.h:37</code>）。</dd>
+  <dt>"唯一引用即可写"</dt>
+  <dd><code>isMutable() == !isView() &amp;&amp; unique()</code>，复制 <code>BufferPtr</code> 之后缓冲区即变为不可写（<code>buffer/Buffer.h:141</code>）。</dd>
+</dl>
+<h3>编码分类：哪些类型用哪种编码</h3>
+<table class="grid">
+  <thead><tr><th>编码</th><th>枚举值</th><th>适用类型</th><th>构造入口</th></tr></thead>
+  <tbody>
+    <tr><td>FLAT</td><td><code>Simple::FLAT</code></td><td>全部标量类型（含 VARCHAR/VARBINARY 的 <code>StringView</code> 数组）；<code>BaseVector::create</code> 的默认结果</td><td><code>vector/BaseVector.cpp:277</code></td></tr>
+    <tr><td>CONSTANT</td><td><code>Simple::CONSTANT</code></td><td>标量与复合类型均可；整列同值</td><td><code>vector/ConstantVector.h:47</code></td></tr>
+    <tr><td>DICTIONARY</td><td><code>Simple::DICTIONARY</code></td><td>标量与复合类型；过滤、join 探测侧、unnest 的结果</td><td><code>vector/DictionaryVector.h:44</code></td></tr>
+    <tr><td>SEQUENCE</td><td><code>Simple::SEQUENCE</code></td><td>标量；连续重复值</td><td><code>vector/SequenceVector.h:26</code></td></tr>
+    <tr><td>BIASED</td><td><code>Simple::BIASED</code></td><td>仅 <code>int16_t/int32_t/int64_t</code> 三类值</td><td><code>vector/BuilderTypeUtils.h:36</code></td></tr>
+    <tr><td>LAZY</td><td><code>Simple::LAZY</code></td><td>任意类型；表扫描按需加载列</td><td><code>vector/LazyVector.h:212</code></td></tr>
+    <tr><td>ROW / ARRAY / MAP</td><td><code>Simple::ROW</code> 等</td><td>与类型一一对应，不可与其他编码互换</td><td><code>vector/ComplexVector.h:47</code></td></tr>
+    <tr><td>FUNCTION</td><td><code>Simple::FUNCTION</code></td><td>lambda 列</td><td><code>vector/FunctionVector.h:80</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>枚举共 10 个值：BIASED、CONSTANT、DICTIONARY、FLAT、SEQUENCE、ROW、MAP、ARRAY、LAZY、FUNCTION（<code>vector/VectorEncoding.h:32</code>）。</li>
+  <li>名称反查表 <code>mapNameToSimple</code> 只登记前 8 个（无 LAZY/FUNCTION），查不到即抛 <code>std::invalid_argument</code>（<code>vector/VectorEncoding.cpp:26</code>）。</li>
+  <li>包装编码（CONSTANT/DICTIONARY/SEQUENCE/LAZY）都是 <code>SimpleVector&lt;T&gt;</code> 或 <code>BaseVector</code> 的子类，通过 <code>valueVector()</code> 指向被包装向量（<code>vector/BaseVector.h:700</code>）。</li>
+</ul>
+<h3>TypeKind → 向量类型的映射（<code>BaseVector::create</code> 的结果）</h3>
+<table class="grid">
+  <thead><tr><th>TypeKind</th><th>生成的向量类</th><th>说明</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td>ROW</td><td><code>RowVector</code></td><td>每个字段递归 <code>create</code>，子向量长度等于父长度，初始无 nulls</td><td><code>vector/BaseVector.cpp:309</code></td></tr>
+    <tr><td>ARRAY</td><td><code>ArrayVector</code></td><td>分配 <code>size</code> 个 offsets/sizes；elements 子向量初始长度 0</td><td><code>vector/BaseVector.cpp:319</code></td></tr>
+    <tr><td>MAP</td><td><code>MapVector</code></td><td>分配 <code>size</code> 个 offsets/sizes；keys/values 子向量初始长度 0</td><td><code>vector/BaseVector.cpp:333</code></td></tr>
+    <tr><td>UNKNOWN</td><td><code>FlatVector&lt;UnknownValue&gt;</code></td><td>nulls 全为 null，values 为 nullptr</td><td><code>vector/BaseVector.cpp:350</code></td></tr>
+    <tr><td>BOOLEAN…HUGEINT、TIMESTAMP、VARCHAR、VARBINARY</td><td><code>FlatVector&lt;NativeType&gt;</code></td><td>VARCHAR/VARBINARY 的 values 初始化为空 <code>StringView</code></td><td><code>vector/BaseVector.cpp:282</code></td></tr>
+    <tr><td>DECIMAL(p≤18) / DECIMAL(p≥19)</td><td><code>FlatVector&lt;int64_t&gt;</code> / <code>FlatVector&lt;int128_t&gt;</code></td><td>无独立 TypeKind，分别复用 BIGINT/HUGEINT</td><td><code>type/Type.h:743</code></td></tr>
+    <tr><td>OPAQUE</td><td><code>FlatVector&lt;std::shared_ptr&lt;void&gt;&gt;</code></td><td><code>_ALL</code> 分派宏单独处理 UNKNOWN 与 OPAQUE</td><td><code>type/Type.h:1687</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>标量分派宏 <code>VELOX_DYNAMIC_SCALAR_TYPE_DISPATCH</code> 覆盖 11 个 kind，其余 kind 抛 "not a scalar type"（<code>type/Type.h:1502</code>）。</li>
+  <li>编译期对应表 <code>KindToFlatVector&lt;K&gt;</code>：默认 <code>FlatVector&lt;NativeType&gt;</code>；MAP/ARRAY/ROW 的 <code>type</code> 分别为 <code>MapVector</code>/<code>ArrayVector</code>/<code>RowVector</code>，<code>WrapperType</code> 为 <code>ComplexType</code>（<code>vector/VectorTypeUtils.h:40</code>）。</li>
+  <li><code>create&lt;T&gt;()</code> 只是 <code>static_pointer_cast&lt;T&gt;</code>，不做运行期类型检查（<code>vector/BaseVector.h:741</code>）。</li>
+</ul>
+
+<h2 id="s4">3.4 关键类详解</h2>
+<h3><code>BaseVector</code></h3>
+<p>职责：所有向量的公共基类；持有类型、编码、nulls、长度与内存池指针，并提供工厂与通用操作（<code>vector/BaseVector.h:68</code>）。构造参数：<code>pool, type, encoding, nulls, length</code> 外加可选的 distinctValueCount/nullCount/representedByteCount/storageByteCount（<code>vector/BaseVector.h:75</code>）。关键成员：<code>type_</code>、<code>const TypeKind typeKind_</code>、<code>const VectorEncoding::Simple encoding_</code>、<code>BufferPtr nulls_</code>、<code>const uint64_t* rawNulls_</code>、<code>pool_</code>、<code>length_</code>（<code>vector/BaseVector.h:972</code>）。</p>
+<p>缓存式统计字段 <code>nullCount_/distinctValueCount_/representedByteCount_/storageByteCount_</code> 均为 <code>optional</code>，修改向量后必须由 <code>resetDataDependentFlags()</code> 复位（<code>vector/BaseVector.h:942</code>）。关键接口：<code>isNullAt</code>（<code>vector/BaseVector.h:184</code>）、<code>containsNullAt</code>（纯虚，复合类型需递归判断，<code>vector/BaseVector.h:196</code>）。</p>
+<p>包装协议：<code>wrappedVector()</code>/<code>wrappedIndex()</code> 默认返回自身/原索引，包装编码类覆写为穿透到底层向量（<code>vector/BaseVector.h:405</code>）。惰性协议：<code>loadedVector()</code> 默认返回 <code>this</code>，<code>LazyVector</code> 覆写为触发加载（<code>vector/BaseVector.h:708</code>）。</p>
+<p>不变量：<code>nulls_</code> 非空时其字节数至少为 <code>bits::nbytes(size())</code>，由 <code>validate()</code> 检查（<code>vector/BaseVector.cpp:1142</code>）。不变量：<code>containsLazyAndIsWrapped_</code> 保证"未加载的 LazyVector 只被一个顶层向量引用"，第二次包装会被检测（<code>vector/BaseVector.h:1005</code>）。</p>
+<h3><code>SimpleVector&lt;T&gt;</code></h3>
+<p>职责：抽象"每行一个标量值"的向量；<code>FlatVector/ConstantVector/DictionaryVector/SequenceVector/BiasVector</code> 都继承它（<code>vector/SimpleVector.h:106</code>）。核心纯虚接口：<code>virtual const T valueAt(vector_size_t idx) const = 0</code>，不做越界与 null 检查（<code>vector/SimpleVector.h:150</code>）。复合类型以 <code>T = ComplexType</code> 实例化，<code>valueAt</code> 不可用，比较与哈希转发到 <code>wrappedVector()</code>（<code>vector/SimpleVector.h:550</code>）。</p>
+<p>携带可选统计：<code>isSorted_</code> 与 <code>SimpleVectorStats&lt;T&gt;{min, max}</code>（<code>vector/SimpleVector.h:44</code>、<code>vector/SimpleVector.h:534</code>）。<code>compare()</code> 先对双方调用 <code>loadedVector()</code>，再按 null 规则与自定义比较器分派（<code>vector/SimpleVector.h:152</code>）。<code>hashValueAt()</code>：null 返回 <code>kNullHash = 1</code>；浮点用 NaN 感知哈希（<code>vector/SimpleVector.h:202</code>）。</p>
+<p>仅 <code>StringView</code> 实例化时附带 <code>AsciiInfo</code>，线程安全地缓存"已计算 ASCII 性质的行集合"（<code>vector/SimpleVector.h:49</code>、<code>vector/SimpleVector.h:541</code>）。<code>resize()</code> 在基类直接 <code>VELOX_CHECK(false, "Can only resize flat vectors.")</code>（<code>vector/SimpleVector.h:231</code>）。</p>
+<h3><code>FlatVector&lt;T&gt;</code></h3>
+<p>职责：FLAT 编码；定宽值连续存放，字符串的字符数据另放 <code>stringBuffers_</code>（<code>vector/FlatVector.h:33</code>）。三个载荷成员：<code>BufferPtr values_</code>、<code>T* rawValues_</code>（缓存 <code>values_-&gt;as&lt;T&gt;()</code>）、<code>std::vector&lt;BufferPtr&gt; stringBuffers_</code>（<code>vector/FlatVector.h:583</code>）。<code>stringBufferSet_</code> 是 <code>stringBuffers_</code> 的快速查找集合，二者必须保持一致（<code>vector/FlatVector.h:597</code>）。</p>
+<p>布局：<code>values_</code> 为 <code>length_</code> 个 <code>T</code> 的连续数组；<code>bool</code> 按位打包，字节数为 <code>bits::nbytes(count)</code>（<code>vector/BaseVector.cpp:105</code>）。布局：<code>nulls_</code> 为按位打包的 64 位字数组，由 <code>allocateNulls(size, pool, initValue)</code> 分配（<code>vector/BaseVector.h:1065</code>）。字符串存储：<code>T = StringView</code> 时 <code>values_[i]</code> 是 16 字节的 <code>StringView</code>；≤12 字节内联，&gt;12 字节存"4 字节前缀 + 指针"，指针指向 <code>stringBuffers_</code> 中的内存（<code>type/StringView.h:46</code>、<code>type/StringView.h:266</code>）。</p>
+<p>字符串缓冲区分配：优先复用最后一个独占且容量足够的缓冲区；否则新分配 <code>max(32KB, size)</code> 字节（<code>vector/FlatVector.cpp:51</code>）。<code>set(idx, StringView)</code>：内联串直接写入；非内联串拷贝进字符串缓冲区后再生成本向量的 <code>StringView</code>（<code>vector/FlatVector.cpp:104</code>）。<code>setNoCopy(idx, StringView)</code>：只写入 <code>StringView</code> 本身，不拷贝字符数据，供 <code>StringWriter</code> 直接写入本向量缓冲区时使用（<code>vector/FlatVector.h:612</code>）。</p>
+<p><code>copyRanges</code> 对字符串的零拷贝共享：源与目标同属一个内存池时调用 <code>acquireSharedStringBuffers(source)</code> 共享字符缓冲区；不同池则逐行 <code>set()</code> 拷贝（<code>vector/FlatVector-inl.h:299</code>）。<code>slice()</code> 不复制值：对 <code>values_</code> 调 <code>Buffer::slice&lt;T&gt;()</code> 得到视图，并把 <code>stringBuffers_</code> 原样共享给新向量（<code>vector/FlatVector-inl.h:417</code>）。</p>
+<p>不变量：构造时 <code>values_</code> 与 <code>nulls_</code> 至少一个非空；<code>values_</code> 为空时所有行必须为 null（<code>vector/FlatVector.h:84</code>）。不变量（validate）：非内联字符串的 <code>data()</code> 必须落在某个 <code>stringBuffers_</code> 缓冲区范围内（<code>vector/FlatVector.cpp:398</code>）。字符串缓冲区复用上限 <code>kMaxStringSizeForReuse = 1MB</code>：<code>prepareForReuse()</code> 只保留一个不超过该值的可写缓冲区（<code>vector/FlatVector.h:52</code>、<code>vector/FlatVector.h:565</code>）。</p>
+<h3><code>ConstantVector&lt;T&gt;</code></h3>
+<p>职责：CONSTANT 编码；<code>length_</code> 行全部等于同一个值，无 nulls 位图（<code>vector/ConstantVector.h:37</code>）。两种构造：直接给值 <code>T&amp;&amp; val</code>（仅允许 null 常量为复合类型）；或给 <code>(index, base向量)</code>，延迟加载未加载的 LazyVector（<code>vector/ConstantVector.h:47</code>、<code>vector/ConstantVector.h:91</code>）。关键成员：<code>T value_</code>、<code>bool isNull_</code>、<code>VectorPtr valueVector_</code> + <code>index_</code>（复合类型常量）、<code>BufferPtr stringBuffer_</code>（非内联字符串的持有者）（<code>vector/ConstantVector.h:467</code>）。</p>
+<p><code>isNullAt()</code> 忽略索引恒返回 <code>isNull_</code>；<code>setNull()</code> 直接 <code>VELOX_FAIL</code>（<code>vector/ConstantVector.h:141</code>、<code>vector/ConstantVector.h:156</code>）。<code>wrapInfo()</code> 以 <code>BufferView</code> 形式返回 <code>index_</code> 的地址，供 <code>DecodedVector</code> 等统一按"索引缓冲区"读取（<code>vector/ConstantVector.h:241</code>）。</p>
+<p>统计字段在构造时即确定：distinctValueCount 为 0 或 1，nullCount 为 <code>length</code> 或 0，<code>isSorted = true</code>（<code>vector/ConstantVector.h:63</code>）。<code>valueBuffer_</code> 在 <code>can_simd</code> 类型下用 <code>simd::setAll(value_)</code> 预填，便于 SIMD 读取（<code>vector/ConstantVector.h:86</code>）。</p>
+<p>使用场景：字面量与整列同值的结果；由 <code>BaseVector::wrapInConstant(length, index, vector)</code> 自动剥离底层编码后创建（<code>vector/BaseVector.cpp:252</code>）。</p>
+<h3><code>DictionaryVector&lt;T&gt;</code></h3>
+<p>职责：DICTIONARY 编码；<code>indices_[i]</code> 指向 <code>dictionaryValues_</code> 中的行（<code>vector/DictionaryVector.h:37</code>）。关键成员：<code>BufferPtr indices_</code>、<code>const vector_size_t* rawIndices_</code>、<code>VectorPtr dictionaryValues_</code>，以及标量场景的缓存 <code>scalarDictionaryValues_</code>/<code>rawDictionaryValues_</code>（<code>vector/DictionaryVector.h:261</code>）。<code>valueAt(idx) = scalarDictionaryValues_-&gt;valueAt(rawIndices_[idx])</code>，且断言该行非 null（<code>vector/DictionaryVector.h:102</code>）。</p>
+<p>两层 null：本层 <code>nulls_</code>（映射额外引入的 null）与底层向量的 null；<code>mayHaveNulls()</code> 取二者之或（<code>vector/DictionaryVector.h:70</code>）。<code>wrappedVector()/wrappedIndex()</code> 穿透到底层向量的对应行（<code>vector/DictionaryVector.h:184</code>）。使用场景：过滤后的列、基数增大算子（join 探测侧、unnest）的结果；索引数可少于底层行数（<code>vector/DictionaryVector.h:44</code>）。</p>
+<p>底层向量本身可以是 dictionary/constant/lazy；析构时调用 <code>clearContainingLazyAndWrapped()</code> 解除 lazy 包装登记（<code>vector/DictionaryVector.h:66</code>）。不变量：<code>initialized_</code> 为 false 表示内部状态尚未建立（底层有未加载的 lazy），所有读取前先 <code>VELOX_DCHECK(initialized_)</code>（<code>vector/DictionaryVector.h:271</code>）。</p>
+<h3><code>SequenceVector&lt;T&gt;</code> 与 <code>BiasVector&lt;T&gt;</code></h3>
+<p>SequenceVector：游程编码，<code>sequenceValues_[i]</code> 重复 <code>lengths_[i]</code> 次；<code>{foo×4, bar×3, foo×5}</code> 只存 3 个值（<code>vector/SequenceVector.h:26</code>）。SequenceVector 关键成员：<code>VectorPtr sequenceValues_</code>、<code>BufferPtr sequenceLengths_</code>、<code>const vector_size_t* lengths_</code>，以及顺序访问的缓存下标（<code>vector/SequenceVector.h:219</code>）。SequenceVector 头文件声明其实现"访问值时不保证线程安全"（<code>vector/SequenceVector.h:32</code>）。</p>
+<p>BiasVector：<code>bias = minValue + ceil(delta/2)</code>，存储值为 <code>input - bias</code>，用 int8/int16/int32 窄整型表示（<code>vector/BiasVector.h:56</code>）。BiasVector 关键成员：<code>TypeKind valueType_</code>、<code>BufferPtr values_</code>、<code>const uint8_t* rawValues_</code>、<code>T bias_</code>（<code>vector/BiasVector.h:192</code>）。仅 <code>int16_t/int32_t/int64_t</code> 允许 bias 编码（<code>admitsBias&lt;T&gt;</code>），不支持无符号类型（<code>vector/BuilderTypeUtils.h:36</code>、<code>vector/BiasVector.h:85</code>）。</p>
+<p>基线中 <code>BaseVector::create</code> 不生成这两种编码：<code>createInternal</code> 的分派里没有 SEQUENCE/BIASED 分支（<code>vector/BaseVector.cpp:302</code>）。</p>
+
+<h3><code>LazyVector</code> 与 <code>VectorLoader</code></h3>
+<p>职责：按需产生值，避免加载被过滤掉或未被引用的列（<code>vector/LazyVector.h:212</code>）。关键成员：<code>std::unique_ptr&lt;VectorLoader&gt; loader_</code>、<code>mutable tsan_atomic&lt;bool&gt; allLoaded_{false}</code>、<code>mutable VectorPtr vector_</code>（<code>vector/LazyVector.h:381</code>）。<code>VectorLoader::load(rows, hook, resultSize, result*)</code>：产生 <code>rows</code> 的值；<code>hook</code> 非空时逐值回调而不物化向量；每个 loader 只应被调用一次（<code>vector/LazyVector.h:177</code>）。</p>
+<p><code>ValueHook</code>：把值直接送入聚合累加器的钩子，含 <code>kBigintSum/kBigintMax</code> 等特化种类（<code>vector/LazyVector.h:36</code>）。一次性语义：<code>load()</code> 开头 <code>VELOX_CHECK(!allLoaded_, "A LazyVector can be loaded at most once")</code>（<code>vector/LazyVector.cpp:256</code>）。ROW 类型的 LazyVector 加载前预分配子向量，因为 loader 期望 struct 已分配（<code>vector/LazyVector.cpp:265</code>）。</p>
+<p><code>slice()</code> 要求已加载：<code>"Cannot take slice on unloaded lazy vector"</code>（<code>vector/LazyVector.cpp:99</code>）。不变量：未加载的 LazyVector 只能被一个顶层向量引用，否则不同顶层向量会以不同行集触发加载（<code>vector/LazyVector.h:220</code>）。</p>
+<h3><code>RowVector</code> / <code>ArrayVector</code> / <code>MapVector</code></h3>
+<p>RowVector：<code>std::vector&lt;VectorPtr&gt; children_</code> 与 <code>childrenSize_</code>，编码固定为 ROW（<code>vector/ComplexVector.h:32</code>）。RowVector 不变量：<code>children_.size() &lt;= type-&gt;size()</code>（部分列可被投影掉），子向量类型须与 <code>childAt(i)</code> 同 kind（<code>vector/ComplexVector.h:56</code>）。<code>RowVector::createEmpty</code> / <code>pushDictionaryToRowVectorLeaves</code>：分别用于建空行向量与把 dictionary 下推到叶子（<code>vector/ComplexVector.h:78</code>、<code>vector/ComplexVector.h:256</code>）。</p>
+<p>ArrayVectorBase：ARRAY 与 MAP 的公共父类，持有 <code>BufferPtr offsets_</code>/<code>sizes_</code> 及其裸指针缓存（<code>vector/ComplexVector.h:313</code>）。第 i 行的元素区间为 <code>[offsetAt(i), offsetAt(i) + sizeAt(i))</code>，落在子向量中（<code>vector/ComplexVector.h:331</code>）。ArrayVector：<code>VectorPtr elements_</code> 单个子向量，构造时若为空则按元素类型建长度 0 的向量（<code>vector/ComplexVector.h:453</code>）。MapVector：<code>VectorPtr keys_</code> 与 <code>VectorPtr values_</code> 两个子向量，第 i 行的键值对区间同样由 offsets/sizes 决定（<code>vector/ComplexVector.h:544</code>、<code>vector/ComplexVector.h:730</code>）。</p>
+<p><code>mutableOffsets(size)</code>/<code>mutableSizes(size)</code> 通过 <code>BaseVector::resizeIndices</code> 保证缓冲区独占且够长（<code>vector/ComplexVector.h:339</code>）。offsets/sizes 的分配器：<code>allocateOffsets/allocateSizes</code> 各分配 <code>size</code> 个 <code>vector_size_t</code> 并初始化为 0（<code>vector/ComplexVector.h:741</code>）。</p>
+<h3><code>DecodedVector</code></h3>
+<p>职责：只读地解码任意嵌套包装，得到 flat 基向量 + 单层 indices + 合并 nulls，使每行都能常数时间读取（<code>vector/DecodedVector.h:54</code>）。解码结果三态：<code>isIdentityMapping_</code>（原向量即 flat）、<code>isConstantMapping_</code>（归一为常量）、否则经 <code>indices()</code> 间接访问（<code>vector/DecodedVector.h:220</code>）。访问接口：<code>data&lt;T&gt;()</code> 返回基向量值数组；<code>index(idx)</code> 按三态映射行号；<code>valueAt&lt;T&gt;(idx) = data&lt;T&gt;()[index(idx)]</code>（<code>vector/DecodedVector.h:132</code>、<code>vector/DecodedVector.h:176</code>）。</p>
+<p>nulls：<code>nulls(rows)</code> 返回基向量 nulls 与各层包装 nulls 合并后的位图，无 null 时返回 nullptr（<code>vector/DecodedVector.h:137</code>）。内存来源：内部 indices/nulls 要么直接指向输入向量的缓冲区，要么从系统分配器 malloc，不经内存池，便于复用（<code>vector/DecodedVector.h:58</code>）。复用封装：<code>LocalDecodedVector</code> 从 <code>ExecCtx</code> 借还 <code>DecodedVector</code>，析构时归还池（<code>expression/EvalCtx.h:770</code>）。</p>
+<p><code>wrap(data, pool, size)</code>：把解码结果按原编码重新包装——常量映射用 <code>wrapInConstant</code>，否则用 <code>wrapInDictionary</code>（<code>vector/DecodedVector.cpp:463</code>）。不变量：<code>DecodedVector</code> 不可拷贝，只可移动（<code>vector/DecodedVector.h:82</code>）。</p>
+<h3><code>SelectivityVector</code></h3>
+<p>职责：位图形式的行集合；过滤阶段之间只传位图、不重排数据（<code>vector/SelectivityVector.h:33</code>）。关键成员：<code>std::vector&lt;uint64_t&gt; bits_</code>（1 为选中）、<code>size_</code>、<code>begin_</code>/<code>end_</code>（首个与末尾选中行的边界）、缓存 <code>allSelected_</code>（<code>vector/SelectivityVector.h:383</code>）。构造：<code>SelectivityVector(length, allSelected = true)</code> 默认全选（<code>vector/SelectivityVector.h:43</code>）。</p>
+<p>常用操作：<code>setValid/setValidRange</code>、<code>select/deselect/intersect</code>、<code>deselectNulls</code>、<code>applyToSelected(func)</code>（<code>vector/SelectivityVector.h:347</code>）。<code>countSelected()</code> 在全选时直接返回 <code>size()</code>，否则按位计数（<code>vector/SelectivityVector.h:316</code>）。</p>
+<p>与向量的配合：<code>BaseVector::copy(source, rows, toSourceRow)</code> 把 <code>rows</code> 转成连续 <code>CopyRange</code> 后拷贝；全选时即一条 <code>{0,0,size}</code>（<code>vector/BaseVector.cpp:940</code>、<code>vector/BaseVector.cpp:915</code>）。<code>toCopyRanges(rows)</code> 用 <code>forEachUnsetBit</code> 把选中行切成若干连续区间，减少逐行开销（<code>vector/BaseVector.cpp:921</code>）。</p>
+<h3><code>VectorPool</code> / <code>VectorRecycler</code></h3>
+<p>职责：缓存可回收的 flat 向量，每个类型最多 10 个、行数不超过 64K（<code>vector/VectorPool.h:24</code>、<code>vector/VectorPool.h:51</code>）。支持的 11 个单例标量类型：BOOLEAN…HUGEINT 中的 BOOLEAN/TINYINT/SMALLINT/INTEGER/BIGINT/REAL/DOUBLE/VARCHAR/VARBINARY/TIMESTAMP/DATE；按类型指针相等判定（<code>vector/VectorPool.cpp:29</code>）。<code>get(type, size)</code>：命中缓存则 <code>TypePool::pop</code>，否则 <code>BaseVector::create</code>（<code>vector/VectorPool.cpp:52</code>）。</p>
+<p><code>release(vector)</code>：要求 <code>use_count()==1</code>、行数 ≤ 64K、类型受支持，且向量为可写 flat；否则返回 false 不回收（<code>vector/VectorPool.cpp:60</code>、<code>vector/VectorPool.cpp:93</code>）。回收前调用 <code>prepareForReuse()</code> 清空字符串缓冲区与统计字段（<code>vector/VectorPool.cpp:103</code>）。复用时的清理：nulls 位图清零（非 null），VARCHAR/VARBINARY 的 <code>StringView</code> 数组清零（<code>vector/VectorPool.cpp:114</code>）。</p>
+<p><code>VectorRecycler</code>：作用域结束时自动 <code>pool_-&gt;release(vector_)</code>（<code>vector/VectorPool.h:91</code>）。不支持：DECIMAL、复合类型、自定义类型——<code>get</code> 直接新建，<code>release</code> 为空操作（<code>vector/VectorPool.h:26</code>）。</p>
+<h3><code>Buffer</code> / <code>AlignedBuffer</code> / <code>BufferView</code></h3>
+<p>职责：引用计数的字节容器，承载值数组、null 位图、字符串数据（<code>buffer/Buffer.h:37</code>）。关键成员：<code>pool_</code>、<code>uint8_t* const data_</code>、<code>size_</code>（已初始化字节数）、<code>capacity_</code>、<code>std::atomic&lt;int32_t&gt; referenceCount_</code>、<code>podType_</code>（<code>buffer/Buffer.h:265</code>）。<code>sizeof(Buffer) == 64</code>，由 <code>static_assert</code> 保证对齐（<code>buffer/Buffer.h:286</code>）。</p>
+<p><code>AlignedBuffer::allocate&lt;T&gt;(numElements, pool, initValue, allocateExact)</code>：从 <code>pool-&gt;allocate(preferredSize)</code> 取内存并在其上 placement-new 出 Buffer 对象（<code>buffer/Buffer.h:351</code>）。释放路径：引用计数归零时 <code>release()</code> → <code>releaseResources()</code> → 有 <code>pool_</code> 则 <code>freeToPool()</code>，即 <code>pool_-&gt;free(this, kPaddedSize + capacity_)</code>（<code>buffer/Buffer.h:74</code>、<code>buffer/Buffer.h:545</code>）。对齐与保护：<code>kAlignment = 64</code>，<code>kEndGuard = 0xbadaddbadadddead</code> 在 <code>capacity_</code> 处写入魔数用于检测越界写（<code>buffer/Buffer.h:320</code>）。</p>
+<p><code>reallocate&lt;T&gt;(&amp;buffer, numElements)</code>：容量足够且独占时原地扩 <code>size_</code>，否则经内存池重新分配并拷贝（<code>buffer/Buffer.h:383</code>）。<code>BufferView&lt;R&gt;</code>：对外部内存的只读视图，<code>isView()</code> 返回 true，<code>pool_ == nullptr</code>；析构时调用 <code>releaser_.release()</code>（<code>buffer/Buffer.h:673</code>）。<code>Buffer::slice&lt;T&gt;()</code>：零拷贝切片，返回持有原缓冲区引用的 <code>BufferView</code>（<code>buffer/Buffer.h:191</code>、<code>buffer/Buffer.cpp:32</code>）。</p>
+<p><code>StringViewBufferHolder</code>：把非内联 <code>StringView</code> 拷贝进自己持有的缓冲区，初始预留 8KB；<code>moveBuffers()</code> 取走缓冲区交给 <code>FlatVector::setStringBuffers</code>（<code>buffer/StringViewBufferHolder.h:24</code>、<code>buffer/StringViewBufferHolder.h:62</code>）。</p>
+<h3>Arrow 桥接（<code>vector/arrow/Bridge.h</code>）</h3>
+<p>职责：velox 向量与 Arrow C Data Interface（<code>ArrowSchema</code>/<code>ArrowArray</code>）互转（<code>vector/arrow/Bridge.h:47</code>）。入口：<code>exportToArrow(vector, ArrowArray&amp;, pool, options)</code> 与 <code>exportToArrow(vector, ArrowSchema&amp;, options)</code>（<code>vector/arrow/Bridge.h:73</code>、<code>vector/arrow/Bridge.h:98</code>）。入口：<code>importFromArrow(schema)</code> 只导入类型（<code>vector/arrow/Bridge.h:120</code>）。</p>
+<p>入口：<code>importFromArrowAsViewer</code> 只引用不持有 Arrow 缓冲区，调用方负责其生命周期（<code>vector/arrow/Bridge.h:146</code>）。入口：<code>importFromArrowAsOwner</code> 接管 <code>ArrowSchema</code>/<code>ArrowArray</code> 所有权，析构时调用其 release 回调（<code>vector/arrow/Bridge.h:163</code>）。</p>
+<p><code>ArrowOptions</code>：<code>flattenDictionary=false</code>、<code>flattenConstant=false</code>、<code>timestampUnit=kNano</code>、<code>exportToStringView=false</code>（<code>vector/arrow/Bridge.h:35</code>）。<code>Abi.h</code> 是 Arrow C Data Interface 结构体的 drop-in 副本，无需链接 Arrow 库即可声明接口（<code>vector/arrow/Abi.h:17</code>）。</p>
+
+<h2 id="s5">3.5 关键流程</h2>
+<h3><code>BaseVector::create</code> 按 type 创建向量</h3>
+<figure class="diagram" id="fig-flow-ch03">
+<div class="frame">
+<!--DIAGRAM:flow-ch03-->
+<svg class="diagram-svg" id="svg-flow-ch03" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 394 595" width="394" height="595" role="img" aria-label="svg-flow-ch03"><defs><marker id="svg-flow-ch03-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch03-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch03-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch03-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch03 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch03 .s{font-size:11px;fill:#64748b}#svg-flow-ch03 .b{font-size:14px;font-weight:600}#svg-flow-ch03 .h{font-size:12.5px;font-weight:600}#svg-flow-ch03 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="394" height="595" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.5 260.0,545.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch03-arrow)" stroke-linejoin="round"/><rect x="154.0" y="29.0" width="212.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="176.3" y="50.5"><tspan x="176.3" class="t">转入私有 createInternal</tspan></text><rect x="162.5" y="114.0" width="195.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="178.9" y="136.5"><tspan x="178.9" class="t">断言 type 非空并取 kind</tspan></text><rect x="173.0" y="200.0" width="174.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="189.2" y="222.5"><tspan x="189.2" class="t">复合类型递归创建子向量</tspan></text><rect x="164.0" y="286.0" width="192.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="180.2" y="308.5"><tspan x="180.2" class="t">UNKNOWN 建全 null 向量</tspan></text><rect x="169.0" y="372.0" width="182.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="185.3" y="394.5"><tspan x="185.3" class="t">其余 kind 走标量分派宏</tspan></text><rect x="142.0" y="458.0" width="236.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="158.3" y="480.5"><tspan x="158.3" class="t">createEmpty 返回 FlatVector</tspan></text><rect x="144.0" y="545.0" width="232.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="166.0" y="566.5"><tspan x="166.0" class="t">常量走 createConstant 旁路</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch03.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch03-->
+</div>
+<figcaption><b>图 3-1</b> BaseVector::create 按 type 创建向量</figcaption>
+</figure>
+<ol class="steps">
+  <li>调用方 <code>BaseVector::create&lt;T&gt;(type, size, pool)</code> 转入私有 <code>createInternal</code>，结果 <code>static_pointer_cast&lt;T&gt;</code>（<code>vector/BaseVector.h:741</code>）。</li>
+  <li><code>createInternal</code> 先断言 <code>type</code> 非空，再取 <code>type-&gt;kind()</code> 作为分派键（<code>vector/BaseVector.cpp:306</code>）。</li>
+  <li><code>kind == ROW</code>：对每个字段递归 <code>create(childAt(i), size, pool)</code>，再构造无 nulls 的 <code>RowVector</code>（<code>vector/BaseVector.cpp:313</code>）。</li>
+  <li><code>kind == ARRAY</code>：分配 offsets/sizes，递归创建长度为 0 的 elements 向量（<code>vector/BaseVector.cpp:320</code>）。</li>
+  <li><code>kind == MAP</code>：分配 offsets/sizes，递归创建长度为 0 的 keys 与 values 向量（<code>vector/BaseVector.cpp:334</code>）。</li>
+  <li><code>kind == UNKNOWN</code>：分配全 null 的 nulls，构造 <code>values == nullptr</code> 的 <code>FlatVector&lt;UnknownValue&gt;</code>（<code>vector/BaseVector.cpp:351</code>）。</li>
+  <li>其余 kind：<code>VELOX_DYNAMIC_SCALAR_TYPE_DISPATCH_ALL(createEmpty, kind, size, pool, type)</code>（<code>vector/BaseVector.cpp:361</code>）。</li>
+  <li><code>createEmpty&lt;kind&gt;</code>：<code>T = TypeTraits&lt;kind&gt;::NativeType</code>；<code>StringView</code> 类型分配时初始化为空串，其余不初始化；返回 <code>FlatVector&lt;T&gt;</code>（<code>vector/BaseVector.cpp:277</code>）。</li>
+  <li>常量旁路：<code>createConstant(type, variant, size, pool)</code> 对原始类型直接 new <code>ConstantVector&lt;T&gt;</code>，复合类型先 <code>variant</code> 向量化再 <code>wrapInConstant</code>（<code>vector/BaseVector.cpp:895</code>）。</li>
+</ol>
+<h3><code>DecodedVector::decode</code> 剥离包装编码</h3>
+<ol class="steps">
+  <li><code>decode(vector, rows, loadLazy)</code> → <code>decodeImpl</code>：先 <code>reset(end(size, rows))</code> 清状态（<code>vector/DecodedVector.cpp:66</code>）。</li>
+  <li>顶层 LAZY 已加载、或 <code>loadLazy &amp;&amp; isLazyNotLoaded</code>：先取 <code>loadedVector</code> 再递归解码（<code>vector/DecodedVector.cpp:73</code>）。</li>
+  <li>编码为 FLAT/BIASED/ROW/ARRAY/MAP/LAZY：置 <code>isIdentityMapping_ = true</code>，直接把该向量当基向量（<code>vector/DecodedVector.cpp:82</code>）。</li>
+  <li>编码为 CONSTANT：置 <code>isConstantMapping_</code>；底层 lazy 未加载时（仅 <code>loadLazy=false</code> 路径）以 <code>valueVector()</code> 为基向量、<code>wrapInfo()[0]</code> 为 <code>constantIndex_</code>（<code>vector/DecodedVector.cpp:91</code>）。</li>
+  <li>编码为 DICTIONARY/SEQUENCE：进入 <code>combineWrappers</code> 逐层合并索引与 null（<code>vector/DecodedVector.cpp:105</code>）。</li>
+  <li><code>combineWrappers</code>：顶层取 <code>indices_ = wrapInfo()</code>、<code>nulls_ = rawNulls()</code>（有 null 即 <code>hasExtraNulls_ = true</code>）（<code>vector/DecodedVector.cpp:198</code>）。</li>
+  <li>循环内遇到 LAZY（且允许加载）先加载；遇到 FLAT/BIASED/ROW/ARRAY/MAP/LAZY 则 <code>setBaseData</code> 结束（<code>vector/DecodedVector.cpp:230</code>）。</li>
+  <li>遇到 CONSTANT：<code>setBaseDataForConstant</code>——无额外 null 或常量本身为 null 时归一为常量映射，否则生成指向 <code>constantIndex_</code> 的 indices（<code>vector/DecodedVector.cpp:381</code>）。</li>
+  <li>遇到下一层 DICTIONARY：<code>applyDictionaryWrapper</code> 把两层索引复合为 <code>copiedIndices_[row] = newIndices[currentIndices[row]]</code>，并把下层 null 并入本层 null（<code>vector/DecodedVector.cpp:250</code>）。</li>
+  <li>结果：<code>base()</code> 为 flat 或常量基向量，<code>indices()</code>/<code>index()</code> 提供单层映射，<code>nulls()</code> 提供合并 null（<code>vector/DecodedVector.h:155</code>）。</li>
+  <li>适用规则：<code>combineWrappers</code> 只接受 DICTIONARY 作为顶层编码，顶层 SEQUENCE 会 <code>VELOX_FAIL("Unsupported wrapper encoding")</code>（<code>vector/DecodedVector.cpp:206</code>）。</li>
+</ol>
+<h3><code>LazyVector</code> 惰性加载</h3>
+<ol class="steps">
+  <li>任一访问（如 <code>isNullAt</code>）调用 <code>loadedVector()</code> → <code>loadedVectorShared()</code> → <code>loadVectorInternal()</code>（<code>vector/LazyVector.h:279</code>）。</li>
+  <li><code>loadVectorInternal</code>：未加载且 <code>vector_</code> 为空时先 <code>create(type, 0, pool)</code>（<code>vector/LazyVector.cpp:279</code>）。</li>
+  <li>以全行集 <code>SelectivityVector allRows(length_)</code> 调 <code>loader_-&gt;load(allRows, nullptr, size(), &amp;vector_)</code>（<code>vector/LazyVector.cpp:282</code>）。</li>
+  <li>若加载结果是 LAZY/包装向量，继续取其 <code>loadedVector()</code>，确保 <code>vector_</code> 已展开（<code>vector/LazyVector.cpp:285</code>）。</li>
+  <li>置 <code>allLoaded_ = true</code>，并把加载结果的 <code>nulls_</code>/<code>rawNulls_</code> 同步到自身（<code>vector/LazyVector.cpp:291</code>）。</li>
+  <li>部分行加载：<code>ensureLoadedRows(vector, rows)</code> 先解码外层包装，再把 <code>rows</code> 翻译到 lazy 所在层后触发加载（<code>vector/LazyVector.h:348</code>、<code>vector/LazyVector.cpp:238</code>）。</li>
+</ol>
+<h3>写入前的 <code>ensureWritable</code> 与复用前的 <code>prepareForReuse</code></h3>
+<ol class="steps">
+  <li>静态 <code>ensureWritable(rows, type, pool, result, vectorPool)</code>：<code>result</code> 为空时优先从 <code>vectorPool</code> 取，否则 <code>create</code>（<code>vector/BaseVector.cpp:597</code>）。</li>
+  <li><code>result</code> 为 LAZY 时先替换为 <code>loadedVectorShared()</code>（<code>vector/BaseVector.cpp:607</code>）。</li>
+  <li><code>result</code> 独占且为 FLAT/ROW/ARRAY/MAP/FUNCTION：原地 <code>ensureWritable(rows)</code>——不可写的 nulls 复制一份、resize、复位数据相关标志（<code>vector/BaseVector.cpp:610</code>、<code>vector/BaseVector.cpp:576</code>）。</li>
+  <li>其他情形（共享、或为包装编码）：新建向量，并把 <code>rows</code> 之外的旧行拷贝过去，即写时复制（<code>vector/BaseVector.cpp:627</code>）。</li>
+  <li><code>prepareForReuse(vector, size)</code>：<code>use_count() != 1</code> 或编码不可复用（非 FLAT/ROW/ARRAY/MAP）时直接 <code>create</code> 新向量替换（<code>vector/BaseVector.cpp:1111</code>）。</li>
+  <li>可复用时：<code>prepareForReuse()</code> 保留"独占且至少含一个 null"的 nulls 缓冲区，否则置空；复位统计字段；再 <code>resize(size)</code>（<code>vector/BaseVector.cpp:1121</code>、<code>vector/BaseVector.cpp:1117</code>）。</li>
+</ol>
+<h3>向量拷贝的三条路径</h3>
+<ol class="steps">
+  <li>目标为 FlatVector 且源为 FLAT：直接按 <code>rows</code> 逐行复制值与 null，<code>bool</code> 走位运算快路径（<code>vector/FlatVector-inl.h:159</code>）。</li>
+  <li>源为 CONSTANT：非 null 时把常量值广播到所有选中行（<code>vector/FlatVector-inl.h:220</code>）。</li>
+  <li>源为其他包装：构造 <code>DecodedVector</code> 后经 <code>decoded.valueAt&lt;T&gt;(row)</code> 逐行取值（<code>vector/FlatVector-inl.h:241</code>）。</li>
+  <li><code>append(other)</code>：<code>resize(length + other-&gt;size())</code> 后把 <code>other</code> 整体 copy 到尾部（<code>vector/BaseVector.h:277</code>）。</li>
+  <li>保编码拷贝 <code>copyPreserveEncodings()</code>：复制 nulls/values 缓冲区但共享字符串缓冲区，保持原编码（<code>vector/FlatVector.h:274</code>）。</li>
+  <li>保编码合并 <code>encodedVectorCopy()</code>：目标为 constant 时转 dictionary；值宽度不大于索引宽度时展平（<code>vector/EncodedVectorCopy.h:46</code>）。</li>
+  <li>基类无名为 <code>rewrap</code> 的接口；算子层重包装走 <code>OperatorUtils::wrapChild</code> → <code>BaseVector::wrapInDictionary</code>（<code>exec/OperatorUtils.cpp:349</code>）。</li>
+</ol>
+<h3>包装：<code>wrapInDictionary</code> / <code>wrapInConstant</code> / <code>wrapInSequence</code></h3>
+<ol class="steps">
+  <li><code>wrapInDictionary(nulls, indices, size, vector)</code>：底层为 CONSTANT 且无额外 null 时退化为常量（<code>vector/BaseVector.cpp:141</code>）。</li>
+  <li><code>flattenIfRedundant</code> 为真且底层规模超过 <code>size</code> 的 8 倍时先包装再 <code>flattenVector</code>（<code>vector/BaseVector.cpp:149</code>）。</li>
+  <li>包装结果按 <code>typeKind</code> 分派构造 <code>DictionaryVector&lt;T&gt;</code>（<code>vector/BaseVector.cpp:157</code>）。</li>
+  <li><code>wrapInConstant(length, index, vector)</code>：逐层剥离 dictionary/constant，直到拿到真实行号，再建 <code>ConstantVector&lt;T&gt;</code>（<code>vector/BaseVector.cpp:252</code>、<code>vector/BaseVector.cpp:151</code>）。</li>
+  <li><code>wrapInSequence(lengths, size, vector)</code>：把游程展开为 indices 后调用 <code>wrapInDictionary</code>，返回的是 <strong>DICTIONARY</strong> 编码而非 SEQUENCE（<code>vector/BaseVector.cpp:174</code>）。</li>
+</ol>
+<h3>Arrow 导出与导入</h3>
+<ol class="steps">
+  <li>导出入口 <code>exportToArrowImpl</code>：先导出 validity 位图，再按编码分派（<code>vector/arrow/Bridge.cpp:1169</code>）。</li>
+  <li>FLAT 定宽标量：行集未变化且非 short decimal/timestamp 时直接把 <code>values()</code> 缓冲区作为 Arrow values buffer——零拷贝（<code>vector/arrow/Bridge.cpp:710</code>）。</li>
+  <li>short decimal 与 timestamp 需转换表示，分配新缓冲区并 gather（<code>vector/arrow/Bridge.cpp:680</code>、<code>vector/arrow/Bridge.cpp:715</code>）。</li>
+  <li>字符串默认导出为 Arrow 大偏移格式：新分配 offsets 与字符缓冲区并逐行 <code>memcpy</code>——有拷贝（<code>vector/arrow/Bridge.cpp:818</code>）。</li>
+  <li><code>exportToStringView=true</code> 时导出 Arrow 15 StringView 格式，共享 velox 的字符串缓冲区（<code>vector/arrow/Bridge.cpp:729</code>）。</li>
+  <li>DICTIONARY 默认导出为 Arrow dictionary 类型（format <code>"i"</code>）；<code>flattenDictionary</code> 时展平（<code>vector/arrow/Bridge.cpp:1400</code>）。</li>
+  <li>CONSTANT 默认导出为 Arrow run-end encoded（format <code>"+r"</code>）；<code>flattenConstant</code> 仅支持标量（<code>vector/arrow/Bridge.cpp:1414</code>）。</li>
+  <li>导出其他编码（BIASED/SEQUENCE/LAZY 等）抛 <code>VELOX_NYI</code>（<code>vector/arrow/Bridge.cpp:1208</code>）。</li>
+  <li>导入：<code>importFromArrowAsViewer/Owner</code> 都走 <code>importFromArrowImpl</code>，差别只是是否接管 release 回调（<code>vector/arrow/Bridge.cpp:2103</code>）。</li>
+  <li>导入定宽列：Arrow 缓冲区用 <code>BufferView</code> 包装，不复制（<code>vector/arrow/Bridge.cpp:505</code>）。</li>
+  <li>导入字符串列：新分配 <code>StringView</code> 数组，字符数据以 <code>BufferView</code> 引用 Arrow 缓冲区（<code>vector/arrow/Bridge.cpp:619</code>、<code>vector/arrow/Bridge.cpp:631</code>）。</li>
+</ol>
+
+<h2 id="s6">3.6 配置项与开关</h2>
+<p><code>velox/vector/</code> 与 <code>velox/buffer/</code> 两个目录内未定义任何 gflag（对两目录 <code>grep -rn "VELOX_FLAG"</code> 无匹配）；与向量相关的开关全部是查询级配置（<code>core/QueryConfig.h</code>）或结构体选项。</p>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>debug.validate_output_from_operators</code></td><td><code>false</code></td><td>为 true 时 Driver 对每个算子的输出向量调用 <code>validate()</code>，开销大，仅调试用</td><td><code>core/QueryConfig.h:372</code>、<code>core/QueryConfig.h:936</code>、<code>exec/Driver.cpp:1165</code></td></tr>
+    <tr><td><code>enable_expression_evaluation_cache</code></td><td><code>true</code></td><td>启用 <code>ExecCtx::vectorPool_</code>、<code>decodedVectorPool_</code>、<code>selectivityVectorPool_</code> 等求值缓存</td><td><code>core/QueryConfig.h:380</code>、<code>core/QueryConfig.h:940</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_peeling</code></td><td><code>false</code></td><td>关闭"剥离公共 dictionary 层"的求值优化</td><td><code>core/QueryConfig.h:440</code>、<code>core/QueryConfig.h:569</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_memoization</code></td><td><code>false</code></td><td>关闭"同字母典批次间复用结果"的优化</td><td><code>core/QueryConfig.h:451</code>、<code>core/QueryConfig.h:577</code></td></tr>
+    <tr><td><code>debug_disable_expression_with_lazy_inputs</code></td><td><code>false</code></td><td>关闭"延迟加载 lazy 输入"的优化</td><td><code>core/QueryConfig.h:456</code>、<code>core/QueryConfig.h:581</code></td></tr>
+    <tr><td><code>VectorValidateOptions.loadLazy</code></td><td><code>false</code></td><td><code>validate()</code> 是否先加载未加载的 lazy 向量</td><td><code>vector/BaseVector.h:55</code></td></tr>
+    <tr><td><code>ArrowOptions.flattenDictionary</code></td><td><code>false</code></td><td>导出 Arrow 时是否展平 dictionary</td><td><code>vector/arrow/Bridge.h:36</code></td></tr>
+    <tr><td><code>ArrowOptions.flattenConstant</code></td><td><code>false</code></td><td>导出 Arrow 时是否展平 constant（仅标量）</td><td><code>vector/arrow/Bridge.h:38</code></td></tr>
+    <tr><td><code>ArrowOptions.timestampUnit</code></td><td><code>kNano</code></td><td>导出 timestamp 的 Arrow 时间单位</td><td><code>vector/arrow/Bridge.h:39</code></td></tr>
+    <tr><td><code>ArrowOptions.exportToStringView</code></td><td><code>false</code></td><td>导出为 Arrow 15 StringView 格式</td><td><code>vector/arrow/Bridge.h:42</code></td></tr>
+    <tr><td><code>EncodedVectorCopyOptions.compactNestedThreshold</code></td><td><code>0.5</code></td><td>ARRAY/MAP 嵌套行引用率低于此值时触发压缩</td><td><code>vector/EncodedVectorCopy.h:34</code></td></tr>
+    <tr><td><code>VectorPool::kMaxRecycleSize</code> / <code>kNumPerType</code></td><td><code>64*1024</code> / <code>10</code></td><td>编译期常量：可回收的最大行数与每类型缓存数</td><td><code>vector/VectorPool.h:51</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s7">3.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>第 2 章 类型系统</strong>：<code>BaseVector::createInternal</code> 按 <code>type-&gt;kind()</code> 分派；<code>TypeTraits&lt;KIND&gt;::NativeType</code> 决定 <code>FlatVector&lt;T&gt;</code> 的 <code>T</code>。方向：第 2 章 → 本章（<code>vector/BaseVector.cpp:302</code>）。</li>
+  <li><strong>第 2 章 类型系统</strong>：<code>StringView</code> 的内联/指针布局决定字符串向量的存储方式。方向：第 2 章 → 本章（<code>type/StringView.h:46</code>）。</li>
+  <li><strong>第 4 章 Plan 表示与接入</strong>：计划中的常量经 <code>BaseVector::createConstant(type, variant, size, pool)</code> 变成向量。方向：第 4 章 → 本章（<code>vector/BaseVector.cpp:895</code>）。</li>
+  <li><strong>第 5 章 表达式编译与求值</strong>：表达式以 <code>DecodedVector</code> + <code>SelectivityVector</code> 读输入，经 <code>LocalDecodedVector</code> 复用；结果向量经 <code>ensureWritable</code> 取得。方向：第 5 章 ↔ 本章（<code>expression/EvalCtx.h:770</code>、<code>vector/BaseVector.cpp:591</code>）。</li>
+  <li><strong>第 6 章 函数库与注册机制</strong>：向量函数经 <code>SimpleVector&lt;T&gt;::valueAt</code>、<code>DecodedVector::data&lt;T&gt;()</code> 读参数，<code>FlatVector::set/setNoCopy</code> 写结果。方向：第 6 章 → 本章（<code>vector/FlatVector.h:616</code>）。</li>
+  <li><strong>第 7 章 执行引擎</strong>：算子间以 <code>RowVector</code> 传递批次；过滤/join 结果经 <code>OperatorUtils::wrap</code> 重包装为 dictionary。方向：第 7 章 ↔ 本章（<code>exec/OperatorUtils.h:67</code>）。</li>
+  <li><strong>第 8 章 内存管理与溢写/仲裁</strong>：<code>AlignedBuffer::allocate/reallocate</code> 调 <code>MemoryPool::allocate/reallocate</code>，析构调 <code>MemoryPool::free</code>；<code>VectorPool</code> 缓存向量以减少分配。方向：本章 → 第 8 章（<code>buffer/Buffer.h:369</code>、<code>buffer/Buffer.h:545</code>）。</li>
+  <li><strong>第 9 章 连接器、文件格式与序列化</strong>：读取器通过 <code>VectorLoader</code> 产生 <code>LazyVector</code>；<code>VectorSaver</code>/<code>VectorStream</code> 负责向量的落盘与序列化。方向：第 9 章 → 本章（<code>vector/LazyVector.h:177</code>、<code>vector/VectorSaver.h:35</code>）。</li>
+  <li><strong>第 10 章 上游基线与 GFV 增项边界</strong>：Arrow 桥接与 velox4j/gluten 的行↔向量转换构成 GFV 的接入边界。方向：第 10 章 ↔ 本章（<code>vector/arrow/Bridge.h:73</code>）。</li>
+</ul>
+
+<h2 id="s8">3.8 GFV 关注点</h2>
+<ul class="points">
+  <li>转换位置（入向）：<code>gluten</code> 的 <code>FlinkRowToVLVectorConvertor.fromRowData</code> 把一条 <code>RowData</code> 转成一个 velox <code>RowVector</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:48</code>）。</li>
+  <li>入向路径：每个字段用 <code>ArrowVectorWriter.create(...)</code> 建 Arrow <code>FieldVector</code> 并 <code>write/finish</code>，再 <code>session.arrowOps().fromArrowTable(allocator, new Table(arrowVectors))</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:53</code>）。</li>
+  <li>入向路径：<code>fromArrowTable</code> 经 JNI <code>arrowToBaseVector</code> 进入 C++ <code>fromArrowToBaseVector</code>，最终调用 <code>importFromArrowAsOwner</code>（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/arrow/Arrow.java:66</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:60</code>、<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:426</code>）。</li>
+  <li>入向路径：字符串字段由 <code>VarCharVectorWriter.setValue</code> 以 <code>setSafe</code> 写入 Arrow 缓冲区——Java 侧有一次拷贝（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/ArrowVectorWriter.java:402</code>）。</li>
+  <li>转换位置（出向）：<code>FlinkRowToVLVectorConvertor.toRowData</code> 先 <code>rowVector.loadedVector()</code>，再 <code>Arrow.toArrowVector(allocator, loadedVector)</code> 得到 <code>StructVector</code>，逐行经 <code>ArrowVectorAccessor.get</code> 组装 <code>GenericRowData</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:69</code>）。</li>
+  <li>出向路径：<code>Arrow.toArrowVector</code> 调 JNI <code>baseVectorToArrow</code> → <code>fromBaseVectorToArrow</code>，后者先 <code>flattenVector</code>、再 <code>slice</code> 子向量到行数、再 <code>exportToArrow</code>（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:49</code>）。</li>
+  <li>出向路径含义：velox 内部的 dictionary/constant 等包装编码在离开 velox 之前一律被展平为 FLAT（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>）。</li>
+  <li>出向路径：字符串字段 <code>VarCharVectorAccessor.getImpl</code> 用 <code>BinaryStringData.fromBytes(...)</code> 再拷贝一次（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/ArrowVectorAccessor.java:198</code>）。</li>
+  <li>调用点（入向）：<code>VectorInputBridge.RowDataInputBridge.convertToStatefulRecord</code> 对每条 <code>StreamRecord&lt;RowData&gt;</code> 调一次 <code>fromRowData</code>，并包装为 <code>StatefulRecord</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:86</code>）。</li>
+  <li>调用点（出向）：<code>VectorOutputBridge.RowDataOutputBridge.collect</code> 调 <code>toRowData</code> 把 <code>RowVector</code> 还原为 <code>List&lt;RowData&gt;</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorOutputBridge.java:94</code>）。</li>
+  <li>行类型标记：<code>fromRowData</code> 额外追加一列名为 <code>$row_kind</code> 的 <code>TinyIntVector</code>，C++ 侧 <code>StreamRecord::create</code> 剥离、<code>toMergedRowVector</code> 重新追加（仅非 appendOnly 流）（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:41</code>）。</li>
+  <li>拷贝情况（入向 C++ 段）：<code>importFromArrowAsOwner</code> 对定宽列以 <code>BufferView</code> 引用 Arrow 缓冲区，不复制；字符串列新分配 <code>StringView</code> 数组但字符数据仍为视图（<code>vector/arrow/Bridge.cpp:505</code>、<code>vector/arrow/Bridge.cpp:619</code>）。</li>
+  <li>拷贝情况（出向 C++ 段）：<code>exportToArrow</code> 对定宽 flat 标量零拷贝；字符串默认格式需分配并 <code>memcpy</code>（<code>vector/arrow/Bridge.cpp:710</code>、<code>vector/arrow/Bridge.cpp:831</code>）。</li>
+  <li>velox4j 时间戳约定：导出与导入均使用 <code>timestampUnit = 6</code>（微秒）（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:42</code>）。</li>
+  <li>velox4j 仅暴露 ROW 编码专用的 <code>RowVector</code> 包装类；<code>BaseVector.wrap</code> 按 <code>VectorEncoding.ROW</code> 分派（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/data/BaseVector.java:32</code>）。</li>
+  <li>（待核实）Arrow Java 侧 <code>Data.exportVectorSchemaRoot</code>/<code>Data.importVector</code> 是否对 Java <code>FieldVector</code> 缓冲区零拷贝——属 Arrow Java 库行为，本仓库源码不可核实（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/arrow/Arrow.java:43</code>）。</li>
+  <li>（待核实）入向逐行转换是否在 <code>GlutenOneInputOperator</code> 中做了批内多条 <code>RowData</code> 合并为一个多行 <code>RowVector</code>——<code>fromRowData</code> 本身只产单行向量，批量合并路径未在本次核实范围内。</li>
+</ul>
+
+<h2 id="s9">3.9 常见陷阱</h2>
+<ol class="steps">
+  <li>陷阱：把外部字符串指针直接 <code>setNoCopy</code> 进 <code>FlatVector&lt;StringView&gt;</code>，向量销毁后指针悬空。正确做法：用 <code>set()</code> 让向量拷贝进自己的 <code>stringBuffers_</code>，或先 <code>acquireSharedStringBuffers</code> 共享源向量缓冲区（<code>vector/FlatVector.cpp:104</code>、<code>vector/FlatVector.h:612</code>）。</li>
+  <li>陷阱：复制 <code>BufferPtr</code> 后仍通过旧裸指针写入。正确做法：写前调用 <code>mutableRawValues()</code>/<code>ensureWritable</code>，<code>isMutable()</code> 要求非视图且独占（<code>buffer/Buffer.h:141</code>、<code>vector/FlatVector.h:205</code>）。</li>
+  <li>陷阱：对 <code>ConstantVector</code> 调 <code>setNull()</code> 或 <code>resize</code> 后写值。正确做法：常量向量不可写，先经 <code>BaseVector::ensureWritable</code> 转成可写 flat 向量（<code>vector/ConstantVector.h:156</code>、<code>vector/BaseVector.cpp:591</code>）。</li>
+  <li>陷阱：修改向量后继续使用 <code>nullCount()/distinctValueCount()</code> 等缓存统计。正确做法：任何修改前走 <code>ensureWritable/prepareForReuse</code>，它们会 <code>resetDataDependentFlags()</code>（<code>vector/BaseVector.h:933</code>）。</li>
+  <li>陷阱：同一未加载 <code>LazyVector</code> 被两个顶层向量以不同行集包装。正确做法：遵守"未加载 lazy 只被一个顶层向量引用"的不变量，必要时先 <code>ensureLoadedRows</code>（<code>vector/LazyVector.h:220</code>、<code>vector/LazyVector.h:352</code>）。</li>
+  <li>陷阱：对 <code>DecodedVector</code> 不判断 <code>isIdentityMapping()</code> 就把 <code>data&lt;StringView&gt;()</code> 当作逐行值使用。正确做法：非恒等映射时用 <code>valueAt&lt;T&gt;(idx)</code> 或 <code>data&lt;T&gt;()[indices()[idx]]</code>；常量映射时所有行都是 <code>constantIndex_</code>（<code>vector/DecodedVector.h:155</code>、<code>vector/DecodedVector.h:164</code>）。</li>
+  <li>陷阱：对顶层 SEQUENCE 向量调用 <code>DecodedVector::decode</code>。正确做法：基线中 <code>combineWrappers</code> 只接受 DICTIONARY 顶层，SEQUENCE 会抛错；需先展平（<code>vector/DecodedVector.cpp:206</code>）。</li>
+  <li>陷阱：把 <code>BaseVector::wrapInSequence</code> 的返回值当作 SEQUENCE 编码。正确做法：它返回 DICTIONARY；<code>BaseVector::create</code> 也不会生成 SEQUENCE/BIASED（<code>vector/BaseVector.cpp:174</code>）。</li>
+  <li>陷阱：假设 velox 的 null 位图"1 表示 null"。正确做法：置位表示非 null，清零才是 null；<code>allocateNulls</code> 默认初始化为 <code>kNotNull</code>（<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:1065</code>）。</li>
+  <li>陷阱：期望 <code>VectorPool</code> 回收 DECIMAL、ROW 或超过 64K 行的向量。正确做法：这些类型/规模不受支持，<code>release</code> 返回 false 并由 <code>shared_ptr</code> 正常释放（<code>vector/VectorPool.cpp:60</code>、<code>vector/VectorPool.h:26</code>）。</li>
+  <li>陷阱：跨内存池 <code>copy</code> 字符串向量后以为字符数据被共享。正确做法：池不同时逐行 <code>set()</code> 拷贝；仅同池才 <code>acquireSharedStringBuffers</code>（<code>vector/FlatVector-inl.h:299</code>）。</li>
+  <li>陷阱：用 <code>mapNameToSimple("LAZY")</code>/<code>("FUNCTION")</code> 反查编码。正确做法：名称表只含 8 个编码，查不到会抛 <code>std::invalid_argument</code>（<code>vector/VectorEncoding.cpp:26</code>）。</li>
+  <li>陷阱：在生产环境长期打开 <code>debug.validate_output_from_operators</code>。正确做法：它对每个算子输出做一致性校验，开销大，仅调试时开启（<code>core/QueryConfig.h:367</code>）。</li>
+  <li>陷阱：用 <code>VectorSaver::saveVector</code> 保存 BIASED/SEQUENCE 向量。正确做法：<code>saveVector</code> 只支持 FLAT/CONSTANT/DICTIONARY/ROW/ARRAY/MAP/LAZY，其余抛 <code>VELOX_UNSUPPORTED</code>（<code>vector/VectorSaver.cpp:678</code>）。</li>
+  <li>陷阱：GFV 侧期望 velox 的 dictionary 编码能穿过 Arrow 桥接保留。正确做法：velox4j 导出前强制 <code>flattenVector</code>，桥接另一侧拿到的总是 FLAT 列（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>）。</li>
+</ol>
+
+<h2 id="s10">3.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch03-vector-encoding.html">第 3 章类图（交互式查看页）</a>。</p>
+<ul class="points">
+  <li><strong>布局</strong>：左列自上而下为面板 A（向量类层次）与面板 B（生命周期与缓冲区），右列自上而下为面板 C（解码与行选择）与面板 D（Arrow 互操作）。</li>
+  <li><strong>面板 A「向量类层次与包装编码」</strong>：<code>BaseVector</code> 为根；<code>SimpleVector&lt;T&gt;</code>、<code>LazyVector</code>、<code>RowVector</code>、<code>ArrayVectorBase</code> 直接继承它（<code>vector/BaseVector.h:68</code>、<code>vector/ComplexVector.h:313</code>）。</li>
+  <li><strong>面板 A 第二层</strong>：<code>FlatVector&lt;T&gt;</code>、<code>ConstantVector&lt;T&gt;</code>、<code>DictionaryVector&lt;T&gt;</code>、<code>SequenceVector&lt;T&gt;</code>、<code>BiasVector&lt;T&gt;</code> 继承 <code>SimpleVector&lt;T&gt;</code>；<code>ArrayVector</code>/<code>MapVector</code> 继承 <code>ArrayVectorBase</code>（<code>vector/SimpleVector.h:106</code>、<code>vector/ComplexVector.h:430</code>）。</li>
+  <li><strong>面板 A 的组合边</strong>：<code>LazyVector</code> → <code>VectorLoader</code>（菱形在 LazyVector 端，<code>loader_</code> 为 <code>unique_ptr</code> 独占）（<code>vector/LazyVector.h:381</code>）。</li>
+  <li><strong>面板 A 未画包装边</strong>：<code>Constant/Dictionary/SequenceVector</code> 对被包装向量的持有写在节点成员行（<code>valueVector_</code>/<code>dictionaryValues_</code>/<code>sequenceValues_</code>），以免与继承线交叉（<code>vector/DictionaryVector.h:264</code>）。</li>
+  <li><strong>面板 C「解码与行选择」</strong>：<code>DecodedVector</code> 以关联边指向 <code>BaseVector</code>，表示 <code>baseVector_</code>/<code>indices_</code>/<code>nulls_</code> 均来自被解码向量；<code>DecodedVector</code> → <code>SelectivityVector</code> 表示 <code>decode(vector, rows)</code> 的行集参数（<code>vector/DecodedVector.h:116</code>）。</li>
+  <li><strong>面板 C</strong>：<code>LocalDecodedVector</code> 以依赖边指向 <code>DecodedVector</code>，表示从 <code>ExecCtx</code> 借用/归还（<code>expression/EvalCtx.h:770</code>）。</li>
+  <li><strong>面板 B「生命周期与缓冲区」</strong>：<code>Buffer</code> 为抽象基类，<code>AlignedBuffer</code> 与 <code>BufferView&lt;R&gt;</code> 继承它；<code>AlignedBuffer</code> 以依赖边指向 <code>MemoryPool</code>（<code>buffer/Buffer.h:318</code>、<code>buffer/Buffer.h:673</code>）。</li>
+  <li><strong>面板 B 的组合边</strong>：<code>VectorPool</code> → <code>TypePool</code>（<code>vectors_</code> 为 11 个 <code>TypePool</code> 的数组）（<code>vector/VectorPool.h:54</code>）。</li>
+  <li><strong>面板 B 的跨面板关联边</strong>：<code>BaseVector</code> → <code>Buffer</code>（<code>nulls_</code>）与 <code>FlatVector&lt;T&gt;</code> → <code>Buffer</code>（<code>values_</code>/<code>stringBuffers_</code>）表示向量各载荷都是 <code>BufferPtr</code>（<code>vector/BaseVector.h:981</code>、<code>vector/FlatVector.h:583</code>）。</li>
+  <li><strong>面板 B 的跨面板依赖边</strong>：<code>VectorPool</code> → <code>FlatVector&lt;T&gt;</code> 表示 <code>get()</code> 命中缓存则复用、否则新建 flat 向量（<code>vector/VectorPool.cpp:52</code>）。</li>
+  <li><strong>面板 D「Arrow 互操作」</strong>：<code>arrow::Bridge</code> 为函数集合节点，依赖边指向 <code>ArrowSchema</code>/<code>ArrowArray</code> 两个 C 结构体；便签列出零拷贝与拷贝的判定条件（<code>vector/arrow/Bridge.h:73</code>、<code>vector/arrow/Abi.h:37</code>）。</li>
+  <li><strong>阅读顺序</strong>：先看 A 的继承链理解编码家族，再用 D 理解载荷的内存来源与复用，然后用 C 理解表达式如何读向量，最后用 E 理解与外部格式的边界。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch03-vector-encoding.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

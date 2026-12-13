@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 6 章 函数库与注册机制 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 6 章 函数库与注册机制</h1>
+<p class="lead">本章讲 velox 的函数库与注册机制：标量函数（简单 UDF 与向量函数）怎样编写、怎样注册、怎样在表达式编译时按名解析并绑定到具体实现。内容覆盖 <code>velox/functions/</code> 下的注册门面、注册模板、UDF 编写模型、<code>lib/</code> 复用设施以及 prestosql / sparksql / flinksql 三组语义的函数目录，也覆盖真正持有运行时注册表的 <code>velox/expression/</code>；聚合与窗口函数只交代 <code>velox/exec/</code> 中的注册入口。在内核中，这一层承接第 4 章 <code>CallTypedExpr</code> 带入的函数名与返回类型，向第 5 章的表达式编译器提供查询表，依赖第 2 章的类型系统与第 3 章的向量编码契约，聚合/窗口注册由第 7 章的算子消费。本章末尾给出 GFV 增项：flinksql 命名空间的现状、gluten 侧的 <code>RexCallConverterFactory</code> 映射，以及 velox4j 加载 flinksql 命名空间的方式。</p>
+
+<h2 id="s1">6.1 定位与范围</h2>
+<ul class="points">
+  <li>定位：<code>velox/functions/</code> 是标量函数（简单 UDF 与向量函数）的实现库与注册入口层，聚合/窗口函数的注册接口则在 <code>velox/exec/</code>。</li>
+  <li>运行时注册表不在 <code>functions/</code> 内：简单函数表在 <code>expression/SimpleFunctionRegistry.h:63</code>，向量函数表在 <code>expression/VectorFunction.h:244</code>。</li>
+  <li><code>functions/FunctionRegistry.h</code> 只是一组自由函数门面（查询签名、按名解析、删除），不是类：<code>functions/FunctionRegistry.h:32</code>。</li>
+  <li>范围：注册表、注册入口、UDF 编写模型、命名空间加载、函数签名、<code>lib/</code> 复用设施、GFV 增项（flinksql 命名空间与 gluten/velox4j 映射）。</li>
+  <li>不在范围：<code>SignatureBinder</code> 的变量绑定算法细节（第 5 章）、聚合函数的执行流程（第 7 章）。</li>
+  <li>基线与锚点约定：代码根为 <code>repos/velox/velox/</code>（分支 <code>gluten-20260829</code>），跨仓库锚点以 <code>gluten:</code> / <code>velox4j:</code> 前缀区分，本章锚点均经 <code>grep -n</code> 核对。</li>
+</ul>
+
+<h2 id="s2">6.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>functions/FunctionRegistry.h:27</code></td><td>门面：签名查询、按名解析、确定性查询、删除</td><td><code>getFunctionSignatures</code> <code>resolveFunction</code> <code>isDeterministic</code></td></tr>
+    <tr><td><code>functions/Registerer.h:44</code></td><td>简单 UDF 注册模板（两个重载）</td><td><code>registerFunction&lt;Func,TReturn,Args...&gt;</code></td></tr>
+    <tr><td><code>functions/Macros.h:22</code></td><td>UDF 内部类型别名宏与旧式 UDF 宏</td><td><code>VELOX_DEFINE_FUNCTION_TYPES</code> <code>VELOX_UDF_BEGIN</code></td></tr>
+    <tr><td><code>functions/Udf.h:18</code></td><td>伞头文件，仅包含 <code>Macros.h</code> 与 <code>Registerer.h</code></td><td>无</td></tr>
+    <tr><td><code>functions/UDFOutputString.h:27</code></td><td>字符串输出参数的抽象基类</td><td><code>UDFOutputString</code></td></tr>
+    <tr><td><code>functions/lib/</code></td><td>函数实现可复用的基础设施（字符串、RE2、日期格式化、聚合基类、窗口基类）</td><td><code>Re2Functions.h</code> <code>CheckedArithmetic.h</code> <code>DateTimeFormatter.h</code></td></tr>
+    <tr><td><code>functions/prestosql/</code></td><td>Presto 语义函数（100 个文件），入口 <code>registerAllScalarFunctions</code></td><td><code>functions/prestosql/registration/RegistrationFunctions.cpp:113</code></td></tr>
+    <tr><td><code>functions/sparksql/</code></td><td>Spark 语义函数（60 个文件），入口 <code>registerFunctions(prefix)</code></td><td><code>functions/sparksql/registration/Register.h:23</code></td></tr>
+    <tr><td><code>functions/flinksql/</code></td><td>GFV 增项：Flink 语义函数，入口 <code>registerFunctions(prefix)</code></td><td><code>functions/flinksql/registration/RegistrationFunctions.h:23</code></td></tr>
+    <tr><td><code>functions/remote/</code></td><td>远程函数 thrift 服务/客户端（默认不构建）</td><td><code>velox:CMakeLists.txt:152</code></td></tr>
+    <tr><td><code>functions/tests/</code></td><td>注册表单测与测试 UDF</td><td><code>functions/tests/RegistryTestUtil.h:26</code></td></tr>
+    <tr><td><code>expression/SimpleFunctionRegistry.h:63</code></td><td>简单函数注册表（进程内单例）</td><td><code>SimpleFunctionRegistry</code> <code>FunctionEntry</code> <code>FunctionMap</code></td></tr>
+    <tr><td><code>expression/VectorFunction.h:36</code></td><td>向量函数接口与向量函数注册表</td><td><code>VectorFunction</code> <code>VectorFunctionEntry</code> <code>registerStatefulVectorFunction</code></td></tr>
+    <tr><td><code>expression/SimpleFunctionAdapter.h:68</code></td><td>把逐行 UDF 适配成 <code>VectorFunction</code></td><td><code>SimpleFunctionAdapter</code> <code>SimpleFunctionAdapterFactoryImpl</code></td></tr>
+    <tr><td><code>expression/FunctionSignature.h:110</code></td><td>函数签名的数据结构与 Builder</td><td><code>FunctionSignature</code> <code>FunctionSignatureBuilder</code></td></tr>
+    <tr><td><code>core/SimpleFunctionMetadata.h:657</code></td><td>UDF 元信息、签名推导、调用分发</td><td><code>UDFHolder</code> <code>SimpleFunctionMetadata</code></td></tr>
+    <tr><td><code>expression/UdfTypeResolver.h:190</code></td><td>UDF 模板参数 → 执行期类型</td><td><code>VectorExec::resolver&lt;T&gt;</code></td></tr>
+    <tr><td><code>type/CppToType.h:24</code></td><td>C++ 类型 → Velox 类型映射</td><td><code>CppToType&lt;T&gt;</code> <code>CppToTypeBase&lt;KIND&gt;</code></td></tr>
+    <tr><td><code>exec/Aggregate.h:523</code></td><td>聚合函数注册接口与注册表</td><td><code>registerAggregateFunction</code> <code>AggregateFunctionEntry</code></td></tr>
+    <tr><td><code>exec/WindowFunction.h:171</code></td><td>窗口函数注册接口与注册表</td><td><code>registerWindowFunction</code> <code>WindowFunctionEntry</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">6.3 核心概念</h2>
+<dl class="terms">
+  <dt>注册表（Registry）</dt>
+  <dd>进程级单例映射“函数名 → 签名 → 实现”，简单函数表与向量函数表各一张：<code>expression/SimpleFunctionRegistry.cpp:22</code>、<code>expression/VectorFunction.cpp:60</code>。</dd>
+  <dt>函数名规范化</dt>
+  <dd>注册与查找都先把名字转小写再作 key，<code>NOT</code> / <code>not</code> 是同一函数：<code>expression/FunctionSignature.cpp:25</code>。</dd>
+  <dt>逻辑签名（FunctionSignature）</dt>
+  <dd>用类型变量书写的参数/返回类型声明，如 <code>map(K,V) -&gt; array(K)</code>：<code>expression/FunctionSignature.h:110</code>。</dd>
+  <dt>物理签名</dt>
+  <dd>UDF 模板参数对应的 Velox 类型列表，用于区分同一逻辑签名的多个 C++ 实现：<code>core/SimpleFunctionMetadata.h:189</code>。</dd>
+  <dt>优先级（priority）</dt>
+  <dd>按签名中泛型/变长的出现情况分级，数值小者优先：<code>core/SimpleFunctionMetadata.h:167</code>。</dd>
+  <dt>简单函数（Simple/UDF）</dt>
+  <dd>逐行 <code>call(out, args...)</code> 写法，由适配器转成向量函数：<code>expression/SimpleFunctionAdapter.h:68</code>。</dd>
+  <dt>向量函数（VectorFunction）</dt>
+  <dd>直接对整列求值，实现 <code>apply(rows, args, outputType, context, result)</code>：<code>expression/VectorFunction.h:79</code>。</dd>
+  <dt>有状态向量函数</dt>
+  <dd>每个表达式实例按输入类型与常量入参单独创建：<code>expression/VectorFunction.h:265</code>。</dd>
+  <dt>默认空值行为（defaultNullBehavior）</dt>
+  <dd>任一入参为 NULL 则结果为 NULL，不调用函数实现：<code>expression/FunctionMetadata.h:42</code>。</dd>
+  <dt>命名空间（namespace）</dt>
+  <dd>prestosql / sparksql / flinksql 三组注册入口，运行时共用同一张表，仅靠函数名区分：<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>。</dd>
+  <dt>prefix</dt>
+  <dd>注册入口的字符串参数，拼接在每个函数名之前，用于在同一进程内并存多套语义：<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:45</code>。</dd>
+</dl>
+
+<h2 id="s4">6.4 关键类详解</h2>
+<h3>SimpleFunctionRegistry</h3>
+<ul class="points">
+  <li>职责：保存全部简单 UDF 的元信息与工厂，并按“名 + 实参类型”选出唯一实现：<code>expression/SimpleFunctionRegistry.h:63</code>。</li>
+  <li>存储：<code>registeredFunctions_</code> 为 <code>folly::Synchronized&lt;FunctionMap&gt;</code>，读写均加锁：<code>expression/SimpleFunctionRegistry.h:175</code>。</li>
+  <li>三层结构：<code>FunctionMap = 名字 → SignatureMap</code>，<code>SignatureMap = 逻辑签名 → vector&lt;FunctionEntry&gt;</code>：<code>expression/SimpleFunctionRegistry.h:58</code>。</li>
+  <li><code>FunctionEntry</code> 持有 <code>shared_ptr&lt;const Metadata&gt;</code> 与 <code>FunctionFactory</code>：<code>expression/SimpleFunctionRegistry.h:39</code>。</li>
+  <li>注册：<code>registerFunction&lt;UDF&gt;(aliases, constraints, overwrite)</code>；aliases 为空时用 UDF 的 <code>name</code> 成员：<code>expression/SimpleFunctionRegistry.h:73</code>。</li>
+  <li>元信息单例：每个 UDF 类型的 <code>Metadata</code> 只构造一次（<code>singletonUdfMetadata</code>）：<code>expression/SimpleFunctionRegistry.h:27</code>。</li>
+  <li>解析：<code>resolveFunction(name, argTypes)</code> 返回 <code>optional&lt;ResolvedSimpleFunction&gt;</code>，内含返回类型、元数据与工厂：<code>expression/SimpleFunctionRegistry.h:118</code>。</li>
+  <li>不变量：同名同逻辑签名下的各实现，<code>defaultNullBehavior</code> 与 <code>deterministic</code> 必须一致，否则 <code>VELOX_USER_CHECK_EQ</code> 失败：<code>expression/SimpleFunctionRegistry.cpp:59</code>。</li>
+  <li>不变量：同物理签名的重复注册在 <code>overwrite=true</code> 时替换旧条目，<code>false</code> 时整体拒绝：<code>expression/SimpleFunctionRegistry.cpp:49</code>。</li>
+</ul>
+<h3>VectorFunction 与 VectorFunctionEntry</h3>
+<ul class="points">
+  <li>职责：<code>VectorFunction</code> 是整列求值函数的抽象基类：<code>expression/VectorFunction.h:36</code>。</li>
+  <li>核心接口：<code>apply(rows, args, outputType, context, result)</code> 为纯虚：<code>expression/VectorFunction.h:79</code>。</li>
+  <li>空值约定：声明 <code>defaultNullBehavior</code> 的函数在 <code>rows</code> 中看不到 NULL 行：<code>expression/VectorFunction.h:47</code>。</li>
+  <li>结果约定：<code>result</code> 可能是编码/只读向量，写入前须 <code>BaseVector::ensureWritable</code>：<code>expression/VectorFunction.h:68</code>。</li>
+  <li>可选钩子：<code>supportsFlatNoNullsFastPath</code>、字符串编码相关钩子、<code>getCanonicalName</code>：<code>expression/VectorFunction.h:90</code>、<code>expression/VectorFunction.h:97</code>、<code>expression/VectorFunction.h:121</code>。</li>
+  <li>注册表项：<code>VectorFunctionEntry{signatures, factory, metadata}</code>，一个名字只有一项：<code>expression/VectorFunction.h:237</code>。</li>
+  <li>注册表：<code>vectorFunctionFactories()</code> 返回静态局部的 <code>Synchronized&lt;unordered_map&lt;string, VectorFunctionEntry&gt;&gt;</code>：<code>expression/VectorFunction.cpp:60</code>。</li>
+  <li>元数据：<code>VectorFunctionMetadata{supportsFlattening=false, deterministic=true, defaultNullBehavior=true, companionFunction=false}</code>：<code>expression/FunctionMetadata.h:20</code>。</li>
+</ul>
+<h3>注册入口：简单函数、向量函数、聚合、窗口</h3>
+<ul class="points">
+  <li>简单 UDF（旧式）：<code>registerFunction&lt;Func, TReturn, TArgs...&gt;</code> 取 <code>Func::udf&lt;VectorExec&gt;</code> 作为实现类：<code>functions/Registerer.h:44</code>。</li>
+  <li>简单 UDF（新式）：第二个重载直接接受 <code>template&lt;class&gt; typename Func</code>，并支持签名变量约束：<code>functions/Registerer.h:62</code>。</li>
+  <li>两者都组装 <code>core::UDFHolder&lt;funcClass, VectorExec, TReturn, ConstantChecker&lt;TArgs...&gt;, UnwrapConstantType&lt;TArgs&gt;...&gt;</code>：<code>functions/Registerer.h:67</code>。</li>
+  <li>最终调用 <code>exec::registerSimpleFunction&lt;holderClass&gt;(aliases, constraints, overwrite)</code>：<code>functions/Registerer.h:73</code>。</li>
+  <li>向量函数（无状态）：<code>registerVectorFunction(name, signatures, unique_ptr&lt;VectorFunction&gt;, metadata, overwrite=true)</code>，所有表达式共用一个实例：<code>expression/VectorFunction.h:218</code>。</li>
+  <li>无状态实现：把实例放进 lambda 工厂，转调有状态版本：<code>expression/VectorFunction.cpp:183</code>。</li>
+  <li>向量函数（有状态）：<code>registerStatefulVectorFunction(name, signatures, VectorFunctionFactory, metadata, overwrite=true)</code>：<code>expression/VectorFunction.h:270</code>。</li>
+  <li>工厂签名：<code>factory(name, vector&lt;VectorFunctionArg&gt;, QueryConfig) → shared_ptr&lt;VectorFunction&gt;</code>，<code>VectorFunctionArg</code> 携带类型与常量值：<code>expression/VectorFunction.h:227</code>。</li>
+  <li>声明/注册宏：<code>VELOX_DECLARE_VECTOR_FUNCTION</code>、<code>VELOX_DECLARE_STATEFUL_VECTOR_FUNCTION</code>（各有 <code>_WITH_METADATA</code> 变体）与 <code>VELOX_REGISTER_VECTOR_FUNCTION(tag, name)</code>：<code>expression/VectorFunction.h:299</code>、<code>expression/VectorFunction.h:313</code>、<code>expression/VectorFunction.h:328</code>。</li>
+  <li>聚合函数：<code>exec::registerAggregateFunction(name, signatures, factory, metadata, registerCompanionFunctions, overwrite)</code>，另有单名/多名共 4 个重载：<code>exec/Aggregate.h:523</code>。</li>
+  <li>聚合工厂签名：<code>factory(step, argTypes, resultType, config) → unique_ptr&lt;Aggregate&gt;</code>：<code>exec/Aggregate.h:504</code>。</li>
+  <li>聚合元数据：<code>AggregateFunctionMetadata{orderSensitive=true, companionFunction=false}</code>：<code>exec/Aggregate.h:510</code>。</li>
+  <li>聚合签名：元素类型为 <code>AggregateFunctionSignature</code>，比标量签名多一个 <code>intermediateType</code>：<code>expression/FunctionSignature.h:200</code>。</li>
+  <li>窗口函数：<code>registerWindowFunction(name, signatures, WindowFunction::Metadata, factory)</code>，同名重复注册覆盖前者：<code>exec/WindowFunction.h:171</code>。</li>
+  <li>差别小结：简单函数按“逻辑签名 + 物理类型 + 优先级”选实现；向量/聚合/窗口函数一个名字只有一项，按签名列表顺序取第一个能绑定的：<code>expression/VectorFunction.cpp:99</code>。</li>
+  <li>命名核实：<code>exec/Aggregate.h</code> 中不存在复数形式的 <code>registerAggregateFunctions</code>；复数形式是命名空间级入口 <code>functions/sparksql/aggregates/Register.h:22</code>。</li>
+</ul>
+<h3>UDFHolder 与 SimpleFunctionMetadata</h3>
+<ul class="points">
+  <li>职责：<code>UDFHolder</code> 包装 UDF 结构体，补齐调用分发与类型别名：<code>core/SimpleFunctionMetadata.h:657</code>。</li>
+  <li>成员：<code>instance_ : Fun</code>，即用户编写的 UDF 对象：<code>core/SimpleFunctionMetadata.h:658</code>。</li>
+  <li>类型别名：<code>Metadata = SimpleFunctionMetadata&lt;Fun, TReturn, ConstantChecker, TArgs...&gt;</code>：<code>core/SimpleFunctionMetadata.h:668</code>。</li>
+  <li>执行期类型：<code>exec_resolver&lt;T&gt; = Exec::resolver&lt;T&gt;</code>，<code>exec_return_type</code> 为其 <code>out_type</code>：<code>core/SimpleFunctionMetadata.h:672</code>。</li>
+  <li>职责：<code>SimpleFunctionMetadata</code> 在构造时完成“模板参数 → 逻辑签名 + 物理类型 + 优先级”的推导：<code>core/SimpleFunctionMetadata.h:516</code>。</li>
+  <li>接口基类：<code>ISimpleFunctionMetadata</code> 声明 <code>getName</code> / <code>isDeterministic</code> / <code>defaultNullBehavior</code> / <code>priority</code> / <code>signature</code> / <code>argPhysicalTypes</code> 等纯虚函数：<code>core/SimpleFunctionMetadata.h:380</code>。</li>
+  <li>取名：UDF 定义了 <code>name</code> 才能用缺省别名注册，否则抛 <code>runtime_error</code>：<code>core/SimpleFunctionMetadata.h:489</code>。</li>
+  <li>签名构造：<code>buildSignature</code> 用 <code>FunctionSignatureBuilder</code> 写入返回类型、各参数（常量参数走 <code>constantArgumentType</code>）与变长标记：<code>core/SimpleFunctionMetadata.h:619</code>。</li>
+  <li>优先级：<code>rank * 1e6 - concreteCount</code>；rank 1 无泛型无变长，rank 4 为泛型的变长：<code>core/SimpleFunctionMetadata.h:167</code>、<code>core/SimpleFunctionMetadata.h:144</code>。</li>
+</ul>
+<h3>UDF 类型推导：CppToType 与 VectorExec::resolver</h3>
+<ul class="points">
+  <li>作用：<code>CppToType&lt;T&gt;</code> 把 UDF 模板里写的 C++ 类型映射为 Velox 类型，是逻辑签名与物理类型的来源：<code>type/CppToType.h:24</code>。</li>
+  <li>基类：<code>CppToTypeBase&lt;KIND&gt; : TypeTraits&lt;KIND&gt;</code>，并提供 <code>create()</code>：<code>type/CppToType.h:27</code>。</li>
+  <li>示例：<code>int64_t → BIGINT</code>、<code>std::string → VARCHAR</code>：<code>type/CppToType.h:40</code>、<code>type/CppToType.h:78</code>。</li>
+  <li>标签类型：<code>Varchar</code> / <code>Varbinary</code> / <code>Date</code> 等标签在 <code>SimpleFunctionApi.h</code> 中特化：<code>type/SimpleFunctionApi.h:255</code>。</li>
+  <li>泛型标签：<code>Generic&lt;T&gt;</code>（<code>Any</code> 即 <code>Generic&lt;&gt;</code>）映射为 UNKNOWN 物理类型：<code>type/SimpleFunctionApi.h:82</code>、<code>type/SimpleFunctionApi.h:264</code>。</li>
+  <li>作用：<code>exec::VectorExec::resolver&lt;T&gt;</code> 决定 <code>call</code> 形参的执行期类型：<code>expression/UdfTypeResolver.h:190</code>。</li>
+  <li>缺省：<code>in_type = out_type = CppToType&lt;T&gt;::NativeType</code>：<code>expression/UdfTypeResolver.h:77</code>。</li>
+  <li>字符串：<code>Varchar</code> 的 <code>in_type = StringView</code>，<code>out_type = StringWriter</code>：<code>expression/UdfTypeResolver.h:119</code>。</li>
+  <li>复杂类型：<code>Array&lt;V&gt;</code> 对应 <code>NullableArrayView&lt;V&gt;</code> / <code>ArrayWriter&lt;V&gt;</code>；<code>Map</code>、<code>Row</code> 同理：<code>expression/UdfTypeResolver.h:98</code>。</li>
+  <li>变长：<code>Variadic&lt;T&gt;</code> 对应 <code>NullableVariadicView&lt;T&gt;</code>，不能作输出：<code>expression/UdfTypeResolver.h:161</code>。</li>
+</ul>
+<h3>UDFOutputString</h3>
+<ul class="points">
+  <li>职责：作为 UDF 字符串输出参数的抽象类，接口语义同 <code>std::string</code>：<code>functions/UDFOutputString.h:27</code>。</li>
+  <li>成员：<code>data_</code> / <code>size_</code> / <code>capacity_</code> 三个私有指针与长度：<code>functions/UDFOutputString.h:80</code>。</li>
+  <li><code>resize</code>：扩容时调用 <code>reserve</code>，但不把新增区间清零：<code>functions/UDFOutputString.h:43</code>。</li>
+  <li><code>reserve</code>：纯虚函数，由子类实现分配策略：<code>functions/UDFOutputString.h:55</code>。</li>
+  <li><code>assign&lt;T&gt;(output, string_view)</code>：<code>resize</code> 后 <code>std::copy</code>，供 UDF 写结果：<code>functions/UDFOutputString.h:60</code>。</li>
+  <li>派生：<code>exec::StringWriter : UDFOutputString</code>，对应 <code>out_type&lt;Varchar&gt;</code>：<code>expression/StringWriter.h:26</code>。</li>
+</ul>
+<h3>FunctionSignature 与 SignatureBinder</h3>
+<ul class="points">
+  <li>职责：<code>FunctionSignature</code> 描述“返回类型 + 参数类型 + 变量 + 常量标记 + 是否变长”：<code>expression/FunctionSignature.h:110</code>。</li>
+  <li>成员：<code>variables_ : unordered_map&lt;string, SignatureVariable&gt;</code>、<code>returnType_ : TypeSignature</code>、<code>argumentTypes_</code>、<code>constantArguments_ : vector&lt;bool&gt;</code>、<code>variableArity_</code>：<code>expression/FunctionSignature.h:191</code>。</li>
+  <li>变长语义：变长参数只能出现在末尾，可出现零次或多次：<code>expression/FunctionSignature.h:120</code>。</li>
+  <li>相等语义：<code>operator==</code> 比较语法相等而非语义相等（<code>array(K)</code> 与 <code>array(V)</code> 不等）：<code>expression/FunctionSignature.h:161</code>。</li>
+  <li>变量：<code>SignatureVariable</code> 同时表达类型参数与整数参数（可带约束，如 decimal 的精度公式）：<code>expression/FunctionSignature.h:50</code>。</li>
+  <li>Builder：<code>FunctionSignatureBuilder</code> 提供 <code>typeVariable</code> / <code>integerVariable</code> / <code>returnType</code> / <code>argumentType</code> / <code>constantArgumentType</code> / <code>variableArity</code> / <code>build</code>：<code>expression/FunctionSignature.h:265</code>。</li>
+  <li>聚合签名：<code>AggregateFunctionSignature : FunctionSignature</code>，新增 <code>intermediateType_</code>：<code>expression/FunctionSignature.h:200</code>。</li>
+  <li>分工：本章负责签名“如何生成与存储”；<code>SignatureBinder::tryBind</code> 用实参类型解析变量并算出返回类型，算法归第 5 章：<code>expression/SignatureBinder.h:68</code>。</li>
+</ul>
+<h3>SimpleFunctionAdapter（UDF → VectorFunction 的桥）</h3>
+<ul class="points">
+  <li>职责：把逐行 UDF 包装成 <code>VectorFunction</code>，负责解码参数、过滤空值、写结果：<code>expression/SimpleFunctionAdapter.h:68</code>。</li>
+  <li>成员：<code>fn_ : unique_ptr&lt;FUNC&gt;</code>，<code>FUNC</code> 即 <code>UDFHolder</code>：<code>expression/SimpleFunctionAdapter.h:80</code>。</li>
+  <li><code>apply</code> 覆写：<code>expression/SimpleFunctionAdapter.h:308</code>。</li>
+  <li>快路径：<code>supportsFlatNoNullsFastPath</code> 依据 <code>can_produce_null_output</code> 等常量判断：<code>expression/SimpleFunctionAdapter.h:439</code>。</li>
+  <li>工厂：<code>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;::createVectorFunction</code> 直接 <code>make_unique&lt;SimpleFunctionAdapter&lt;UDFHolder&gt;&gt;</code>：<code>expression/SimpleFunctionAdapter.h:970</code>。</li>
+  <li>工厂接口：<code>SimpleFunctionAdapterFactory::createVectorFunction(inputTypes, constantInputs, config)</code>：<code>expression/VectorFunction.h:164</code>。</li>
+</ul>
+
+<h2 id="s5">6.5 关键流程</h2>
+<h3>一次函数调用：从按名解析到绑定具体函数</h3>
+<figure class="diagram" id="fig-flow-ch06">
+<div class="frame">
+<!--DIAGRAM:flow-ch06-->
+<svg class="diagram-svg" id="svg-flow-ch06" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 382 681" width="382" height="681" role="img" aria-label="svg-flow-ch06"><defs><marker id="svg-flow-ch06-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch06-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch06-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch06-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch06 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch06 .s{font-size:11px;fill:#64748b}#svg-flow-ch06 .b{font-size:14px;font-weight:600}#svg-flow-ch06 .h{font-size:12.5px;font-weight:600}#svg-flow-ch06 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="382" height="681" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.0 260.0,458.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,494.0 260.0,519.0 260.0,544.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><polyline points="260.0,580.0 260.0,605.5 260.0,631.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch06-arrow)" stroke-linejoin="round"/><rect x="154.0" y="29.0" width="212.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="176.3" y="50.5"><tspan x="176.3" class="t">计划侧带入函数名与返回类型</tspan></text><rect x="186.0" y="114.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="136.5"><tspan x="202.1" class="t">编译器查特殊形式表</tspan></text><rect x="173.0" y="200.0" width="174.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="189.2" y="222.5"><tspan x="189.2" class="t">查向量函数表逐签名绑定</tspan></text><rect x="179.5" y="286.0" width="161.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="308.5"><tspan x="195.6" class="t">失败后转查简单函数表</tspan></text><rect x="166.5" y="372.0" width="187.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="182.8" y="394.5"><tspan x="182.8" class="t">按物理类型与优先级选实现</tspan></text><rect x="192.5" y="458.0" width="135.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="208.5" y="480.5"><tspan x="208.5" class="t">校验计划返回类型</tspan></text><rect x="160.0" y="544.0" width="200.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="176.3" y="566.5"><tspan x="176.3" class="t">经工厂创建适配器包装为节点</tspan></text><rect x="173.5" y="631.0" width="173.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="652.5"><tspan x="195.6" class="t">两路失败汇总签名报错</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch06.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch06-->
+</div>
+<figcaption><b>图 6-1</b> 一次函数调用：从按名解析到绑定具体函数</figcaption>
+</figure>
+<ol class="steps">
+  <li>计划侧带入名字与返回类型：gluten 把 Flink 算子名换成 velox 函数名并生成 <code>CallTypedExpr(resultType, params, functionName)</code>：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>。</li>
+  <li>表达式编译遇到 <code>CallTypedExpr</code>：<code>ExprCompiler</code> 先查特殊形式表：<code>expression/ExprCompiler.cpp:417</code>。</li>
+  <li>再查向量函数表：<code>getVectorFunctionWithMetadata(name, inputTypes, constantInputs, config)</code>：<code>expression/ExprCompiler.cpp:421</code>。</li>
+  <li>向量路径逐签名 <code>SignatureBinder::tryBind</code>，第一个成功者调用工厂并返回元数据：<code>expression/VectorFunction.cpp:140</code>。</li>
+  <li>向量路径失败再查简单函数表：<code>simpleFunctions().resolveFunction(name, inputTypes)</code>：<code>expression/ExprCompiler.cpp:434</code>。</li>
+  <li>简单路径逐候选签名 <code>tryBind</code>，再按物理类型匹配（UNKNOWN 视为通配）与最低优先级选实现：<code>expression/SimpleFunctionRegistry.cpp:160</code>。</li>
+  <li>简单路径校验计划返回类型与解析结果等价，否则 <code>VELOX_USER_CHECK</code> 失败：<code>expression/ExprCompiler.cpp:436</code>。</li>
+  <li>简单路径经工厂创建 <code>SimpleFunctionAdapter</code>，与向量路径一样包装为 <code>Expr</code> 节点：<code>expression/ExprCompiler.cpp:445</code>。</li>
+  <li>两路都失败：汇总向量与简单两张表的全部签名后报错：<code>expression/ExprCompiler.cpp:455</code>。</li>
+</ol>
+<h3>命名空间加载流程（GFV/FLINK preset）</h3>
+<ol class="steps">
+  <li>velox4j 启动时读配置 <code>velox4j.init.preset</code>（默认 SPARK）：<code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:50</code>。</li>
+  <li><code>initialize()</code> 按 preset 分派，FLINK 走 <code>initForFlink()</code>：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:250</code>。</li>
+  <li><code>initForFlink()</code> 先调用 <code>initForSpark()</code> 注册 sparksql/prestosql 基线：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>。</li>
+  <li>基线内容：<code>sparksql::registerFunctions()</code>、presto/spark 聚合、presto/spark 窗口：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:189</code>。</li>
+  <li>再调用 <code>functions::flinksql::registerFunctions()</code>，prefix 为空串：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:233</code>。</li>
+  <li><code>registerFunctions</code> 依次调用 7 个族注册函数并透传 prefix：<code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>。</li>
+  <li>族注册函数对每个名字拼接 <code>prefix + 名字</code>，用 <code>registerFunction</code> 或 <code>registerStatefulVectorFunction</code> 入表：<code>functions/flinksql/registration/HashFunctionsRegistration.cpp:24</code>。</li>
+  <li>简单函数入表时按“名字 + 逻辑签名 + 物理签名”去重，<code>overwrite=true</code> 覆盖同键旧条目：<code>expression/SimpleFunctionRegistry.cpp:49</code>。</li>
+</ol>
+<h3>注册一个简单 UDF 时发生了什么</h3>
+<ol class="steps">
+  <li><code>registerFunction&lt;Func, TReturn, TArgs...&gt;</code> 实例化 <code>UDFHolder</code>：<code>functions/Registerer.h:67</code>。</li>
+  <li><code>registerSimpleFunction&lt;holderClass&gt;</code> 取 <code>holderClass::Metadata</code> 构造单例元信息：<code>expression/SimpleFunctionRegistry.h:77</code>。</li>
+  <li>元信息构造函数对返回类型和各参数做类型分析，产出逻辑签名字符串、物理类型与优先级：<code>core/SimpleFunctionMetadata.h:520</code>。</li>
+  <li>工厂 lambda 固定为 <code>[]() { return CreateUdf&lt;UDF&gt;(); }</code>：<code>expression/SimpleFunctionRegistry.h:79</code>。</li>
+  <li><code>registerFunctionInternal</code> 以规范化名字与逻辑签名为键写入 <code>FunctionEntry</code>：<code>expression/SimpleFunctionRegistry.cpp:43</code>。</li>
+</ol>
+
+<h2 id="s6">6.6 配置项与开关</h2>
+<p>注册表本身没有运行时配置项：<code>functions/FunctionRegistry.cpp</code>、<code>expression/SimpleFunctionRegistry.cpp</code>、<code>expression/VectorFunction.cpp</code> 均不读取 <code>QueryConfig</code>（grep 核实）。与函数行为相关的配置项和构建开关如下（均经源码核实）。</p>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>expression.max_compiled_regexes</code></td><td>100</td><td>每个函数实例每线程最多缓存的已编译正则数；RE2 系函数创建时读取</td><td><code>core/QueryConfig.h:732</code>、<code>functions/lib/Re2Functions.h:315</code></td></tr>
+    <tr><td><code>expression.max_array_size_in_reduce</code></td><td>100000</td><td><code>reduce</code> 遇到超过该长度的数组时报错</td><td><code>core/QueryConfig.h:728</code>、<code>functions/prestosql/Reduce.cpp:33</code></td></tr>
+    <tr><td><code>expression.track_cpu_usage</code></td><td>false</td><td>编译 call/cast 表达式时是否统计 CPU 用量</td><td><code>core/QueryConfig.h:911</code>、<code>expression/ExprCompiler.cpp:389</code></td></tr>
+    <tr><td><code>velox4j.init.preset</code></td><td>SPARK</td><td>选择函数注册基线：SPARK 或 FLINK</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Config.cc:50</code></td></tr>
+    <tr><td>CMake <code>VELOX_ENABLE_FLINK_FUNCTIONS</code></td><td>ON</td><td>是否构建 <code>functions/flinksql</code></td><td><code>velox:CMakeLists.txt:137</code>、<code>functions/CMakeLists.txt:33</code></td></tr>
+    <tr><td>CMake <code>VELOX_ENABLE_SPARK_FUNCTIONS</code> / <code>VELOX_ENABLE_PRESTO_FUNCTIONS</code></td><td>ON</td><td>是否构建 sparksql / prestosql 函数库</td><td><code>velox:CMakeLists.txt:135</code>、<code>functions/CMakeLists.txt:25</code></td></tr>
+    <tr><td>CMake <code>VELOX_ENABLE_REMOTE_FUNCTIONS</code></td><td>OFF</td><td>是否构建远程函数 thrift 组件</td><td><code>velox:CMakeLists.txt:152</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s7">6.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>2 类型系统</strong>：<code>CppToType&lt;T&gt;</code> / <code>TypeTraits&lt;KIND&gt;</code> 提供 <code>NativeType</code> 与类型工厂；<code>Varchar</code> / <code>Array&lt;T&gt;</code> 等标签类型供 UDF 模板使用（<code>type/CppToType.h:27</code>、<code>type/SimpleFunctionApi.h:218</code>）。方向：本章依赖第 2 章。</li>
+  <li><strong>3 向量与编码</strong>：<code>VectorFunction::apply</code> 直接消费 <code>VectorPtr</code> 与 <code>SelectivityVector</code>，并声明字符串编码钩子（<code>expression/VectorFunction.h:79</code>、<code>expression/VectorFunction.h:97</code>）。方向：双向，本章读向量，第 3 章提供编码契约。</li>
+  <li><strong>4 Plan 表示与接入</strong>：<code>core::CallTypedExpr</code> 携带函数名与返回类型进入编译；velox4j 复用 velox 的 ITypedExpr serde（<code>expression/ExprCompiler.cpp:416</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:216</code>）。方向：第 4 章 → 本章。</li>
+  <li><strong>5 表达式编译与求值</strong>：<code>ExprCompiler</code> 按名绑定函数并构造 <code>Expr</code>；<code>SignatureBinder</code> 负责变量绑定；特殊形式表优先于函数表（<code>expression/ExprCompiler.cpp:417</code>、<code>expression/SignatureBinder.h:77</code>）。方向：双向，本章提供表，第 5 章查表。</li>
+  <li><strong>7 执行引擎</strong>：聚合/窗口函数的接口与注册表位于 <code>exec/</code>，由聚合与窗口算子消费（<code>exec/Aggregate.h:47</code>、<code>exec/WindowFunction.h:34</code>）。方向：本章提供注册，第 7 章调用。</li>
+  <li><strong>8 内存管理与溢写/仲裁</strong>：<code>apply</code> 写结果前经 <code>context.pool()</code> 做 <code>ensureWritable</code>；<code>EvalCtx::setErrors</code> 记录行级错误（<code>expression/VectorFunction.h:72</code>、<code>expression/VectorFunction.h:142</code>）。方向：本章依赖第 8 章的内存池。</li>
+  <li><strong>9 连接器、文件格式与序列化</strong>：无直接接口；仅远程函数组件另有向量 serde 声明（<code>functions/remote/if/GetSerde.h:22</code>）。方向：无。</li>
+  <li><strong>10 上游基线与 GFV 增项边界</strong>：<code>functions/flinksql/</code> 整体为 GFV 增项，由 <code>VELOX_ENABLE_FLINK_FUNCTIONS</code> 门控（<code>functions/CMakeLists.txt:33</code>）。方向：第 10 章界定边界，本章描述实现。</li>
+</ul>
+
+<h2 id="s8">6.8 GFV 关注点</h2>
+<h3>flinksql 命名空间现状</h3>
+<ul class="points">
+  <li>入口：<code>functions::flinksql::registerFunctions(prefix = "")</code>，注释声明进程内幂等、同名注册被替换：<code>functions/flinksql/registration/RegistrationFunctions.h:23</code>。</li>
+  <li>实现库 <code>velox_functions_flink_impl</code> 只含 <code>StringFunctions.cpp</code> 与 <code>DateTimeFunctions.cpp</code>，链接 <code>velox_functions_lib</code> 与日期格式化库：<code>functions/flinksql/CMakeLists.txt:15</code>。</li>
+  <li>注册库 <code>velox_functions_flink</code> 含 8 个注册 cpp；因复用 prestosql 的 <code>udf_not</code> 而链接 <code>velox_functions_prestosql_impl</code>，另链接 <code>velox_functions_json</code>：<code>functions/flinksql/registration/CMakeLists.txt:15</code>、<code>functions/flinksql/registration/CMakeLists.txt:31</code>。</li>
+  <li>测试基类：<code>FlinkFunctionBaseTest : functions::test::FunctionBaseTest</code>：<code>functions/flinksql/tests/FlinkFunctionBaseTest.h:25</code>。</li>
+  <li>本基线 flinksql 只有标量函数注册文件，没有聚合/窗口注册入口（<code>functions/flinksql/registration/</code> 目录清单核实）。</li>
+</ul>
+<table class="grid">
+  <thead><tr><th>注册文件（functions/flinksql/registration/）</th><th>注册的函数名</th><th>注册方式</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td><code>ArithmeticFunctionsRegistration.cpp</code></td><td><code>abs</code>、<code>negate</code>、<code>floor</code>、<code>ceil/ceiling</code>、<code>round</code></td><td><code>registerFunction</code>，decimal floor/ceil 用签名变量约束把 scale 置 0</td><td><code>functions/flinksql/registration/ArithmeticFunctionsRegistration.cpp:48</code></td></tr>
+    <tr><td><code>ConditionalFunctionsRegistration.cpp</code></td><td><code>ifnull</code></td><td><code>registerFunction</code>，按数值/字符串/日期/decimal 重载</td><td><code>functions/flinksql/registration/ConditionalFunctionsRegistration.cpp:22</code></td></tr>
+    <tr><td><code>HashFunctionsRegistration.cpp</code></td><td><code>md5</code>、<code>sha1</code>、<code>sha2</code>、<code>sha224</code>、<code>sha256</code>、<code>sha384</code>、<code>sha512</code></td><td><code>registerFunction</code>；sha2 对 int8~int64 长度入参各注册一次</td><td><code>functions/flinksql/registration/HashFunctionsRegistration.cpp:23</code></td></tr>
+    <tr><td><code>JsonFunctionsRegistration.cpp</code></td><td><code>json_value</code></td><td><code>registerFunction</code>，Varchar/int32/bool/double 四种结果重载</td><td><code>functions/flinksql/registration/JsonFunctionsRegistration.cpp:22</code></td></tr>
+    <tr><td><code>LogicalFunctionsRegistration.cpp</code></td><td><code>not</code>、<code>is_true</code>、<code>is_false</code>、<code>is_not_true</code>、<code>is_not_false</code></td><td><code>not</code> 复用 prestosql <code>udf_not</code> 向量函数；其余为 <code>registerFunction</code></td><td><code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:31</code></td></tr>
+    <tr><td><code>StringFunctionsRegistration.cpp</code></td><td><code>regexp_extract</code>、<code>replace</code>、<code>like</code></td><td><code>exec::registerStatefulVectorFunction</code></td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code></td></tr>
+    <tr><td><code>StringFunctionsRegistration.cpp</code></td><td><code>trim</code> / <code>ltrim</code> / <code>rtrim</code>（1 参与 2 参）、<code>*_runtime</code>、<code>lpad</code>、<code>rpad</code>、<code>right</code>、<code>from_base64</code></td><td><code>registerFunction</code></td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:44</code></td></tr>
+    <tr><td><code>TemporalFunctionsRegistration.cpp</code></td><td><code>from_unixtime</code>、<code>unix_timestamp</code>、<code>plus</code>、<code>minus</code>、<code>multiply</code></td><td><code>registerFunction</code></td><td><code>functions/flinksql/registration/TemporalFunctionsRegistration.cpp:28</code></td></tr>
+    <tr><td><code>TemporalFunctionsRegistration.cpp</code></td><td><code>interval_lessthan</code> 等 6 个区间比较</td><td><code>registerFunction</code></td><td><code>functions/flinksql/registration/TemporalFunctionsRegistration.cpp:101</code></td></tr>
+    <tr><td><code>TemporalFunctionsRegistration.cpp</code></td><td><code>current_date</code>、<code>current_time</code>、<code>current_timestamp</code>、<code>now</code>、<code>localtimestamp</code>、<code>localtime</code></td><td><code>registerFunction</code>；<code>current_timestamp</code> 声明 <code>is_deterministic = false</code></td><td><code>functions/flinksql/registration/TemporalFunctionsRegistration.cpp:162</code></td></tr>
+    <tr><td><code>TemporalFunctionsRegistration.cpp</code></td><td><code>to_date</code>、<code>to_timestamp</code>、<code>to_timestamp_ltz</code></td><td><code>registerFunction</code>，按入参类型多重载</td><td><code>functions/flinksql/registration/TemporalFunctionsRegistration.cpp:182</code></td></tr>
+  </tbody>
+</table>
+<ul class="points">
+  <li>函数实现位置：头文件在 <code>functions/flinksql/*.h</code>，如 <code>Md5Function</code>（<code>functions/flinksql/HashFunctions.h:65</code>）、<code>TrimFunctionBase</code>（<code>functions/flinksql/StringFunctions.h:182</code>）、<code>IsTrueFunction</code>（<code>functions/flinksql/LogicalFunctions.h:32</code>）、<code>FlinkCurrentTimestampFunction</code>（<code>functions/flinksql/TemporalFunctions.h:57</code>）。</li>
+  <li><code>json_value</code> 的四个类由宏 <code>FLINK_JSON_VALUE_FUNCTION</code> 生成：<code>functions/flinksql/JsonFunctions.h:326</code>。</li>
+  <li>与 prestosql/sparksql 的隔离关系：运行时没有命名空间隔离，三者写入同一张简单函数表与同一张向量函数表。</li>
+  <li>flinksql 以空 prefix 注册，与 sparksql 基线的同名函数靠“逻辑签名 + 物理签名”同键覆盖：<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>。</li>
+  <li>向量函数表一个名字只有一项，flinksql 的 <code>replace</code> / <code>like</code> / <code>regexp_extract</code> 直接整项替换基线：<code>expression/VectorFunction.cpp:168</code>。</li>
+  <li>编译时向量函数先于简单函数匹配，因此有状态向量函数会遮蔽同签名的简单函数：<code>expression/ExprCompiler.cpp:421</code>。</li>
+</ul>
+<h3>gluten 侧的映射：RexCallConverterFactory</h3>
+<ul class="points">
+  <li>位置：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:30</code>。</li>
+  <li>数据结构：<code>converters</code> 为 <code>Map&lt;算子名, List&lt;RexCallConverterBuilder&gt;&gt;</code>，一个算子可对应多个候选 converter：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:39</code>。</li>
+  <li>触发点：<code>RexNodeConverter</code> 遇到 <code>RexCall</code> 时调用 <code>RexCallConverterFactory.getConverter(rexCall, context)</code>：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>。</li>
+  <li>选择规则：对每个候选调用 <code>isSuitable</code>，恰好一个通过才成功；零个或多个都抛异常：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code>。</li>
+  <li>直接名称映射：<code>DefaultRexCallConverter(velox函数名)</code>，如 <code>REGEXP_EXTRACT → regexp_extract</code>、<code>TO_DATE → to_date</code>、<code>MD5 → md5</code>、<code>CURRENT_TIMESTAMP → current_timestamp</code>：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:121</code>。</li>
+  <li>输出：<code>DefaultRexCallConverter.toTypedExpr</code> 生成 <code>CallTypedExpr(resultType, params, functionName)</code>，函数名原样进入 velox：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>。</li>
+  <li>自定义 converter 示例：<code>TrimRexCallConverter</code> 把 Calcite 的 TRIM 标志映射为 <code>ltrim</code> / <code>rtrim</code> / <code>trim</code>，运行期 seek 追加 <code>_runtime</code>：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/TrimRexCallConverter.java:80</code>。</li>
+  <li>映射表明确标注多个 offload 目标“在 velox flinksql 命名空间实现”：<code>ABS</code> / <code>FLOOR</code> / <code>CEIL</code> / <code>ROUND</code>、<code>CURRENT_DATE</code> / <code>CURRENT_TIME</code>、<code>IFNULL</code> 等：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:176</code>。</li>
+  <li>大小写：算子名以大写到达（如 <code>ABS</code>），converter 内写小写 velox 名；注册表两端都做小写规范化：<code>expression/FunctionSignature.cpp:25</code>。</li>
+</ul>
+<h3>velox4j 如何加载 flinksql 命名空间</h3>
+<ul class="points">
+  <li>头文件：<code>Init.cc</code> 直接包含 <code>velox/functions/flinksql/registration/RegistrationFunctions.h</code>：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:52</code>。</li>
+  <li>preset 常量：Java 侧 <code>Preset.FLINK = "FLINK"</code>，键为 <code>velox4j.init.preset</code>：<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/config/Preset.java:22</code>。</li>
+  <li>分派：<code>initialize()</code> 中 <code>case FLINK: initForFlink()</code>：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:250</code>。</li>
+  <li>加载顺序：<code>initForFlink()</code> 即 <code>initForSpark()</code> 加 <code>functions::flinksql::registerFunctions()</code>，prefix 取缺省空串：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>。</li>
+  <li>现状注释：flinksql 尚未提供完整的标量/聚合/窗口函数集，Flink 仍依赖 sparksql 注册作基线，flinksql 覆盖层只修正方言差异：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:225</code>。</li>
+  <li>sparksql 基线内容：<code>sparksql::registerFunctions()</code> 调 13 个族函数：<code>functions/sparksql/registration/Register.cpp:36</code>。</li>
+  <li>prestosql 基线内容：<code>prestosql::registerAllScalarFunctions(prefix)</code> 调 19 个族函数：<code>functions/prestosql/registration/RegistrationFunctions.cpp:113</code>。</li>
+  <li>聚合/窗口基线：presto 聚合 <code>registerAllAggregateFunctions(prefix, withCompanionFunctions, onlyPrestoSignatures, overwrite)</code>、spark 聚合 <code>registerAggregateFunctions</code>、presto 窗口 <code>registerAllWindowFunctions</code>、spark 窗口 <code>registerWindowFunctions(prefix)</code>：<code>functions/prestosql/aggregates/RegisterAggregateFunctions.h:28</code>、<code>functions/sparksql/aggregates/Register.h:22</code>、<code>functions/prestosql/window/WindowFunctionsRegistration.cpp:30</code>、<code>functions/sparksql/window/WindowFunctionsRegistration.h:22</code>。</li>
+</ul>
+<h3>函数库复用设施（functions/lib/）</h3>
+<ul class="points">
+  <li>RE2 系：<code>makeRe2Extract</code> / <code>makeRe2Match</code> / <code>makeLike</code> 及配套 <code>re2ExtractSignatures()</code> / <code>likeSignatures()</code>，flinksql 的 <code>regexp_extract</code> 即复用 <code>makeRe2Extract</code>：<code>functions/lib/Re2Functions.h:206</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:31</code>。</li>
+  <li>字符串核心：<code>stringImpl::md5_radix</code>、<code>trimAscii</code>、<code>isAsciiSpace</code>、<code>concatLazy</code>：<code>functions/lib/string/StringImpl.h:272</code>、<code>functions/lib/string/StringImpl.h:491</code>、<code>functions/lib/string/StringImpl.h:387</code>。</li>
+  <li>UTF-8 工具：<code>tryGetUtf8CharLength</code>、<code>isMultipleInvalidSequences</code>、<code>replaceInvalidUTF8Characters</code>：<code>functions/lib/Utf8Utils.h:58</code>、<code>functions/lib/Utf8Utils.h:102</code>。</li>
+  <li>日期格式化：<code>DateTimeFormatter</code> 与 <code>FormatPattern</code> / <code>DateTimeToken</code> / <code>DateTimeResult</code>：<code>functions/lib/DateTimeFormatter.h:181</code>、<code>functions/lib/DateTimeFormatter.h:134</code>。</li>
+  <li>溢出检查算术：<code>CheckedPlusFunction</code> / <code>CheckedMinusFunction</code> / <code>CheckedMultiplyFunction</code> / <code>CheckedDivideFunction</code> 包装 <code>checkedPlus</code> 等：<code>functions/lib/CheckedArithmetic.h:27</code>。</li>
+  <li>注册辅助模板：<code>registerBinaryIntegral</code> / <code>registerUnaryNumeric</code> / <code>registerBinaryScalar</code> 等按类型族批量注册：<code>functions/lib/RegistrationHelpers.h:24</code>。</li>
+  <li>聚合基类：<code>SimpleNumericAggregate.h</code>、<code>MinMaxAggregateBase.h</code>、<code>SetBaseAggregate.h</code>、<code>ValueList</code> 等（<code>functions/lib/aggregates/</code> 目录清单）。</li>
+  <li>窗口基类：<code>NthValue.cpp</code>、<code>Ntile.cpp</code>、<code>Rank.cpp</code>、<code>RowNumber.cpp</code> 与 <code>registerNthValueBigint</code> 等注册函数：<code>functions/lib/window/RegistrationFunctions.h:24</code>。</li>
+</ul>
+<h3>GFV 铁律（项目既有约定）</h3>
+<ul class="points">
+  <li>GFV 新函数必须注册在 flinksql 命名空间（<code>functions/flinksql/registration/</code>），禁止把 spark/presto 注册当作运行时实现。</li>
+  <li>语义一致时优先复用 velox 既有函数实现（含经 flinksql 注册条目直接引用既有实现类），不自写。</li>
+  <li>不修改既有表达式实现；差异化语义只能新增重载、新增注册条目或新增文件。</li>
+  <li>既有实践与铁律一致：flinksql 的 <code>not</code> 不改 prestosql 实现，而是在 flinksql 前缀下重新注册同一个 <code>udf_not</code>：<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:32</code>。</li>
+</ul>
+
+<h2 id="s9">6.9 常见陷阱</h2>
+<ol class="steps">
+  <li><strong>陷阱</strong>：以为 <code>functions/FunctionRegistry.h</code> 定义了注册表类。<strong>正确</strong>：它是自由函数门面，真正的表在 <code>expression/SimpleFunctionRegistry.h:63</code> 与 <code>expression/VectorFunction.h:244</code>。</li>
+  <li><strong>陷阱</strong>：以为 <code>IFNULL</code> 与 <code>ifnull</code> 是两个函数，或担心大写名查不到。<strong>正确</strong>：注册与查找都先小写化，二者是同一个键；仅大小写不同的别名会在同键上互相覆盖：<code>expression/SimpleFunctionRegistry.cpp:41</code>。</li>
+  <li><strong>陷阱</strong>：以为 <code>velox::resolveFunction</code> 与表达式编译的匹配顺序相同。<strong>正确</strong>：前者先简单后向量（<code>functions/FunctionRegistry.cpp:119</code>），后者先向量后简单（<code>expression/ExprCompiler.cpp:421</code>）；要让新实现可靠遮蔽基线，用有状态向量函数（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:68</code>）。</li>
+  <li><strong>陷阱</strong>：同名不同物理类型的重载注册失败并报 <code>defaultNullBehavior</code> 不一致。<strong>正确</strong>：同一逻辑签名下各实现必须统一是否实现 <code>callNullable</code>：<code>expression/SimpleFunctionRegistry.cpp:59</code>。</li>
+  <li><strong>陷阱</strong>：UDF 只写 <code>call(out, const arg_type&lt;T&gt;&amp;)</code> 却期望收到 NULL。<strong>正确</strong>：未实现 <code>callNullable</code> 时 <code>is_default_null_behavior = true</code>，框架直接短路为 NULL（<code>core/SimpleFunctionMetadata.h:870</code>）；需要处理 NULL 改用 <code>callNullable(out, const arg_type&lt;T&gt;*)</code>（<code>functions/flinksql/LogicalFunctions.h:35</code>）。</li>
+  <li><strong>陷阱</strong>：<code>call</code> 返回 <code>void</code> 却想输出 NULL。<strong>正确</strong>：返回 <code>void</code> 视为永不产生 NULL，返回 <code>bool</code> 才表示 <code>notNull</code>，返回 <code>Status</code> 表示成功/错误且非空：<code>core/SimpleFunctionMetadata.h:995</code>。</li>
+  <li><strong>陷阱</strong>：<code>Variadic&lt;T&gt;</code> 放在非末尾参数，或变长 UDF 实现 <code>initialize</code>。<strong>正确</strong>：两者都是编译期 <code>static_assert</code> 拒绝：<code>core/SimpleFunctionMetadata.h:859</code>、<code>core/SimpleFunctionMetadata.h:864</code>。</li>
+  <li><strong>陷阱</strong>：非确定性函数（如取当前时间）未声明。<strong>正确</strong>：设置 <code>static constexpr bool is_deterministic = false</code>；默认 true 时无入参函数会被 <code>Expr::isConstant()</code> 判为常量：<code>core/SimpleFunctionMetadata.h:37</code>、<code>functions/flinksql/TemporalFunctions.h:60</code>、<code>expression/Expr.cpp:1659</code>。</li>
+  <li><strong>陷阱</strong>：ASCII 输入的字符串函数未声明 <code>is_default_ascii_behavior</code>。<strong>正确</strong>：默认 false，显式设为 true 才能走 <code>callAscii</code> 快路径：<code>core/SimpleFunctionMetadata.h:48</code>、<code>functions/flinksql/StringFunctions.h:66</code>。</li>
+  <li><strong>陷阱</strong>：想用 prefix 隔离 flinksql 与 sparksql。<strong>正确</strong>：velox4j 用空 prefix 加载，两套共存靠同键覆盖而非前缀隔离：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:233</code>。</li>
+  <li><strong>陷阱</strong>：gluten 新增映射时只加 converter 不校验唯一性。<strong>正确</strong>：一个算子若有多个 <code>isSuitable</code> 通过会直接抛异常，需在 <code>isSuitable</code> 中互斥：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code>。</li>
+  <li><strong>陷阱</strong>：以为注册向量函数后旧的同名简单函数也会消失。<strong>正确</strong>：两张表互相独立，<code>removeFunction</code> 才同时删除两表条目：<code>functions/FunctionRegistry.cpp:184</code>。</li>
+</ol>
+
+<h2 id="s10">6.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch06-functions-registry.html">第 6 章类图（交互式查看页）</a>。各面板的内容如下。</p>
+<ul class="points">
+  <li><strong>面板 A（注册表与注册入口）</strong>：<code>FunctionRegistry</code> 自由函数、<code>SimpleFunctionRegistry</code>、<code>registerFunction&lt;Func,...&gt;</code>、<code>VectorFunctionEntry</code>、<code>VectorFunctionMetadata</code>；虚线表示“转发/入表”依赖。</li>
+  <li><strong>面板 C（UDF 类型推导与适配）</strong>：<code>VectorFunction</code> ← <code>SimpleFunctionAdapter</code>（继承），<code>SimpleFunctionAdapterFactory</code> ← <code>SimpleFunctionAdapterFactoryImpl</code>（继承），<code>ISimpleFunctionMetadata</code> ← <code>SimpleFunctionMetadata</code>（继承）；<code>UDFHolder</code> 向下依赖 <code>VectorExec::resolver&lt;T&gt;</code>，后者依赖 <code>CppToType</code> 与 <code>UDFOutputString</code>。</li>
+  <li><strong>面板 E（函数签名与绑定）</strong>：<code>FunctionSignature</code> 及生成它的 <code>FunctionSignatureBuilder</code>、绑定它的 <code>SignatureBinder</code>；<code>SimpleFunctionMetadata</code> 的跨面板虚线表示 <code>buildSignature</code> 生成签名。</li>
+  <li><strong>面板 F（flinksql 命名空间注册）</strong>：<code>flinksql::registerFunctions(prefix)</code> 扇出到 7 个族注册函数，族函数再指向代表性实现类（<code>TrimFunctionBase</code>、<code>Md5Function</code>、<code>IsTrueFunction</code>、<code>FlinkCurrentTimestampFunction</code>）。</li>
+  <li><strong>面板 B（聚合/窗口注册入口）</strong>：<code>AggregateFunctionEntry</code> 与 <code>WindowFunctionEntry</code> 两个独立结构，并标注对应的 <code>exec::register*</code> 入口；附阅读提示便签。</li>
+  <li><strong>面板 D（GFV 加载链）</strong>：<code>velox4j::initForFlink()</code> → flinksql <code>registerFunctions</code>；gluten <code>RexCallConverterFactory</code> → <code>DefaultRexCallConverter</code> → velox <code>FunctionRegistry</code>，表示函数名经 <code>CallTypedExpr</code> 进入 velox。</li>
+  <li><strong>关系含义</strong>：实心三角箭头为继承，菱形为组合（本章未使用），实线箭头为关联（持有/创建），虚线箭头为依赖；跨面板边均为依赖或关联。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch06-functions-registry.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

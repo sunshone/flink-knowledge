@@ -1,0 +1,1531 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第5章 表达式编译与求值 类图</title>
+<style>
+:root{--ink:#1f2328;--muted:#57606a;--line:#d0d7de;--bg:#f6f8fa;--accent:#0969da;--hl:#d1242f;--hit:#bf8700}
+*{box-sizing:border-box}
+html,body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+html,body{height:100%}
+body{display:flex;flex-direction:column}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+header.top{flex:none;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px}
+header.top h1{font-size:20px;margin:0}
+header.top .sub{color:var(--muted);font-size:13px;margin-top:2px}
+header.top .links{margin-top:6px;font-size:13px}
+.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);transition:grid-template-columns .25s ease}
+#desc{transition:opacity .18s ease}
+body.nodesc .layout{grid-template-columns:minmax(0,1fr) 0}
+body.nodesc #desc{opacity:0;pointer-events:none;overflow:hidden;padding-left:0;padding-right:0;border-left:0}
+@media (max-width:1000px){html,body{height:auto}.layout{display:block}#desc{max-height:none}body.nodesc #desc{display:none}}
+#sideToggle{position:absolute;right:0;top:50%;transform:translateY(-50%);z-index:15;width:24px;padding:12px 0;border:1px solid var(--line);border-right:0;border-radius:8px 0 0 8px;background:#fff;color:var(--accent);font-size:13px;line-height:1.2;font-family:inherit;writing-mode:vertical-rl;letter-spacing:3px;cursor:pointer;box-shadow:-1px 1px 5px rgba(31,35,40,.12)}
+#sideToggle:hover{background:var(--bg)}
+#viewer{position:relative}
+#viewer{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+@media (max-width:1000px){#viewer{border-right:0;border-bottom:1px solid var(--line);height:70vh}}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px;background:var(--bg);border-bottom:1px solid var(--line);font-size:13px}
+.toolbar button{font:inherit;padding:3px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+.toolbar button:hover{border-color:var(--accent);color:var(--accent)}
+.toolbar .zoom{min-width:56px;text-align:center;color:var(--muted)}
+.toolbar input{font:inherit;padding:3px 8px;border:1px solid var(--line);border-radius:6px;min-width:180px}
+#viewport{position:relative;flex:1;overflow:auto;background:#fff;cursor:grab}
+#viewport.dragging{cursor:grabbing}
+#stage{position:relative}
+#canvas{transform-origin:0 0}
+#canvas svg{display:block}
+#canvas g.node{cursor:pointer}
+#canvas text{cursor:text}
+#canvas svg ::selection{background:#b3d7ff}
+#canvas svg::-moz-selection{background:#b3d7ff}
+.copybtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);background:#fff;border-radius:4px;cursor:pointer;color:var(--accent)}
+.copybtn:hover{border-color:var(--accent)}
+#canvas g.node.hl>rect:first-of-type{stroke:var(--hl);stroke-width:3}
+#canvas g.node.hit>rect:first-of-type{stroke:var(--hit);stroke-width:3}
+#canvas g.edge.hl line,#canvas g.edge.hl polyline{stroke:var(--hl)!important;stroke-width:3!important}
+#canvas g.edge.hl polygon{stroke:var(--hl)!important}
+#canvas g.edge.hl text{fill:var(--hl)!important}
+#canvas.focus g.node:not(.hl):not(.hit){opacity:.28}
+#canvas.focus g.edge:not(.hl){opacity:.15}
+#detail{border-top:1px solid var(--line);background:var(--bg);padding:10px 12px;font-size:13px;max-height:34vh;overflow:auto}
+#detail .empty{color:var(--muted)}
+#detail h3{margin:0 0 4px;font-size:15px}
+#detail pre{margin:6px 0;background:#fff;border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+#detail .rel span.k{display:inline-block;min-width:5.5em;color:var(--muted)}
+#detail .rel a{cursor:pointer}
+#desc{overflow:auto;padding:14px 20px 40px;min-width:0}
+.tabs{position:sticky;top:0;z-index:10;display:flex;gap:4px;background:#fff;padding:8px 0;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;padding:4px 12px;border:1px solid var(--line);background:#fff;border-radius:14px;cursor:pointer}
+.tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabpane{display:none}.tabpane.on{display:block}
+h2{font-size:18px;margin:12px 0 8px}h3{font-size:16px;margin:16px 0 6px}h4{font-size:15px;margin:4px 0}
+table.meta{border-collapse:collapse;font-size:14px}table.meta th{color:var(--muted);text-align:left;padding:3px 14px 3px 0;white-space:nowrap;font-weight:500}
+ul.legend{list-style:none;padding:0;margin:6px 0;font-size:14px}ul.legend li{margin:2px 0}
+.sw{display:inline-block;width:34px;height:12px;margin-right:8px;vertical-align:middle;border-top:2.4px solid var(--ink)}
+.sw-inh{border-color:#2b5d8c}.sw-comp{border-color:#9a3412}.sw-assoc{border-color:#1f7a4d}
+.sw-dep{border-top-style:dashed;border-color:#7a4fa3}.sw-note{width:20px;height:12px;border:1px solid #c9a800;background:#fff8d6}
+.panel{margin:8px 0}.panel h4{margin:4px 0}.panel .chips{margin:2px 0}
+p.tip{color:var(--muted);font-size:13px;background:var(--bg);border-left:3px solid var(--line);padding:6px 10px}
+p.count{color:var(--muted);font-size:13px;margin:4px 0}
+.chip{display:inline-block;margin:2px 4px 2px 0;padding:1px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px;background:#fff}
+.chip.note{background:#fff8d6;border-color:#c9a800}
+article.cls{border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;background:#fff}
+article.cls.note{background:#fffdf3;border-color:#e6d38a}
+article.cls.hl{border-color:var(--hl);box-shadow:0 0 0 2px rgba(209,36,47,.25)}
+article.cls header{display:flex;gap:10px;align-items:center;font-size:12px;color:var(--muted)}
+article.cls .tag{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 6px}
+article.cls pre{margin:4px 0 6px;background:var(--bg);border:1px solid var(--line);padding:6px 8px;white-space:pre-wrap;word-break:break-all;font:12px/1.5 Consolas,Menlo,"DejaVu Sans Mono",monospace}
+dl.rel{margin:4px 0 0;font-size:13px}dl.rel dt{color:var(--muted);margin-top:4px}dl.rel dd{margin:0 0 0 1em}
+dl.rel dd{cursor:pointer}dl.rel dd:hover{color:var(--hl)}
+.lbl{color:var(--muted)}
+table.edges{border-collapse:collapse;font-size:13px;width:100%}
+table.edges th,table.edges td{border:1px solid var(--line);padding:3px 8px;text-align:left;vertical-align:top}
+table.edges th{background:var(--bg);position:sticky;top:41px}
+table.edges tr:hover td{background:#fff5f5}
+.kind{display:inline-block;padding:0 6px;border-radius:4px;color:#fff;font-size:12px}
+.kind-inh{background:#2b5d8c}.kind-comp{background:#9a3412}.kind-assoc{background:#1f7a4d}.kind-dep{background:#7a4fa3}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>第5章 表达式编译与求值 类图</h1>
+  <div class="sub">源码锚点：repos/velox  velox/expression/（基线分支 gluten-20260829）</div>
+  <div class="links">章节文档：<a href="https://github.com/sunshone/skills/blob/main/velox-kernel-knowledge-base/references/ch05-expression-eval.md">ch05-expression-eval.md</a> ｜ <a href="velox-kernel-class-diagrams.html">返回类图总览</a></div>
+</header>
+<div class="layout">
+  <section id="viewer">
+    <div class="toolbar">
+      <button data-z="fitw" title="快捷键 0">适应宽度</button>
+      <button data-z="fith" title="快捷键 9">适应高度</button>
+      <button data-z="1" title="快捷键 1">实际大小">100%</button>
+      <button data-z="out" title="快捷键 -">－</button>
+      <span class="zoom" id="zoompct">100%</span>
+      <button data-z="in" title="快捷键 +">＋</button>
+      <button id="copyAll" title="把图中全部类名与成员按阅读顺序复制为纯文本">复制全部文字</button>
+      <input id="search" type="search" placeholder="按类名搜索（回车定位下一个）">
+      <span class="zoom" id="hitcount"></span>
+    </div>
+    <div id="viewport"><div id="stage"><div id="canvas"><svg xmlns="http://www.w3.org/2000/svg" width="5590" height="1423" viewBox="0 0 5590 1423" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace">
+<g id="header">
+<rect x="0" y="0" width="5590" height="1423" fill="#ffffff"/>
+<g id="panel-A" class="panel">
+<rect x="26" y="92" width="3013" height="831" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">A. Expr 层次与求值驱动（Expr.h / Expr.cpp / EvalCtx.h / PeeledEncoding.h）</text>
+</g>
+<g id="panel-D" class="panel">
+<rect x="26" y="953" width="847" height="444" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="42" y="977" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">B. cast 钩子（CastHooks.h / PrestoCastHooks.h / CastExpr.h）</text>
+</g>
+<g id="panel-B" class="panel">
+<rect x="3079" y="92" width="2471" height="629" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3095" y="116" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">C. VectorFunction、特殊形式注册与简单函数适配（VectorFunction.h / SpecialFormRegistry.h / SimpleFunctionAdapter.h）</text>
+</g>
+<g id="panel-C" class="panel">
+<rect x="3079" y="751" width="1108" height="393" rx="10" fill="#f6f8fa" stroke="#c9d1d9" stroke-width="1.2"/>
+<text x="3095" y="775" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="17" font-weight="bold" fill="#24292f" text-anchor="start" xml:space="preserve">D. 签名与绑定（FunctionSignature.h / SignatureBinder.h）</text>
+</g>
+<text x="26" y="46" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="26" font-weight="bold" fill="#0b3d6b" text-anchor="start" xml:space="preserve">第5章 表达式编译与求值 类图</text>
+<text x="26" y="74" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#57606a" text-anchor="start" xml:space="preserve">源码锚点：repos/velox  velox/expression/（基线分支 gluten-20260829）</text>
+<rect x="4830" y="22" width="740" height="52" rx="6" fill="#ffffff" stroke="#c9d1d9"/>
+<line x1="4850.0" y1="48.0" x2="4910.0" y2="48.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<polygon points="4910,41 4902,54 4918,54" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<text x="4926" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">继承</text>
+<line x1="4990.0" y1="48.0" x2="5050.0" y2="48.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="4990,48 4996,42 5002,48 4996,54" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<text x="5066" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">组合/持有</text>
+<line x1="5160.0" y1="48.0" x2="5220.0" y2="48.0" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="5220.0,48.0 5209.0,53.0 5209.0,43.0" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<text x="5236" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">关联</text>
+<line x1="5300.0" y1="48.0" x2="5360.0" y2="48.0" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="5360.0,48.0 5349.0,53.0 5349.0,43.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<text x="5376" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">依赖/创建</text>
+<rect x="5466" y="36" width="34" height="24" fill="#fff8d6" stroke="#c9a800"/>
+<text x="5510" y="53" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="14" fill="#1f2328" text-anchor="start" xml:space="preserve">说明</text>
+</g>
+<g id="n0" class="node" data-node="Expr «abstract»">
+<rect x="70" y="388" width="418" height="172" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="388" width="418" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="408" width="418" height="8" fill="#dbe7f6"/>
+<text x="279" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">Expr «abstract»</text>
+<text x="80" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// Expr.h</text>
+<text x="80" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># type_  inputs_  name_    :581-583</text>
+<text x="80" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># vectorFunction_  vectorFunctionMetadata_    :584-585</text>
+<text x="80" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># specialForm_  supportsFlatNoNullsFastPath_</text>
+<text x="80" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :586-587</text>
+<text x="80" y="519" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ eval(rows, ctx, result, parentExprSet)    :174</text>
+<text x="80" y="536" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()  VELOX_NYI    :214</text>
+<text x="80" y="553" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ computeMetadata()    :239</text>
+</g>
+<g id="n1" class="node" data-node="SpecialForm «abstract»">
+<rect x="92" y="624" width="374" height="70" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="92" y="624" width="374" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="92" y="644" width="374" height="8" fill="#dbe7f6"/>
+<text x="279" y="643" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpecialForm «abstract»</text>
+<text x="102" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SpecialForm.h    specialForm = true    :30-36</text>
+<text x="102" y="687" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ computePropagatesNulls()  NYI    :40-42</text>
+</g>
+<g id="n2" class="node" data-node="FieldReference">
+<rect x="70" y="758" width="337" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="758" width="337" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="778" width="337" height="8" fill="#dbe7f6"/>
+<text x="238" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FieldReference</text>
+<text x="80" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// FieldReference.h</text>
+<text x="80" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- field_ : string   - index_ = -1    :89-90</text>
+<text x="80" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :67</text>
+<text x="80" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ index(ctx)  首次按名查列    :57</text>
+</g>
+<g id="n3" class="node" data-node="ConstantExpr">
+<rect x="433" y="758" width="323" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="433" y="758" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="433" y="778" width="323" height="8" fill="#dbe7f6"/>
+<text x="594" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConstantExpr</text>
+<text x="443" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// ConstantExpr.h</text>
+<text x="443" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- sharedConstantValue_ : VectorPtr    :66</text>
+<text x="443" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :38</text>
+<text x="443" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 须为 CONSTANT 编码  自持副本    :31-35</text>
+</g>
+<g id="n4" class="node" data-node="CastExpr">
+<rect x="782" y="758" width="396" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="782" y="758" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="782" y="778" width="396" height="8" fill="#dbe7f6"/>
+<text x="980" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CastExpr</text>
+<text x="792" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CastExpr.h / CastExpr.cpp</text>
+<text x="792" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- nullOnFailure_   - hooks_ : CastHooks    :319-320</text>
+<text x="792" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :101</text>
+<text x="792" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- applyPeeled()  按类型分派    CastExpr.cpp:694</text>
+<text x="792" y="872" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- castOperators_ : 自定义类型    :317</text>
+</g>
+<g id="n5" class="node" data-node="ConjunctExpr">
+<rect x="1204" y="758" width="359" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1204" y="758" width="359" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1204" y="778" width="359" height="8" fill="#dbe7f6"/>
+<text x="1384" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConjunctExpr</text>
+<text x="1214" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// ConjunctExpr.h</text>
+<text x="1214" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isAnd_  selectivity_  inputOrder_    :99-107</text>
+<text x="1214" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()  短路求值    :57</text>
+<text x="1214" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// propagatesNulls_ = false    :82-84</text>
+</g>
+<g id="n6" class="node" data-node="SwitchExpr">
+<rect x="1589" y="758" width="347" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1589" y="758" width="347" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1589" y="778" width="347" height="8" fill="#dbe7f6"/>
+<text x="1762" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SwitchExpr</text>
+<text x="1599" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SwitchExpr.h</text>
+<text x="1599" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- numCases_  hasElseClause_    :68-69</text>
+<text x="1599" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :49</text>
+<text x="1599" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 输入 {cond1, result1, ..., else}    :42-43</text>
+</g>
+<g id="n7" class="node" data-node="CoalesceExpr">
+<rect x="1962" y="758" width="293" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1962" y="758" width="293" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="1962" y="778" width="293" height="8" fill="#dbe7f6"/>
+<text x="2108" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CoalesceExpr</text>
+<text x="1972" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CoalesceExpr.h</text>
+<text x="1972" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :32</text>
+<text x="1972" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// propagatesNulls_ = false    :38-40</text>
+</g>
+<g id="n8" class="node" data-node="TryExpr">
+<rect x="2281" y="758" width="319" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2281" y="758" width="319" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2281" y="778" width="319" height="8" fill="#dbe7f6"/>
+<text x="2440" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TryExpr</text>
+<text x="2291" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// TryExpr.h</text>
+<text x="2291" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :36</text>
+<text x="2291" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ nullOutErrors()  错误行置 NULL    :46-49</text>
+</g>
+<g id="n9" class="node" data-node="LambdaExpr">
+<rect x="2626" y="758" width="369" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2626" y="758" width="369" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="2626" y="778" width="369" height="8" fill="#dbe7f6"/>
+<text x="2810" y="777" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">LambdaExpr</text>
+<text x="2636" y="804" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// LambdaExpr.h / LambdaExpr.cpp</text>
+<text x="2636" y="821" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- signature_  body_  capture_    :68-81</text>
+<text x="2636" y="838" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ evalSpecialForm()    :47</text>
+<text x="2636" y="855" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 产出 FunctionVector    LambdaExpr.cpp:255-265</text>
+</g>
+<g id="n10" class="node" data-node="ExprSet">
+<rect x="70" y="152" width="410" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="152" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="172" width="410" height="8" fill="#dbe7f6"/>
+<text x="275" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ExprSet</text>
+<text x="80" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// Expr.h / Expr.cpp</text>
+<text x="80" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- exprs_ : vector&lt;ExprPtr&gt;    :790</text>
+<text x="80" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- toReset_   - memoizingExprs_    :800-803</text>
+<text x="80" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ ExprSet(typedExprs, execCtx, enableConstantFolding)</text>
+<text x="80" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :713-716</text>
+<text x="80" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ eval(begin, end, initialize, rows, ctx, result)</text>
+<text x="80" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :729-735</text>
+<text x="80" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 构造 → compileExpressions()    Expr.cpp:1764</text>
+</g>
+<g id="n11" class="node" data-node="EvalCtx">
+<rect x="506" y="152" width="425" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="506" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="506" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="718" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">EvalCtx</text>
+<text x="516" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// EvalCtx.h / EvalCtx.cpp</text>
+<text x="516" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- row_   - peeledFields_    :569-574</text>
+<text x="516" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- errors_   - throwOnError_    :598  :584</text>
+<text x="516" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isFinalSelection_   - finalSelection_    :589-593</text>
+<text x="516" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getField()  ensureFieldLoaded()    EvalCtx.cpp:280</text>
+<text x="516" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :294</text>
+<text x="516" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ moveOrCopyResult()    :459</text>
+<text x="516" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ setError(s)()  applyToSelectedNoThrow()    :269  :282</text>
+</g>
+<g id="n12" class="node" data-node="PeeledEncoding">
+<rect x="957" y="152" width="425" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="957" y="152" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="957" y="172" width="425" height="8" fill="#dbe7f6"/>
+<text x="1170" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PeeledEncoding</text>
+<text x="967" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// PeeledEncoding.h</text>
+<text x="967" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ peel(vectors, rows, ...) → peel | nullptr    :118-130</text>
+<text x="967" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isPeelable()  CONST / DICT / SEQ    :133-142</text>
+<text x="967" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ translateToInnerRows()    :150-152</text>
+<text x="967" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ wrap()  重新包装结果    :157</text>
+</g>
+<g id="n13" class="node" data-node="VectorFunction «abstract»">
+<rect x="3123" y="152" width="403" height="138" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="152" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="172" width="403" height="8" fill="#dbe7f6"/>
+<text x="3324" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">VectorFunction «abstract»</text>
+<text x="3133" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// VectorFunction.h / VectorFunction.cpp</text>
+<text x="3133" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ apply(rows, args, type, ctx, result) = 0    :79-84</text>
+<text x="3133" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsFlatNoNullsFastPath()    :90-92</text>
+<text x="3133" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getCanonicalName()    :121-123</text>
+<text x="3133" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 注册表 vectorFunctionFactories()</text>
+<text x="3133" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    VectorFunction.cpp:60-63</text>
+</g>
+<g id="n14" class="node" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">
+<rect x="3166" y="388" width="317" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3166" y="388" width="317" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3166" y="408" width="317" height="8" fill="#dbe7f6"/>
+<text x="3324" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapter&lt;FUNC&gt;</text>
+<text x="3176" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SimpleFunctionAdapter.h</text>
+<text x="3176" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- fn_ : unique_ptr&lt;FUNC&gt;    :80</text>
+<text x="3176" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ apply()    :308-313</text>
+<text x="3176" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ supportsFlatNoNullsFastPath()    :439</text>
+<text x="3176" y="502" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 构造时调用 UDF initialize()    :250-257</text>
+</g>
+<g id="n15" class="node" data-node="SpecialFormRegistry">
+<rect x="3552" y="152" width="367" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3552" y="152" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3552" y="172" width="367" height="8" fill="#dbe7f6"/>
+<text x="3736" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SpecialFormRegistry</text>
+<text x="3562" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SpecialFormRegistry.h / .cpp</text>
+<text x="3562" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- registry_ : Synchronized&lt;RegistryType&gt;    :47</text>
+<text x="3562" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFunctionCallToSpecialForm()    :30-32</text>
+<text x="3562" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getSpecialForm(name)    :41-42</text>
+<text x="3562" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 进程单例  键经 sanitizeName    .cpp:23-36</text>
+</g>
+<g id="n16" class="node" data-node="FunctionCallToSpecialForm «interface»">
+<rect x="3552" y="388" width="367" height="104" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3552" y="388" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3552" y="408" width="367" height="8" fill="#dbe7f6"/>
+<text x="3736" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FunctionCallToSpecialForm «interface»</text>
+<text x="3562" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// FunctionCallToSpecialForm.h</text>
+<text x="3562" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveType(argTypes) = 0    :31</text>
+<text x="3562" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm(type, children, ...) = 0</text>
+<text x="3562" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :35-39</text>
+</g>
+<g id="n17" class="node" data-node="CastCallToSpecialForm">
+<rect x="3123" y="573" width="376" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="573" width="376" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="593" width="376" height="8" fill="#dbe7f6"/>
+<text x="3311" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CastCallToSpecialForm</text>
+<text x="3133" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CastExpr.h / CastExpr.cpp</text>
+<text x="3133" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveType() → VELOX_FAIL    :327</text>
+<text x="3133" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → CastExpr    :329-333</text>
+<text x="3133" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 注入 PrestoCastHooks    CastExpr.cpp:1076-1081</text>
+</g>
+<g id="n18" class="node" data-node="TryCastCallToSpecialForm">
+<rect x="3525" y="573" width="388" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3525" y="573" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3525" y="593" width="388" height="8" fill="#dbe7f6"/>
+<text x="3719" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TryCastCallToSpecialForm</text>
+<text x="3535" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CastExpr.h</text>
+<text x="3535" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveType() → VELOX_FAIL    :338</text>
+<text x="3535" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → CastExpr(nullOnFailure)</text>
+<text x="3535" y="670" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :340-344</text>
+</g>
+<g id="n19" class="node" data-node="ConjunctCallToSpecialForm">
+<rect x="3939" y="573" width="396" height="87" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3939" y="573" width="396" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3939" y="593" width="396" height="8" fill="#dbe7f6"/>
+<text x="4137" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ConjunctCallToSpecialForm</text>
+<text x="3949" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// ConjunctExpr.h</text>
+<text x="3949" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- isAnd_    :126</text>
+<text x="3949" y="653" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → ConjunctExpr    :119-123</text>
+</g>
+<g id="n20" class="node" data-node="SwitchCallToSpecialForm">
+<rect x="4361" y="573" width="367" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4361" y="573" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4361" y="593" width="367" height="8" fill="#dbe7f6"/>
+<text x="4544" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SwitchCallToSpecialForm</text>
+<text x="4371" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SwitchExpr.h</text>
+<text x="4371" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → SwitchExpr    :79-83</text>
+</g>
+<g id="n21" class="node" data-node="CoalesceCallToSpecialForm">
+<rect x="4754" y="573" width="381" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4754" y="573" width="381" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4754" y="593" width="381" height="8" fill="#dbe7f6"/>
+<text x="4944" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CoalesceCallToSpecialForm</text>
+<text x="4764" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CoalesceExpr.h</text>
+<text x="4764" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → CoalesceExpr    :51-55</text>
+</g>
+<g id="n22" class="node" data-node="TryCallToSpecialForm">
+<rect x="5161" y="573" width="345" height="70" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="5161" y="573" width="345" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="5161" y="593" width="345" height="8" fill="#dbe7f6"/>
+<text x="5334" y="592" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TryCallToSpecialForm</text>
+<text x="5171" y="619" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// TryExpr.h</text>
+<text x="5171" y="636" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ constructSpecialForm() → TryExpr    :63-67</text>
+</g>
+<g id="n23" class="node" data-node="SimpleFunctionAdapterFactory «interface»">
+<rect x="3945" y="152" width="410" height="87" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3945" y="152" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3945" y="172" width="410" height="8" fill="#dbe7f6"/>
+<text x="4150" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapterFactory «interface»</text>
+<text x="3955" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// VectorFunction.h</text>
+<text x="3955" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createVectorFunction(inputTypes, constants, config)</text>
+<text x="3955" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    = 0    :166-169</text>
+</g>
+<g id="n24" class="node" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<rect x="3948" y="388" width="403" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3948" y="388" width="403" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3948" y="408" width="403" height="8" fill="#dbe7f6"/>
+<text x="4150" y="407" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</text>
+<text x="3958" y="434" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SimpleFunctionAdapter.h</text>
+<text x="3958" y="451" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ createVectorFunction() → new SimpleFunctionAdapter</text>
+<text x="3958" y="468" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :970-976</text>
+<text x="3958" y="485" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># is_default_null_behavior    :967-968</text>
+</g>
+<g id="n25" class="node" data-node="SimpleFunctionRegistry">
+<rect x="4381" y="152" width="388" height="172" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4381" y="152" width="388" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="4381" y="172" width="388" height="8" fill="#dbe7f6"/>
+<text x="4575" y="171" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SimpleFunctionRegistry</text>
+<text x="4391" y="198" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SimpleFunctionRegistry.h / .cpp</text>
+<text x="4391" y="215" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;</text>
+<text x="4391" y="232" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    :175</text>
+<text x="4391" y="249" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ registerFunction&lt;UDF&gt;(aliases, constraints,</text>
+<text x="4391" y="266" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    overwrite)    :72-92</text>
+<text x="4391" y="283" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ resolveFunction(name, argTypes)    :153-155</text>
+<text x="4391" y="300" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 同签名覆盖  要求 null / deterministic 一致</text>
+<text x="4391" y="317" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">    .cpp:46-62</text>
+</g>
+<g id="n26" class="node" data-node="FunctionSignature">
+<rect x="3123" y="811" width="410" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="811" width="410" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="831" width="410" height="8" fill="#dbe7f6"/>
+<text x="3328" y="830" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">FunctionSignature</text>
+<text x="3133" y="857" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// FunctionSignature.h</text>
+<text x="3133" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- variables_ : map&lt;string, SignatureVariable&gt;    :191</text>
+<text x="3133" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- returnType_ : TypeSignature    :192</text>
+<text x="3133" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- argumentTypes_   - constantArguments_    :193-194</text>
+<text x="3133" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- variableArity_    :195</text>
+</g>
+<g id="n27" class="node" data-node="TypeSignature">
+<rect x="3123" y="996" width="293" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="996" width="293" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3123" y="1016" width="293" height="8" fill="#dbe7f6"/>
+<text x="3270" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">TypeSignature</text>
+<text x="3133" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// TypeSignature.h</text>
+<text x="3133" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- baseName_   - parameters_    :64-65</text>
+<text x="3133" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- rowFieldName_    :69</text>
+<text x="3133" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ toString()    :56</text>
+</g>
+<g id="n28" class="node" data-node="SignatureBinderBase">
+<rect x="3628" y="811" width="315" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3628" y="811" width="315" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3628" y="831" width="315" height="8" fill="#dbe7f6"/>
+<text x="3785" y="830" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SignatureBinderBase</text>
+<text x="3638" y="857" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SignatureBinder.h</text>
+<text x="3638" y="874" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># signature_ : FunctionSignature&amp;    :41</text>
+<text x="3638" y="891" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># typeVariablesBindings_    :44</text>
+<text x="3638" y="908" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># integerVariablesBindings_    :47</text>
+<text x="3638" y="925" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve"># tryBind(typeSig, actualType)    :31-33</text>
+</g>
+<g id="n29" class="node" data-node="SignatureBinder">
+<rect x="3442" y="996" width="323" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3442" y="996" width="323" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3442" y="1016" width="323" height="8" fill="#dbe7f6"/>
+<text x="3604" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">SignatureBinder</text>
+<text x="3452" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// SignatureBinder.h / .cpp</text>
+<text x="3452" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- actualTypes_ : vector&lt;TypePtr&gt;&amp;    :113</text>
+<text x="3452" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryBind()    :77</text>
+<text x="3452" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryResolveReturnType()    :80-82</text>
+</g>
+<g id="n30" class="node" data-node="ReverseSignatureBinder">
+<rect x="3791" y="996" width="352" height="104" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3791" y="996" width="352" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="3791" y="1016" width="352" height="8" fill="#dbe7f6"/>
+<text x="3967" y="1015" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">ReverseSignatureBinder</text>
+<text x="3801" y="1042" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// ReverseSignatureBinder.h</text>
+<text x="3801" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- returnType_   - tryBindSucceeded_    :57-60</text>
+<text x="3801" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ tryBind()    :37</text>
+<text x="3801" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ bindings()  未定变量 → nullptr    :42-46</text>
+</g>
+<g id="n31" class="node" data-node="CastHooks «abstract»">
+<rect x="70" y="1013" width="308" height="155" rx="6" fill="#eef3fb" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1013" width="308" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1033" width="308" height="8" fill="#dbe7f6"/>
+<text x="224" y="1032" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CastHooks «abstract»</text>
+<text x="80" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CastHooks.h</text>
+<text x="80" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ castStringToTimestamp() = 0    :35-36</text>
+<text x="80" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ castStringToDate() = 0    :45-46</text>
+<text x="80" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ removeWhiteSpaces() = 0    :57</text>
+<text x="80" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ timestampToStringOptions() = 0    :60</text>
+<text x="80" y="1144" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ truncate() = 0    :63</text>
+<text x="80" y="1161" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getPolicy() = 0    :65</text>
+</g>
+<g id="n32" class="node" data-node="PrestoCastHooks">
+<rect x="70" y="1232" width="367" height="121" rx="6" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1232" width="367" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="70" y="1252" width="367" height="8" fill="#dbe7f6"/>
+<text x="254" y="1251" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">PrestoCastHooks</text>
+<text x="80" y="1278" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// PrestoCastHooks.h / .cpp</text>
+<text x="80" y="1295" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- legacyCast_ : bool    :65</text>
+<text x="80" y="1312" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">- options_ : TimestampToStringOptions    :66-67</text>
+<text x="80" y="1329" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ truncate() = false    :58-60</text>
+<text x="80" y="1346" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ getPolicy()  Legacy | Presto    .cpp:141-144</text>
+</g>
+<g id="n33" class="node" data-node="CastOperator «interface»">
+<rect x="404" y="1013" width="425" height="121" rx="6" fill="#eaf6ee" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="404" y="1013" width="425" height="28" rx="6" fill="#dbe7f6" stroke="#2b5d8c" stroke-width="1.6"/>
+<rect x="404" y="1033" width="425" height="8" fill="#dbe7f6"/>
+<text x="616" y="1032" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="13.5" font-weight="bold" fill="#1f2328" text-anchor="middle" xml:space="preserve">CastOperator «interface»</text>
+<text x="414" y="1059" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// CastExpr.h</text>
+<text x="414" y="1076" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ isSupportedFromType() / isSupportedToType()    :35-39</text>
+<text x="414" y="1093" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ castTo()    :48-53</text>
+<text x="414" y="1110" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">+ castFrom()    :73-78</text>
+<text x="414" y="1127" font-family="Consolas,'JetBrains Mono',Menlo,'DejaVu Sans Mono',monospace" font-size="12" fill="#1f2328" text-anchor="start" xml:space="preserve">// 错误经 context.setError 上报    :41-42</text>
+</g>
+<g id="e0" class="edge inh" data-src="Expr «abstract»" data-dst="SpecialForm «abstract»">
+<polygon points="279.0,560.0 271.0,573.0 287.0,573.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="573.0" x2="279.0" y2="600.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="600.0" x2="279.0" y2="600.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="600.0" x2="279.0" y2="624.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e1" class="edge inh" data-src="SpecialForm «abstract»" data-dst="FieldReference">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="238.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="238.5" y1="734.0" x2="238.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e2" class="edge inh" data-src="SpecialForm «abstract»" data-dst="ConstantExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="594.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="594.5" y1="734.0" x2="594.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e3" class="edge inh" data-src="SpecialForm «abstract»" data-dst="CastExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="980.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="980.0" y1="734.0" x2="980.0" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e4" class="edge inh" data-src="SpecialForm «abstract»" data-dst="ConjunctExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="1383.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1383.5" y1="734.0" x2="1383.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e5" class="edge inh" data-src="SpecialForm «abstract»" data-dst="SwitchExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="1762.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="1762.5" y1="734.0" x2="1762.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e6" class="edge inh" data-src="SpecialForm «abstract»" data-dst="CoalesceExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="2108.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2108.5" y1="734.0" x2="2108.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e7" class="edge inh" data-src="SpecialForm «abstract»" data-dst="TryExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="2440.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2440.5" y1="734.0" x2="2440.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e8" class="edge inh" data-src="SpecialForm «abstract»" data-dst="LambdaExpr">
+<polygon points="279.0,694.0 271.0,707.0 287.0,707.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="279.0" y1="707.0" x2="279.0" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="279.0" y1="734.0" x2="2810.5" y2="734.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="2810.5" y1="734.0" x2="2810.5" y2="758.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e9" class="edge comp" data-src="ExprSet" data-dst="Expr «abstract»" data-label="exprs_ 1..*">
+<polygon points="275.0,324.0 269.0,334.0 275.0,344.0 281.0,334.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="275.0" y1="344.0" x2="275.0" y2="364.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="275.0" y1="364.0" x2="279.0" y2="364.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="279.0" y1="364.0" x2="279.0" y2="388.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="279.0,388.0 274.1,377.0 283.9,377.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="283" y="346" width="82" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="287" y="359" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">exprs_ 1..*</text>
+</g>
+<g id="e10" class="edge dep" data-src="Expr «abstract»" data-dst="EvalCtx" data-label="eval(rows, ctx, ...) 使用">
+<polyline points="488.0,445.3 497.0,445.3 497.0,238.0 506.0,238.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="506.0,238.0 495.0,242.9 495.0,233.1" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="504" y="333" width="173" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="508" y="346" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">eval(rows, ctx, ...) 使用</text>
+</g>
+<g id="e11" class="edge dep" data-src="Expr «abstract»" data-dst="PeeledEncoding" data-label="peelEncodings()">
+<polyline points="195.4,388.0 195.4,330.5 1169.5,330.5 1169.5,273.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1169.5,273.0 1174.5,284.0 1164.5,284.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="628" y="332" width="109" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="632" y="346" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">peelEncodings()</text>
+</g>
+<g id="e12" class="edge inh" data-src="VectorFunction «abstract»" data-dst="SimpleFunctionAdapter&lt;FUNC&gt;">
+<polygon points="3324.5,290.0 3316.5,303.0 3332.5,303.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3324.5" y1="303.0" x2="3324.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3324.5" y1="364.0" x2="3324.5" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3324.5" y1="364.0" x2="3324.5" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e13" class="edge comp" data-src="SpecialFormRegistry" data-dst="FunctionCallToSpecialForm «interface»" data-label="registry_ 1..*">
+<polygon points="3735.5,273.0 3729.5,283.0 3735.5,293.0 3741.5,283.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3735.5" y1="293.0" x2="3735.5" y2="364.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3735.5" y1="364.0" x2="3735.5" y2="364.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3735.5" y1="364.0" x2="3735.5" y2="388.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3735.5,388.0 3730.6,377.0 3740.4,377.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3742" y="346" width="102" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3746" y="359" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">registry_ 1..*</text>
+</g>
+<g id="e14" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="CastCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="3311.0" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3311.0" y1="549.0" x2="3311.0" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e15" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="TryCastCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="3719.0" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3719.0" y1="549.0" x2="3719.0" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e16" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="ConjunctCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="4137.0" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4137.0" y1="549.0" x2="4137.0" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e17" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="SwitchCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="4544.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4544.5" y1="549.0" x2="4544.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e18" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="CoalesceCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="4944.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4944.5" y1="549.0" x2="4944.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e19" class="edge inh" data-src="FunctionCallToSpecialForm «interface»" data-dst="TryCallToSpecialForm">
+<polygon points="3735.5,492.0 3727.5,505.0 3743.5,505.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3735.5" y1="505.0" x2="3735.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3735.5" y1="549.0" x2="5333.5" y2="549.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="5333.5" y1="549.0" x2="5333.5" y2="573.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e20" class="edge inh" data-src="SimpleFunctionAdapterFactory «interface»" data-dst="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<polygon points="4150.0,239.0 4142.0,252.0 4158.0,252.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="4150.0" y1="252.0" x2="4150.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4150.0" y1="364.0" x2="4150.0" y2="364.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="4150.0" y1="364.0" x2="4150.0" y2="388.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e21" class="edge comp" data-src="FunctionSignature" data-dst="TypeSignature" data-label="returnType_ / argumentTypes_">
+<polygon points="3328.0,932.0 3322.0,942.0 3328.0,952.0 3334.0,942.0" fill="#9a3412" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3328.0" y1="952.0" x2="3328.0" y2="972.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3328.0" y1="972.0" x2="3269.5" y2="972.0" stroke="#9a3412" stroke-width="1.6"/>
+<line x1="3269.5" y1="972.0" x2="3269.5" y2="996.0" stroke="#9a3412" stroke-width="1.6"/>
+<polygon points="3269.5,996.0 3264.6,985.0 3274.4,985.0" fill="#ffffff" stroke="#9a3412" stroke-width="1.6"/>
+<rect x="3305" y="954" width="196" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3309" y="967" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#9a3412" text-anchor="start" xml:space="preserve">returnType_ / argumentTypes_</text>
+</g>
+<g id="e22" class="edge inh" data-src="SignatureBinderBase" data-dst="SignatureBinder">
+<polygon points="3785.2,932.0 3777.2,945.0 3793.2,945.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3785.2" y1="945.0" x2="3785.2" y2="972.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3785.2" y1="972.0" x2="3603.5" y2="972.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3603.5" y1="972.0" x2="3603.5" y2="996.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e23" class="edge inh" data-src="SignatureBinderBase" data-dst="ReverseSignatureBinder">
+<polygon points="3785.2,932.0 3777.2,945.0 3793.2,945.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="3785.2" y1="945.0" x2="3785.2" y2="972.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3785.2" y1="972.0" x2="3967.0" y2="972.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="3967.0" y1="972.0" x2="3967.0" y2="996.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e24" class="edge inh" data-src="CastHooks «abstract»" data-dst="PrestoCastHooks">
+<polygon points="224.0,1168.0 216.0,1181.0 232.0,1181.0" fill="#ffffff" stroke="#2b5d8c" stroke-width="1.8"/>
+<line x1="224.0" y1="1181.0" x2="224.0" y2="1208.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="224.0" y1="1208.0" x2="253.5" y2="1208.0" stroke="#2b5d8c" stroke-width="1.6"/>
+<line x1="253.5" y1="1208.0" x2="253.5" y2="1232.0" stroke="#2b5d8c" stroke-width="1.6"/>
+</g>
+<g id="e25" class="edge assoc" data-src="Expr «abstract»" data-dst="VectorFunction «abstract»" data-label="vectorFunction_ → apply()">
+<polyline points="488.0,502.7 1805.5,502.7 1805.5,198.0 3123.0,198.0" fill="none" stroke="#1f7a4d" stroke-width="1.6"/>
+<polygon points="3123.0,198.0 3112.0,202.9 3112.0,193.1" fill="#ffffff" stroke="#1f7a4d" stroke-width="1.6"/>
+<rect x="1059" y="483" width="176" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1063" y="496" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#1f7a4d" text-anchor="start" xml:space="preserve">vectorFunction_ → apply()</text>
+</g>
+<g id="e26" class="edge dep" data-src="CastCallToSpecialForm" data-dst="CastExpr" data-label="constructSpecialForm 创建">
+<polyline points="3311.0,677.0 3311.0,717.5 900.8,717.5 900.8,758.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="900.8,758.0 895.8,747.0 905.8,747.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2863" y="720" width="173" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2867" y="732" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">constructSpecialForm 创建</text>
+</g>
+<g id="e27" class="edge dep" data-src="ConjunctCallToSpecialForm" data-dst="ConjunctExpr" data-label="constructSpecialForm 创建">
+<polyline points="4137.0,660.0 4137.0,709.0 1311.7,709.0 1311.7,758.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="1311.7,758.0 1306.8,747.0 1316.7,747.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="2638" y="689" width="173" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="2642" y="702" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">constructSpecialForm 创建</text>
+</g>
+<g id="e28" class="edge dep" data-src="ExprSet" data-dst="SpecialFormRegistry" data-label="编译期 getSpecialForm(name)">
+<polyline points="275.0,152.0 275.0,140.0 3735.5,140.0 3735.5,152.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3735.5,152.0 3730.6,141.0 3740.4,141.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="1913" y="120" width="185" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="1917" y="133" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">编译期 getSpecialForm(name)</text>
+</g>
+<g id="e29" class="edge dep" data-src="VectorFunction «abstract»" data-dst="SignatureBinder" data-label="注册表逐签名 tryBind">
+<polyline points="3123.0,244.0 3065.0,244.0 3065.0,1158.0 3549.7,1158.0 3549.7,1100.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3549.7,1100.0 3554.6,1111.0 3544.7,1111.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3072" y="509" width="134" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3076" y="522" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">注册表逐签名 tryBind</text>
+</g>
+<g id="e30" class="edge dep" data-src="SimpleFunctionRegistry" data-dst="SignatureBinder" data-label="resolveFunction tryBind">
+<polyline points="4769.0,238.0 5564.0,238.0 5564.0,1158.0 3657.3,1158.0 3657.3,1100.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3657.3,1100.0 3662.3,1111.0 3652.4,1111.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="4529" y="1138" width="163" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="4533" y="1151" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">resolveFunction tryBind</text>
+</g>
+<g id="e31" class="edge dep" data-src="CastExpr" data-dst="CastHooks «abstract»" data-label="hooks_ 持有">
+<polyline points="980.0,879.0 980.0,946.0 224.0,946.0 224.0,1013.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="224.0,1013.0 219.1,1002.0 228.9,1002.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="562" y="926" width="79" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="566" y="939" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">hooks_ 持有</text>
+</g>
+<g id="e32" class="edge dep" data-src="CastExpr" data-dst="CastOperator «interface»" data-label="getCastOperator()">
+<polyline points="782.0,818.5 805.5,818.5 805.5,1073.5 829.0,1073.5" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="829.0,1073.5 818.0,1078.5 818.0,1068.5" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="812" y="886" width="122" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="816" y="899" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">getCastOperator()</text>
+</g>
+<g id="e33" class="edge dep" data-src="SignatureBinderBase" data-dst="FunctionSignature" data-label="signature_ 引用">
+<polyline points="3785.2,932.0 3785.2,934.0 3328.0,934.0 3328.0,932.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3328.0,932.0 3332.9,943.0 3323.1,943.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3504" y="936" width="106" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3508" y="949" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">signature_ 引用</text>
+</g>
+<g id="e34" class="edge dep" data-src="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;" data-dst="SimpleFunctionAdapter&lt;FUNC&gt;" data-label="createVectorFunction">
+<polyline points="4150.0,492.0 4150.0,500.0 3324.5,500.0 3324.5,509.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="3324.5,509.0 3319.6,498.0 3329.4,498.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3831" y="502" width="142" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3835" y="515" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">createVectorFunction</text>
+</g>
+<g id="e35" class="edge dep" data-src="SimpleFunctionRegistry" data-dst="SimpleFunctionAdapterFactory «interface»" data-label="FunctionEntry::factory_ 创建">
+<polyline points="4575.0,324.0 4575.0,312.0 4084.4,312.0 4084.4,239.0" fill="none" stroke="#7a4fa3" stroke-width="1.6" stroke-dasharray="7 5"/>
+<polygon points="4084.4,239.0 4089.3,250.0 4079.5,250.0" fill="#ffffff" stroke="#7a4fa3" stroke-width="1.6"/>
+<rect x="3884" y="281" width="193" height="18" fill="#ffffff" fill-opacity="0.88"/>
+<text x="3888" y="294" font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif" font-size="12" fill="#7a4fa3" text-anchor="start" xml:space="preserve">FunctionEntry::factory_ 创建</text>
+</g>
+</svg>
+</div></div></div>
+    <div id="detail"><div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系；点击关系可在图中高亮对应的连线。按住空格键拖拽可在文字上平移画布。</div></div>
+    <button id="sideToggle" title="显示/隐藏右侧描述（快捷键 d）" aria-label="显示或隐藏右侧描述">隐藏描述</button>
+  </section>
+  <section id="desc">
+    <div class="tabs">
+      <button data-tab="overview" class="on">概览</button>
+      <button data-tab="classes">类清单</button>
+      <button data-tab="edges">关系表</button>
+    </div>
+    <section id="tab-overview" class="tabpane">
+<h2>概览</h2>
+<table class="meta"><tbody><tr><th>类图标题</th><td>第5章 表达式编译与求值 类图</td></tr><tr><th>源码锚点</th><td>源码锚点：repos/velox  velox/expression/（基线分支 gluten-20260829）</td></tr><tr><th>规模</th><td>4 个面板，34 个类/接口/结构/枚举，0 个说明便签，36 条关系</td></tr><tr><th>画布</th><td>5590 × 1423 像素（需放大查看）</td></tr></tbody></table>
+<h3>图例</h3><ul class="legend"><li><span class="sw sw-inh"></span>继承：空心三角在父类一端</li><li><span class="sw sw-comp"></span>组合/持有：实心菱形在整体一端</li><li><span class="sw sw-assoc"></span>关联：实线箭头</li><li><span class="sw sw-dep"></span>依赖/创建：虚线箭头</li><li><span class="sw sw-note"></span>说明便签</li></ul>
+<p class="tip">阅读提示：同一个父节点的各个子类共用一段竖直干线和一条总线；一个源节点连向同一排的多个目标时也画成“共用干线 + 总线 + 各自下垂”，每条分支的终点即为它所指向的目标。</p>
+<h3>面板</h3>
+<div class="panel"><h4>A. Expr 层次与求值驱动（Expr.h / Expr.cpp / EvalCtx.h / PeeledEncoding.h）</h4><p class="chips">
+<a class="chip" href="#c-n10" data-node="ExprSet">ExprSet</a>
+<a class="chip" href="#c-n11" data-node="EvalCtx">EvalCtx</a>
+<a class="chip" href="#c-n12" data-node="PeeledEncoding">PeeledEncoding</a>
+<a class="chip" href="#c-n0" data-node="Expr «abstract»">Expr</a>
+<a class="chip" href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm</a>
+<a class="chip" href="#c-n2" data-node="FieldReference">FieldReference</a>
+<a class="chip" href="#c-n3" data-node="ConstantExpr">ConstantExpr</a>
+<a class="chip" href="#c-n4" data-node="CastExpr">CastExpr</a>
+<a class="chip" href="#c-n5" data-node="ConjunctExpr">ConjunctExpr</a>
+<a class="chip" href="#c-n6" data-node="SwitchExpr">SwitchExpr</a>
+<a class="chip" href="#c-n7" data-node="CoalesceExpr">CoalesceExpr</a>
+<a class="chip" href="#c-n8" data-node="TryExpr">TryExpr</a>
+<a class="chip" href="#c-n9" data-node="LambdaExpr">LambdaExpr</a>
+</p></div>
+<div class="panel"><h4>B. cast 钩子（CastHooks.h / PrestoCastHooks.h / CastExpr.h）</h4><p class="chips">
+<a class="chip" href="#c-n31" data-node="CastHooks «abstract»">CastHooks</a>
+<a class="chip" href="#c-n33" data-node="CastOperator «interface»">CastOperator</a>
+<a class="chip" href="#c-n32" data-node="PrestoCastHooks">PrestoCastHooks</a>
+</p></div>
+<div class="panel"><h4>C. VectorFunction、特殊形式注册与简单函数适配（VectorFunction.h / SpecialFormRegistry.h / SimpleFunctionAdapter.h）</h4><p class="chips">
+<a class="chip" href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction</a>
+<a class="chip" href="#c-n15" data-node="SpecialFormRegistry">SpecialFormRegistry</a>
+<a class="chip" href="#c-n23" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory</a>
+<a class="chip" href="#c-n25" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a>
+<a class="chip" href="#c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a>
+<a class="chip" href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm</a>
+<a class="chip" href="#c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a>
+<a class="chip" href="#c-n17" data-node="CastCallToSpecialForm">CastCallToSpecialForm</a>
+<a class="chip" href="#c-n18" data-node="TryCastCallToSpecialForm">TryCastCallToSpecialForm</a>
+<a class="chip" href="#c-n19" data-node="ConjunctCallToSpecialForm">ConjunctCallToSpecialForm</a>
+<a class="chip" href="#c-n20" data-node="SwitchCallToSpecialForm">SwitchCallToSpecialForm</a>
+<a class="chip" href="#c-n21" data-node="CoalesceCallToSpecialForm">CoalesceCallToSpecialForm</a>
+<a class="chip" href="#c-n22" data-node="TryCallToSpecialForm">TryCallToSpecialForm</a>
+</p></div>
+<div class="panel"><h4>D. 签名与绑定（FunctionSignature.h / SignatureBinder.h）</h4><p class="chips">
+<a class="chip" href="#c-n26" data-node="FunctionSignature">FunctionSignature</a>
+<a class="chip" href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a>
+<a class="chip" href="#c-n27" data-node="TypeSignature">TypeSignature</a>
+<a class="chip" href="#c-n29" data-node="SignatureBinder">SignatureBinder</a>
+<a class="chip" href="#c-n30" data-node="ReverseSignatureBinder">ReverseSignatureBinder</a>
+</p></div>
+</section>
+<section id="tab-classes" class="tabpane"><h2>类清单</h2><p class="count">34 项，按面板与图中位置排序。</p>
+<h3 class="group">A. Expr 层次与求值驱动（Expr.h / Expr.cpp / EvalCtx.h / PeeledEncoding.h）</h3>
+<article class="cls" id="c-n10" data-node="ExprSet">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ExprSet</h4>
+<pre>// Expr.h / Expr.cpp
+- exprs_ : vector&lt;ExprPtr&gt;    :790
+- toReset_   - memoizingExprs_    :800-803
++ ExprSet(typedExprs, execCtx, enableConstantFolding)
+    :713-716
++ eval(begin, end, initialize, rows, ctx, result)
+    :729-735
+// 构造 → compileExpressions()    Expr.cpp:1764</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e9">持有 <a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a> <span class="lbl">“exprs_ 1..*”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e28">依赖/创建 <a href="#c-n15" data-node="SpecialFormRegistry">SpecialFormRegistry</a> <span class="lbl">“编译期 getSpecialForm(name)”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n11" data-node="EvalCtx">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>EvalCtx</h4>
+<pre>// EvalCtx.h / EvalCtx.cpp
+- row_   - peeledFields_    :569-574
+- errors_   - throwOnError_    :598  :584
+- isFinalSelection_   - finalSelection_    :589-593
++ getField()  ensureFieldLoaded()    EvalCtx.cpp:280
+    :294
++ moveOrCopyResult()    :459
++ setError(s)()  applyToSelectedNoThrow()    :269  :282</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e10">被依赖/创建于 <a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a> <span class="lbl">“eval(rows, ctx, ...) 使用”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n12" data-node="PeeledEncoding">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>PeeledEncoding</h4>
+<pre>// PeeledEncoding.h
++ peel(vectors, rows, ...) → peel | nullptr    :118-130
++ isPeelable()  CONST / DICT / SEQ    :133-142
++ translateToInnerRows()    :150-152
++ wrap()  重新包装结果    :157</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e11">被依赖/创建于 <a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a> <span class="lbl">“peelEncodings()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n0" data-node="Expr «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>Expr</h4>
+<pre>// Expr.h
+# type_  inputs_  name_    :581-583
+# vectorFunction_  vectorFunctionMetadata_    :584-585
+# specialForm_  supportsFlatNoNullsFastPath_
+    :586-587
++ eval(rows, ctx, result, parentExprSet)    :174
++ evalSpecialForm()  VELOX_NYI    :214
++ computeMetadata()    :239</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">子类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e9">被持有于 <a href="#c-n10" data-node="ExprSet">ExprSet</a> <span class="lbl">“exprs_ 1..*”</span></dd>
+<dt>关联</dt>
+<dd data-edge="e25">关联到 <a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a> <span class="lbl">“vectorFunction_ → apply()”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e10">依赖/创建 <a href="#c-n11" data-node="EvalCtx">EvalCtx</a> <span class="lbl">“eval(rows, ctx, ...) 使用”</span></dd>
+<dd data-edge="e11">依赖/创建 <a href="#c-n12" data-node="PeeledEncoding">PeeledEncoding</a> <span class="lbl">“peelEncodings()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n1" data-node="SpecialForm «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 A</span></header>
+<h4>SpecialForm</h4>
+<pre>// SpecialForm.h    specialForm = true    :30-36
++ computePropagatesNulls()  NYI    :40-42</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e0">父类 <a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></dd>
+<dd data-edge="e1">子类 <a href="#c-n2" data-node="FieldReference">FieldReference</a></dd>
+<dd data-edge="e2">子类 <a href="#c-n3" data-node="ConstantExpr">ConstantExpr</a></dd>
+<dd data-edge="e3">子类 <a href="#c-n4" data-node="CastExpr">CastExpr</a></dd>
+<dd data-edge="e4">子类 <a href="#c-n5" data-node="ConjunctExpr">ConjunctExpr</a></dd>
+<dd data-edge="e5">子类 <a href="#c-n6" data-node="SwitchExpr">SwitchExpr</a></dd>
+<dd data-edge="e6">子类 <a href="#c-n7" data-node="CoalesceExpr">CoalesceExpr</a></dd>
+<dd data-edge="e7">子类 <a href="#c-n8" data-node="TryExpr">TryExpr</a></dd>
+<dd data-edge="e8">子类 <a href="#c-n9" data-node="LambdaExpr">LambdaExpr</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n2" data-node="FieldReference">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>FieldReference</h4>
+<pre>// FieldReference.h
+- field_ : string   - index_ = -1    :89-90
++ evalSpecialForm()    :67
++ index(ctx)  首次按名查列    :57</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e1">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n3" data-node="ConstantExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ConstantExpr</h4>
+<pre>// ConstantExpr.h
+- sharedConstantValue_ : VectorPtr    :66
++ evalSpecialForm()    :38
+// 须为 CONSTANT 编码  自持副本    :31-35</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e2">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n4" data-node="CastExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>CastExpr</h4>
+<pre>// CastExpr.h / CastExpr.cpp
+- nullOnFailure_   - hooks_ : CastHooks    :319-320
++ evalSpecialForm()    :101
+- applyPeeled()  按类型分派    CastExpr.cpp:694
+- castOperators_ : 自定义类型    :317</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e3">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">被依赖/创建于 <a href="#c-n17" data-node="CastCallToSpecialForm">CastCallToSpecialForm</a> <span class="lbl">“constructSpecialForm 创建”</span></dd>
+<dd data-edge="e31">依赖/创建 <a href="#c-n31" data-node="CastHooks «abstract»">CastHooks «abstract»</a> <span class="lbl">“hooks_ 持有”</span></dd>
+<dd data-edge="e32">依赖/创建 <a href="#c-n33" data-node="CastOperator «interface»">CastOperator «interface»</a> <span class="lbl">“getCastOperator()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n5" data-node="ConjunctExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>ConjunctExpr</h4>
+<pre>// ConjunctExpr.h
+- isAnd_  selectivity_  inputOrder_    :99-107
++ evalSpecialForm()  短路求值    :57
+// propagatesNulls_ = false    :82-84</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e4">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e27">被依赖/创建于 <a href="#c-n19" data-node="ConjunctCallToSpecialForm">ConjunctCallToSpecialForm</a> <span class="lbl">“constructSpecialForm 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n6" data-node="SwitchExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>SwitchExpr</h4>
+<pre>// SwitchExpr.h
+- numCases_  hasElseClause_    :68-69
++ evalSpecialForm()    :49
+// 输入 {cond1, result1, ..., else}    :42-43</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e5">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n7" data-node="CoalesceExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>CoalesceExpr</h4>
+<pre>// CoalesceExpr.h
++ evalSpecialForm()    :32
+// propagatesNulls_ = false    :38-40</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e6">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n8" data-node="TryExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>TryExpr</h4>
+<pre>// TryExpr.h
++ evalSpecialForm()    :36
++ nullOutErrors()  错误行置 NULL    :46-49</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e7">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n9" data-node="LambdaExpr">
+<header><span class="tag">类</span><span class="where">面板 A</span></header>
+<h4>LambdaExpr</h4>
+<pre>// LambdaExpr.h / LambdaExpr.cpp
+- signature_  body_  capture_    :68-81
++ evalSpecialForm()    :47
+// 产出 FunctionVector    LambdaExpr.cpp:255-265</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e8">父类 <a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></dd>
+</dl>
+</article>
+<h3 class="group">B. cast 钩子（CastHooks.h / PrestoCastHooks.h / CastExpr.h）</h3>
+<article class="cls" id="c-n31" data-node="CastHooks «abstract»">
+<header><span class="tag">抽象类 «abstract»</span><span class="where">面板 B</span></header>
+<h4>CastHooks</h4>
+<pre>// CastHooks.h
++ castStringToTimestamp() = 0    :35-36
++ castStringToDate() = 0    :45-46
++ removeWhiteSpaces() = 0    :57
++ timestampToStringOptions() = 0    :60
++ truncate() = 0    :63
++ getPolicy() = 0    :65</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e24">子类 <a href="#c-n32" data-node="PrestoCastHooks">PrestoCastHooks</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e31">被依赖/创建于 <a href="#c-n4" data-node="CastExpr">CastExpr</a> <span class="lbl">“hooks_ 持有”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n33" data-node="CastOperator «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 B</span></header>
+<h4>CastOperator</h4>
+<pre>// CastExpr.h
++ isSupportedFromType() / isSupportedToType()    :35-39
++ castTo()    :48-53
++ castFrom()    :73-78
+// 错误经 context.setError 上报    :41-42</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e32">被依赖/创建于 <a href="#c-n4" data-node="CastExpr">CastExpr</a> <span class="lbl">“getCastOperator()”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n32" data-node="PrestoCastHooks">
+<header><span class="tag">类</span><span class="where">面板 B</span></header>
+<h4>PrestoCastHooks</h4>
+<pre>// PrestoCastHooks.h / .cpp
+- legacyCast_ : bool    :65
+- options_ : TimestampToStringOptions    :66-67
++ truncate() = false    :58-60
++ getPolicy()  Legacy | Presto    .cpp:141-144</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e24">父类 <a href="#c-n31" data-node="CastHooks «abstract»">CastHooks «abstract»</a></dd>
+</dl>
+</article>
+<h3 class="group">C. VectorFunction、特殊形式注册与简单函数适配（VectorFunction.h / SpecialFormRegistry.h / SimpleFunctionAdapter.h）</h3>
+<article class="cls" id="c-n13" data-node="VectorFunction «abstract»">
+<header><span class="tag">接口 «abstract»</span><span class="where">面板 C</span></header>
+<h4>VectorFunction</h4>
+<pre>// VectorFunction.h / VectorFunction.cpp
++ apply(rows, args, type, ctx, result) = 0    :79-84
++ supportsFlatNoNullsFastPath()    :90-92
++ getCanonicalName()    :121-123
+// 注册表 vectorFunctionFactories()
+    VectorFunction.cpp:60-63</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">子类 <a href="#c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></dd>
+<dt>关联</dt>
+<dd data-edge="e25">被关联于 <a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a> <span class="lbl">“vectorFunction_ → apply()”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e29">依赖/创建 <a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a> <span class="lbl">“注册表逐签名 tryBind”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n15" data-node="SpecialFormRegistry">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SpecialFormRegistry</h4>
+<pre>// SpecialFormRegistry.h / .cpp
+- registry_ : Synchronized&lt;RegistryType&gt;    :47
++ registerFunctionCallToSpecialForm()    :30-32
++ getSpecialForm(name)    :41-42
+// 进程单例  键经 sanitizeName    .cpp:23-36</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e13">持有 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a> <span class="lbl">“registry_ 1..*”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e28">被依赖/创建于 <a href="#c-n10" data-node="ExprSet">ExprSet</a> <span class="lbl">“编译期 getSpecialForm(name)”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n23" data-node="SimpleFunctionAdapterFactory «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapterFactory</h4>
+<pre>// VectorFunction.h
++ createVectorFunction(inputTypes, constants, config)
+    = 0    :166-169</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">子类 <a href="#c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e35">被依赖/创建于 <a href="#c-n25" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“FunctionEntry::factory_ 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n25" data-node="SimpleFunctionRegistry">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionRegistry</h4>
+<pre>// SimpleFunctionRegistry.h / .cpp
+- registeredFunctions_ : Synchronized&lt;FunctionMap&gt;
+    :175
++ registerFunction&lt;UDF&gt;(aliases, constraints,
+    overwrite)    :72-92
++ resolveFunction(name, argTypes)    :153-155
+// 同签名覆盖  要求 null / deterministic 一致
+    .cpp:46-62</pre>
+<dl class="rel">
+<dt>依赖/创建</dt>
+<dd data-edge="e30">依赖/创建 <a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a> <span class="lbl">“resolveFunction tryBind”</span></dd>
+<dd data-edge="e35">依赖/创建 <a href="#c-n23" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a> <span class="lbl">“FunctionEntry::factory_ 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapter&lt;FUNC&gt;</h4>
+<pre>// SimpleFunctionAdapter.h
+- fn_ : unique_ptr&lt;FUNC&gt;    :80
++ apply()    :308-313
++ supportsFlatNoNullsFastPath()    :439
+// 构造时调用 UDF initialize()    :250-257</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e12">父类 <a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e34">被依赖/创建于 <a href="#c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a> <span class="lbl">“createVectorFunction”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n16" data-node="FunctionCallToSpecialForm «interface»">
+<header><span class="tag">接口 «interface»</span><span class="where">面板 C</span></header>
+<h4>FunctionCallToSpecialForm</h4>
+<pre>// FunctionCallToSpecialForm.h
++ resolveType(argTypes) = 0    :31
++ constructSpecialForm(type, children, ...) = 0
+    :35-39</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">子类 <a href="#c-n17" data-node="CastCallToSpecialForm">CastCallToSpecialForm</a></dd>
+<dd data-edge="e15">子类 <a href="#c-n18" data-node="TryCastCallToSpecialForm">TryCastCallToSpecialForm</a></dd>
+<dd data-edge="e16">子类 <a href="#c-n19" data-node="ConjunctCallToSpecialForm">ConjunctCallToSpecialForm</a></dd>
+<dd data-edge="e17">子类 <a href="#c-n20" data-node="SwitchCallToSpecialForm">SwitchCallToSpecialForm</a></dd>
+<dd data-edge="e18">子类 <a href="#c-n21" data-node="CoalesceCallToSpecialForm">CoalesceCallToSpecialForm</a></dd>
+<dd data-edge="e19">子类 <a href="#c-n22" data-node="TryCallToSpecialForm">TryCallToSpecialForm</a></dd>
+<dt>组合/持有</dt>
+<dd data-edge="e13">被持有于 <a href="#c-n15" data-node="SpecialFormRegistry">SpecialFormRegistry</a> <span class="lbl">“registry_ 1..*”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</h4>
+<pre>// SimpleFunctionAdapter.h
++ createVectorFunction() → new SimpleFunctionAdapter
+    :970-976
+# is_default_null_behavior    :967-968</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e20">父类 <a href="#c-n23" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e34">依赖/创建 <a href="#c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a> <span class="lbl">“createVectorFunction”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n17" data-node="CastCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>CastCallToSpecialForm</h4>
+<pre>// CastExpr.h / CastExpr.cpp
++ resolveType() → VELOX_FAIL    :327
++ constructSpecialForm() → CastExpr    :329-333
+// 注入 PrestoCastHooks    CastExpr.cpp:1076-1081</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e14">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e26">依赖/创建 <a href="#c-n4" data-node="CastExpr">CastExpr</a> <span class="lbl">“constructSpecialForm 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n18" data-node="TryCastCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>TryCastCallToSpecialForm</h4>
+<pre>// CastExpr.h
++ resolveType() → VELOX_FAIL    :338
++ constructSpecialForm() → CastExpr(nullOnFailure)
+    :340-344</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e15">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n19" data-node="ConjunctCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>ConjunctCallToSpecialForm</h4>
+<pre>// ConjunctExpr.h
+- isAnd_    :126
++ constructSpecialForm() → ConjunctExpr    :119-123</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e16">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e27">依赖/创建 <a href="#c-n5" data-node="ConjunctExpr">ConjunctExpr</a> <span class="lbl">“constructSpecialForm 创建”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n20" data-node="SwitchCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>SwitchCallToSpecialForm</h4>
+<pre>// SwitchExpr.h
++ constructSpecialForm() → SwitchExpr    :79-83</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e17">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n21" data-node="CoalesceCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>CoalesceCallToSpecialForm</h4>
+<pre>// CoalesceExpr.h
++ constructSpecialForm() → CoalesceExpr    :51-55</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e18">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+</dl>
+</article>
+<article class="cls" id="c-n22" data-node="TryCallToSpecialForm">
+<header><span class="tag">类</span><span class="where">面板 C</span></header>
+<h4>TryCallToSpecialForm</h4>
+<pre>// TryExpr.h
++ constructSpecialForm() → TryExpr    :63-67</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e19">父类 <a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></dd>
+</dl>
+</article>
+<h3 class="group">D. 签名与绑定（FunctionSignature.h / SignatureBinder.h）</h3>
+<article class="cls" id="c-n26" data-node="FunctionSignature">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>FunctionSignature</h4>
+<pre>// FunctionSignature.h
+- variables_ : map&lt;string, SignatureVariable&gt;    :191
+- returnType_ : TypeSignature    :192
+- argumentTypes_   - constantArguments_    :193-194
+- variableArity_    :195</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e21">持有 <a href="#c-n27" data-node="TypeSignature">TypeSignature</a> <span class="lbl">“returnType_ / argumentTypes_”</span></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e33">被依赖/创建于 <a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a> <span class="lbl">“signature_ 引用”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n28" data-node="SignatureBinderBase">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>SignatureBinderBase</h4>
+<pre>// SignatureBinder.h
+# signature_ : FunctionSignature&amp;    :41
+# typeVariablesBindings_    :44
+# integerVariablesBindings_    :47
+# tryBind(typeSig, actualType)    :31-33</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e22">子类 <a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a></dd>
+<dd data-edge="e23">子类 <a href="#c-n30" data-node="ReverseSignatureBinder">ReverseSignatureBinder</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e33">依赖/创建 <a href="#c-n26" data-node="FunctionSignature">FunctionSignature</a> <span class="lbl">“signature_ 引用”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n27" data-node="TypeSignature">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>TypeSignature</h4>
+<pre>// TypeSignature.h
+- baseName_   - parameters_    :64-65
+- rowFieldName_    :69
++ toString()    :56</pre>
+<dl class="rel">
+<dt>组合/持有</dt>
+<dd data-edge="e21">被持有于 <a href="#c-n26" data-node="FunctionSignature">FunctionSignature</a> <span class="lbl">“returnType_ / argumentTypes_”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n29" data-node="SignatureBinder">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>SignatureBinder</h4>
+<pre>// SignatureBinder.h / .cpp
+- actualTypes_ : vector&lt;TypePtr&gt;&amp;    :113
++ tryBind()    :77
++ tryResolveReturnType()    :80-82</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e22">父类 <a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a></dd>
+<dt>依赖/创建</dt>
+<dd data-edge="e29">被依赖/创建于 <a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a> <span class="lbl">“注册表逐签名 tryBind”</span></dd>
+<dd data-edge="e30">被依赖/创建于 <a href="#c-n25" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a> <span class="lbl">“resolveFunction tryBind”</span></dd>
+</dl>
+</article>
+<article class="cls" id="c-n30" data-node="ReverseSignatureBinder">
+<header><span class="tag">类</span><span class="where">面板 D</span></header>
+<h4>ReverseSignatureBinder</h4>
+<pre>// ReverseSignatureBinder.h
+- returnType_   - tryBindSucceeded_    :57-60
++ tryBind()    :37
++ bindings()  未定变量 → nullptr    :42-46</pre>
+<dl class="rel">
+<dt>继承</dt>
+<dd data-edge="e23">父类 <a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a></dd>
+</dl>
+</article>
+</section>
+<section id="tab-edges" class="tabpane"><h2>关系表</h2><p class="count">36 条，按图中绘制顺序列出。点击一行可在图中高亮该连线。</p>
+<table class="edges"><thead><tr><th>#</th><th>类型</th><th>起点</th><th>终点</th><th>标签</th></tr></thead><tbody>
+<tr class="edge-row" data-edge="e0"><td>1</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e1"><td>2</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n2" data-node="FieldReference">FieldReference</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e2"><td>3</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n3" data-node="ConstantExpr">ConstantExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e3"><td>4</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n4" data-node="CastExpr">CastExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e4"><td>5</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n5" data-node="ConjunctExpr">ConjunctExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e5"><td>6</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n6" data-node="SwitchExpr">SwitchExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e6"><td>7</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n7" data-node="CoalesceExpr">CoalesceExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e7"><td>8</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n8" data-node="TryExpr">TryExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e8"><td>9</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n1" data-node="SpecialForm «abstract»">SpecialForm «abstract»</a></td><td><a href="#c-n9" data-node="LambdaExpr">LambdaExpr</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e9"><td>10</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n10" data-node="ExprSet">ExprSet</a></td><td><a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></td><td>exprs_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e10"><td>11</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></td><td><a href="#c-n11" data-node="EvalCtx">EvalCtx</a></td><td>eval(rows, ctx, ...) 使用</td></tr>
+<tr class="edge-row" data-edge="e11"><td>12</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></td><td><a href="#c-n12" data-node="PeeledEncoding">PeeledEncoding</a></td><td>peelEncodings()</td></tr>
+<tr class="edge-row" data-edge="e12"><td>13</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></td><td><a href="#c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e13"><td>14</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n15" data-node="SpecialFormRegistry">SpecialFormRegistry</a></td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td>registry_ 1..*</td></tr>
+<tr class="edge-row" data-edge="e14"><td>15</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n17" data-node="CastCallToSpecialForm">CastCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e15"><td>16</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n18" data-node="TryCastCallToSpecialForm">TryCastCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e16"><td>17</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n19" data-node="ConjunctCallToSpecialForm">ConjunctCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e17"><td>18</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n20" data-node="SwitchCallToSpecialForm">SwitchCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e18"><td>19</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n21" data-node="CoalesceCallToSpecialForm">CoalesceCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e19"><td>20</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n16" data-node="FunctionCallToSpecialForm «interface»">FunctionCallToSpecialForm «interface»</a></td><td><a href="#c-n22" data-node="TryCallToSpecialForm">TryCallToSpecialForm</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e20"><td>21</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n23" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></td><td><a href="#c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e21"><td>22</td><td><span class="kind kind-comp">组合/持有</span>（整体 → 部分）</td><td><a href="#c-n26" data-node="FunctionSignature">FunctionSignature</a></td><td><a href="#c-n27" data-node="TypeSignature">TypeSignature</a></td><td>returnType_ / argumentTypes_</td></tr>
+<tr class="edge-row" data-edge="e22"><td>23</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a></td><td><a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e23"><td>24</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a></td><td><a href="#c-n30" data-node="ReverseSignatureBinder">ReverseSignatureBinder</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e24"><td>25</td><td><span class="kind kind-inh">继承</span>（父 → 子）</td><td><a href="#c-n31" data-node="CastHooks «abstract»">CastHooks «abstract»</a></td><td><a href="#c-n32" data-node="PrestoCastHooks">PrestoCastHooks</a></td><td></td></tr>
+<tr class="edge-row" data-edge="e25"><td>26</td><td><span class="kind kind-assoc">关联</span></td><td><a href="#c-n0" data-node="Expr «abstract»">Expr «abstract»</a></td><td><a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></td><td>vectorFunction_ → apply()</td></tr>
+<tr class="edge-row" data-edge="e26"><td>27</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n17" data-node="CastCallToSpecialForm">CastCallToSpecialForm</a></td><td><a href="#c-n4" data-node="CastExpr">CastExpr</a></td><td>constructSpecialForm 创建</td></tr>
+<tr class="edge-row" data-edge="e27"><td>28</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n19" data-node="ConjunctCallToSpecialForm">ConjunctCallToSpecialForm</a></td><td><a href="#c-n5" data-node="ConjunctExpr">ConjunctExpr</a></td><td>constructSpecialForm 创建</td></tr>
+<tr class="edge-row" data-edge="e28"><td>29</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n10" data-node="ExprSet">ExprSet</a></td><td><a href="#c-n15" data-node="SpecialFormRegistry">SpecialFormRegistry</a></td><td>编译期 getSpecialForm(name)</td></tr>
+<tr class="edge-row" data-edge="e29"><td>30</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n13" data-node="VectorFunction «abstract»">VectorFunction «abstract»</a></td><td><a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a></td><td>注册表逐签名 tryBind</td></tr>
+<tr class="edge-row" data-edge="e30"><td>31</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n25" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td><a href="#c-n29" data-node="SignatureBinder">SignatureBinder</a></td><td>resolveFunction tryBind</td></tr>
+<tr class="edge-row" data-edge="e31"><td>32</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n4" data-node="CastExpr">CastExpr</a></td><td><a href="#c-n31" data-node="CastHooks «abstract»">CastHooks «abstract»</a></td><td>hooks_ 持有</td></tr>
+<tr class="edge-row" data-edge="e32"><td>33</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n4" data-node="CastExpr">CastExpr</a></td><td><a href="#c-n33" data-node="CastOperator «interface»">CastOperator «interface»</a></td><td>getCastOperator()</td></tr>
+<tr class="edge-row" data-edge="e33"><td>34</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n28" data-node="SignatureBinderBase">SignatureBinderBase</a></td><td><a href="#c-n26" data-node="FunctionSignature">FunctionSignature</a></td><td>signature_ 引用</td></tr>
+<tr class="edge-row" data-edge="e34"><td>35</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n24" data-node="SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;">SimpleFunctionAdapterFactoryImpl&lt;UDFHolder&gt;</a></td><td><a href="#c-n14" data-node="SimpleFunctionAdapter&lt;FUNC&gt;">SimpleFunctionAdapter&lt;FUNC&gt;</a></td><td>createVectorFunction</td></tr>
+<tr class="edge-row" data-edge="e35"><td>36</td><td><span class="kind kind-dep">依赖/创建</span></td><td><a href="#c-n25" data-node="SimpleFunctionRegistry">SimpleFunctionRegistry</a></td><td><a href="#c-n23" data-node="SimpleFunctionAdapterFactory «interface»">SimpleFunctionAdapterFactory «interface»</a></td><td>FunctionEntry::factory_ 创建</td></tr>
+</tbody></table></section>
+  </section>
+</div>
+<script id="model" type="application/json">{"W": 5590, "H": 1423, "panels": [{"name": "A", "letter": "A", "title": "A. Expr 层次与求值驱动（Expr.h / Expr.cpp / EvalCtx.h / PeeledEncoding.h）", "rect": [26, 92, 3013, 831]}, {"name": "D", "letter": "B", "title": "B. cast 钩子（CastHooks.h / PrestoCastHooks.h / CastExpr.h）", "rect": [26, 953, 847, 444]}, {"name": "B", "letter": "C", "title": "C. VectorFunction、特殊形式注册与简单函数适配（VectorFunction.h / SpecialFormRegistry.h / SimpleFunctionAdapter.h）", "rect": [3079, 92, 2471, 629]}, {"name": "C", "letter": "D", "title": "D. 签名与绑定（FunctionSignature.h / SignatureBinder.h）", "rect": [3079, 751, 1108, 393]}], "nodes": [{"id": "n0", "name": "Expr «abstract»", "title": "Expr", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["// Expr.h", "# type_  inputs_  name_    :581-583", "# vectorFunction_  vectorFunctionMetadata_    :584-585", "# specialForm_  supportsFlatNoNullsFastPath_", "    :586-587", "+ eval(rows, ctx, result, parentExprSet)    :174", "+ evalSpecialForm()  VELOX_NYI    :214", "+ computeMetadata()    :239"], "x": 70, "y": 388, "w": 418, "h": 172}, {"id": "n1", "name": "SpecialForm «abstract»", "title": "SpecialForm", "st": ["abstract"], "kind": "abstract", "panel": "A", "lines": ["// SpecialForm.h    specialForm = true    :30-36", "+ computePropagatesNulls()  NYI    :40-42"], "x": 92.0, "y": 624, "w": 374, "h": 70}, {"id": "n2", "name": "FieldReference", "title": "FieldReference", "st": [], "kind": "class", "panel": "A", "lines": ["// FieldReference.h", "- field_ : string   - index_ = -1    :89-90", "+ evalSpecialForm()    :67", "+ index(ctx)  首次按名查列    :57"], "x": 70, "y": 758, "w": 337, "h": 104}, {"id": "n3", "name": "ConstantExpr", "title": "ConstantExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// ConstantExpr.h", "- sharedConstantValue_ : VectorPtr    :66", "+ evalSpecialForm()    :38", "// 须为 CONSTANT 编码  自持副本    :31-35"], "x": 433, "y": 758, "w": 323, "h": 104}, {"id": "n4", "name": "CastExpr", "title": "CastExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// CastExpr.h / CastExpr.cpp", "- nullOnFailure_   - hooks_ : CastHooks    :319-320", "+ evalSpecialForm()    :101", "- applyPeeled()  按类型分派    CastExpr.cpp:694", "- castOperators_ : 自定义类型    :317"], "x": 782, "y": 758, "w": 396, "h": 121}, {"id": "n5", "name": "ConjunctExpr", "title": "ConjunctExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// ConjunctExpr.h", "- isAnd_  selectivity_  inputOrder_    :99-107", "+ evalSpecialForm()  短路求值    :57", "// propagatesNulls_ = false    :82-84"], "x": 1204, "y": 758, "w": 359, "h": 104}, {"id": "n6", "name": "SwitchExpr", "title": "SwitchExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// SwitchExpr.h", "- numCases_  hasElseClause_    :68-69", "+ evalSpecialForm()    :49", "// 输入 {cond1, result1, ..., else}    :42-43"], "x": 1589, "y": 758, "w": 347, "h": 104}, {"id": "n7", "name": "CoalesceExpr", "title": "CoalesceExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// CoalesceExpr.h", "+ evalSpecialForm()    :32", "// propagatesNulls_ = false    :38-40"], "x": 1962, "y": 758, "w": 293, "h": 87}, {"id": "n8", "name": "TryExpr", "title": "TryExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// TryExpr.h", "+ evalSpecialForm()    :36", "+ nullOutErrors()  错误行置 NULL    :46-49"], "x": 2281, "y": 758, "w": 319, "h": 87}, {"id": "n9", "name": "LambdaExpr", "title": "LambdaExpr", "st": [], "kind": "class", "panel": "A", "lines": ["// LambdaExpr.h / LambdaExpr.cpp", "- signature_  body_  capture_    :68-81", "+ evalSpecialForm()    :47", "// 产出 FunctionVector    LambdaExpr.cpp:255-265"], "x": 2626, "y": 758, "w": 369, "h": 104}, {"id": "n10", "name": "ExprSet", "title": "ExprSet", "st": [], "kind": "class", "panel": "A", "lines": ["// Expr.h / Expr.cpp", "- exprs_ : vector<ExprPtr>    :790", "- toReset_   - memoizingExprs_    :800-803", "+ ExprSet(typedExprs, execCtx, enableConstantFolding)", "    :713-716", "+ eval(begin, end, initialize, rows, ctx, result)", "    :729-735", "// 构造 → compileExpressions()    Expr.cpp:1764"], "x": 70, "y": 152, "w": 410, "h": 172}, {"id": "n11", "name": "EvalCtx", "title": "EvalCtx", "st": [], "kind": "class", "panel": "A", "lines": ["// EvalCtx.h / EvalCtx.cpp", "- row_   - peeledFields_    :569-574", "- errors_   - throwOnError_    :598  :584", "- isFinalSelection_   - finalSelection_    :589-593", "+ getField()  ensureFieldLoaded()    EvalCtx.cpp:280", "    :294", "+ moveOrCopyResult()    :459", "+ setError(s)()  applyToSelectedNoThrow()    :269  :282"], "x": 506, "y": 152, "w": 425, "h": 172}, {"id": "n12", "name": "PeeledEncoding", "title": "PeeledEncoding", "st": [], "kind": "class", "panel": "A", "lines": ["// PeeledEncoding.h", "+ peel(vectors, rows, ...) → peel | nullptr    :118-130", "+ isPeelable()  CONST / DICT / SEQ    :133-142", "+ translateToInnerRows()    :150-152", "+ wrap()  重新包装结果    :157"], "x": 957, "y": 152, "w": 425, "h": 121}, {"id": "n13", "name": "VectorFunction «abstract»", "title": "VectorFunction", "st": ["abstract"], "kind": "iface", "panel": "B", "lines": ["// VectorFunction.h / VectorFunction.cpp", "+ apply(rows, args, type, ctx, result) = 0    :79-84", "+ supportsFlatNoNullsFastPath()    :90-92", "+ getCanonicalName()    :121-123", "// 注册表 vectorFunctionFactories()", "    VectorFunction.cpp:60-63"], "x": 3123.0, "y": 152, "w": 403, "h": 138}, {"id": "n14", "name": "SimpleFunctionAdapter<FUNC>", "title": "SimpleFunctionAdapter<FUNC>", "st": [], "kind": "class", "panel": "B", "lines": ["// SimpleFunctionAdapter.h", "- fn_ : unique_ptr<FUNC>    :80", "+ apply()    :308-313", "+ supportsFlatNoNullsFastPath()    :439", "// 构造时调用 UDF initialize()    :250-257"], "x": 3166.0, "y": 388, "w": 317, "h": 121}, {"id": "n15", "name": "SpecialFormRegistry", "title": "SpecialFormRegistry", "st": [], "kind": "class", "panel": "B", "lines": ["// SpecialFormRegistry.h / .cpp", "- registry_ : Synchronized<RegistryType>    :47", "+ registerFunctionCallToSpecialForm()    :30-32", "+ getSpecialForm(name)    :41-42", "// 进程单例  键经 sanitizeName    .cpp:23-36"], "x": 3552.0, "y": 152, "w": 367, "h": 121}, {"id": "n16", "name": "FunctionCallToSpecialForm «interface»", "title": "FunctionCallToSpecialForm", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["// FunctionCallToSpecialForm.h", "+ resolveType(argTypes) = 0    :31", "+ constructSpecialForm(type, children, ...) = 0", "    :35-39"], "x": 3552.0, "y": 388, "w": 367, "h": 104}, {"id": "n17", "name": "CastCallToSpecialForm", "title": "CastCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// CastExpr.h / CastExpr.cpp", "+ resolveType() → VELOX_FAIL    :327", "+ constructSpecialForm() → CastExpr    :329-333", "// 注入 PrestoCastHooks    CastExpr.cpp:1076-1081"], "x": 3123, "y": 573, "w": 376, "h": 104}, {"id": "n18", "name": "TryCastCallToSpecialForm", "title": "TryCastCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// CastExpr.h", "+ resolveType() → VELOX_FAIL    :338", "+ constructSpecialForm() → CastExpr(nullOnFailure)", "    :340-344"], "x": 3525, "y": 573, "w": 388, "h": 104}, {"id": "n19", "name": "ConjunctCallToSpecialForm", "title": "ConjunctCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// ConjunctExpr.h", "- isAnd_    :126", "+ constructSpecialForm() → ConjunctExpr    :119-123"], "x": 3939, "y": 573, "w": 396, "h": 87}, {"id": "n20", "name": "SwitchCallToSpecialForm", "title": "SwitchCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// SwitchExpr.h", "+ constructSpecialForm() → SwitchExpr    :79-83"], "x": 4361, "y": 573, "w": 367, "h": 70}, {"id": "n21", "name": "CoalesceCallToSpecialForm", "title": "CoalesceCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// CoalesceExpr.h", "+ constructSpecialForm() → CoalesceExpr    :51-55"], "x": 4754, "y": 573, "w": 381, "h": 70}, {"id": "n22", "name": "TryCallToSpecialForm", "title": "TryCallToSpecialForm", "st": [], "kind": "class", "panel": "B", "lines": ["// TryExpr.h", "+ constructSpecialForm() → TryExpr    :63-67"], "x": 5161, "y": 573, "w": 345, "h": 70}, {"id": "n23", "name": "SimpleFunctionAdapterFactory «interface»", "title": "SimpleFunctionAdapterFactory", "st": ["interface"], "kind": "iface", "panel": "B", "lines": ["// VectorFunction.h", "+ createVectorFunction(inputTypes, constants, config)", "    = 0    :166-169"], "x": 3945.0, "y": 152, "w": 410, "h": 87}, {"id": "n24", "name": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "title": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "st": [], "kind": "class", "panel": "B", "lines": ["// SimpleFunctionAdapter.h", "+ createVectorFunction() → new SimpleFunctionAdapter", "    :970-976", "# is_default_null_behavior    :967-968"], "x": 3948.5, "y": 388, "w": 403, "h": 104}, {"id": "n25", "name": "SimpleFunctionRegistry", "title": "SimpleFunctionRegistry", "st": [], "kind": "class", "panel": "B", "lines": ["// SimpleFunctionRegistry.h / .cpp", "- registeredFunctions_ : Synchronized<FunctionMap>", "    :175", "+ registerFunction<UDF>(aliases, constraints,", "    overwrite)    :72-92", "+ resolveFunction(name, argTypes)    :153-155", "// 同签名覆盖  要求 null / deterministic 一致", "    .cpp:46-62"], "x": 4381, "y": 152, "w": 388, "h": 172}, {"id": "n26", "name": "FunctionSignature", "title": "FunctionSignature", "st": [], "kind": "class", "panel": "C", "lines": ["// FunctionSignature.h", "- variables_ : map<string, SignatureVariable>    :191", "- returnType_ : TypeSignature    :192", "- argumentTypes_   - constantArguments_    :193-194", "- variableArity_    :195"], "x": 3123, "y": 811, "w": 410, "h": 121}, {"id": "n27", "name": "TypeSignature", "title": "TypeSignature", "st": [], "kind": "class", "panel": "C", "lines": ["// TypeSignature.h", "- baseName_   - parameters_    :64-65", "- rowFieldName_    :69", "+ toString()    :56"], "x": 3123, "y": 996, "w": 293, "h": 104}, {"id": "n28", "name": "SignatureBinderBase", "title": "SignatureBinderBase", "st": [], "kind": "class", "panel": "C", "lines": ["// SignatureBinder.h", "# signature_ : FunctionSignature&    :41", "# typeVariablesBindings_    :44", "# integerVariablesBindings_    :47", "# tryBind(typeSig, actualType)    :31-33"], "x": 3627.75, "y": 811, "w": 315, "h": 121}, {"id": "n29", "name": "SignatureBinder", "title": "SignatureBinder", "st": [], "kind": "class", "panel": "C", "lines": ["// SignatureBinder.h / .cpp", "- actualTypes_ : vector<TypePtr>&    :113", "+ tryBind()    :77", "+ tryResolveReturnType()    :80-82"], "x": 3442, "y": 996, "w": 323, "h": 104}, {"id": "n30", "name": "ReverseSignatureBinder", "title": "ReverseSignatureBinder", "st": [], "kind": "class", "panel": "C", "lines": ["// ReverseSignatureBinder.h", "- returnType_   - tryBindSucceeded_    :57-60", "+ tryBind()    :37", "+ bindings()  未定变量 → nullptr    :42-46"], "x": 3791, "y": 996, "w": 352, "h": 104}, {"id": "n31", "name": "CastHooks «abstract»", "title": "CastHooks", "st": ["abstract"], "kind": "abstract", "panel": "D", "lines": ["// CastHooks.h", "+ castStringToTimestamp() = 0    :35-36", "+ castStringToDate() = 0    :45-46", "+ removeWhiteSpaces() = 0    :57", "+ timestampToStringOptions() = 0    :60", "+ truncate() = 0    :63", "+ getPolicy() = 0    :65"], "x": 70, "y": 1013, "w": 308, "h": 155}, {"id": "n32", "name": "PrestoCastHooks", "title": "PrestoCastHooks", "st": [], "kind": "class", "panel": "D", "lines": ["// PrestoCastHooks.h / .cpp", "- legacyCast_ : bool    :65", "- options_ : TimestampToStringOptions    :66-67", "+ truncate() = false    :58-60", "+ getPolicy()  Legacy | Presto    .cpp:141-144"], "x": 70, "y": 1232, "w": 367, "h": 121}, {"id": "n33", "name": "CastOperator «interface»", "title": "CastOperator", "st": ["interface"], "kind": "iface", "panel": "D", "lines": ["// CastExpr.h", "+ isSupportedFromType() / isSupportedToType()    :35-39", "+ castTo()    :48-53", "+ castFrom()    :73-78", "// 错误经 context.setError 上报    :41-42"], "x": 404, "y": 1013, "w": 425, "h": 121}], "edges": [{"id": "e0", "kind": "inh", "src": "Expr «abstract»", "dst": "SpecialForm «abstract»", "label": ""}, {"id": "e1", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "FieldReference", "label": ""}, {"id": "e2", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "ConstantExpr", "label": ""}, {"id": "e3", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "CastExpr", "label": ""}, {"id": "e4", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "ConjunctExpr", "label": ""}, {"id": "e5", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "SwitchExpr", "label": ""}, {"id": "e6", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "CoalesceExpr", "label": ""}, {"id": "e7", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "TryExpr", "label": ""}, {"id": "e8", "kind": "inh", "src": "SpecialForm «abstract»", "dst": "LambdaExpr", "label": ""}, {"id": "e9", "kind": "comp", "src": "ExprSet", "dst": "Expr «abstract»", "label": "exprs_ 1..*"}, {"id": "e10", "kind": "dep", "src": "Expr «abstract»", "dst": "EvalCtx", "label": "eval(rows, ctx, ...) 使用"}, {"id": "e11", "kind": "dep", "src": "Expr «abstract»", "dst": "PeeledEncoding", "label": "peelEncodings()"}, {"id": "e12", "kind": "inh", "src": "VectorFunction «abstract»", "dst": "SimpleFunctionAdapter<FUNC>", "label": ""}, {"id": "e13", "kind": "comp", "src": "SpecialFormRegistry", "dst": "FunctionCallToSpecialForm «interface»", "label": "registry_ 1..*"}, {"id": "e14", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "CastCallToSpecialForm", "label": ""}, {"id": "e15", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "TryCastCallToSpecialForm", "label": ""}, {"id": "e16", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "ConjunctCallToSpecialForm", "label": ""}, {"id": "e17", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "SwitchCallToSpecialForm", "label": ""}, {"id": "e18", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "CoalesceCallToSpecialForm", "label": ""}, {"id": "e19", "kind": "inh", "src": "FunctionCallToSpecialForm «interface»", "dst": "TryCallToSpecialForm", "label": ""}, {"id": "e20", "kind": "inh", "src": "SimpleFunctionAdapterFactory «interface»", "dst": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "label": ""}, {"id": "e21", "kind": "comp", "src": "FunctionSignature", "dst": "TypeSignature", "label": "returnType_ / argumentTypes_"}, {"id": "e22", "kind": "inh", "src": "SignatureBinderBase", "dst": "SignatureBinder", "label": ""}, {"id": "e23", "kind": "inh", "src": "SignatureBinderBase", "dst": "ReverseSignatureBinder", "label": ""}, {"id": "e24", "kind": "inh", "src": "CastHooks «abstract»", "dst": "PrestoCastHooks", "label": ""}, {"id": "e25", "kind": "assoc", "src": "Expr «abstract»", "dst": "VectorFunction «abstract»", "label": "vectorFunction_ → apply()"}, {"id": "e26", "kind": "dep", "src": "CastCallToSpecialForm", "dst": "CastExpr", "label": "constructSpecialForm 创建"}, {"id": "e27", "kind": "dep", "src": "ConjunctCallToSpecialForm", "dst": "ConjunctExpr", "label": "constructSpecialForm 创建"}, {"id": "e28", "kind": "dep", "src": "ExprSet", "dst": "SpecialFormRegistry", "label": "编译期 getSpecialForm(name)"}, {"id": "e29", "kind": "dep", "src": "VectorFunction «abstract»", "dst": "SignatureBinder", "label": "注册表逐签名 tryBind"}, {"id": "e30", "kind": "dep", "src": "SimpleFunctionRegistry", "dst": "SignatureBinder", "label": "resolveFunction tryBind"}, {"id": "e31", "kind": "dep", "src": "CastExpr", "dst": "CastHooks «abstract»", "label": "hooks_ 持有"}, {"id": "e32", "kind": "dep", "src": "CastExpr", "dst": "CastOperator «interface»", "label": "getCastOperator()"}, {"id": "e33", "kind": "dep", "src": "SignatureBinderBase", "dst": "FunctionSignature", "label": "signature_ 引用"}, {"id": "e34", "kind": "dep", "src": "SimpleFunctionAdapterFactoryImpl<UDFHolder>", "dst": "SimpleFunctionAdapter<FUNC>", "label": "createVectorFunction"}, {"id": "e35", "kind": "dep", "src": "SimpleFunctionRegistry", "dst": "SimpleFunctionAdapterFactory «interface»", "label": "FunctionEntry::factory_ 创建"}], "title": "第5章 表达式编译与求值 类图", "subtitle": "源码锚点：repos/velox  velox/expression/（基线分支 gluten-20260829）"}</script>
+<script>
+(function () {
+  var M = JSON.parse(document.getElementById('model').textContent);
+  var byName = {}; M.nodes.forEach(function (n) { byName[n.name] = n; });
+  var vp = document.getElementById('viewport'), stage = document.getElementById('stage'), cv = document.getElementById('canvas');
+  var pct = document.getElementById('zoompct'), detail = document.getElementById('detail'), hitc = document.getElementById('hitcount');
+  var W = M.W, H = M.H, k = 1, selected = null;
+  var EDGE_CN = { inh: '继承', comp: '组合/持有', assoc: '关联', dep: '依赖/创建' };
+
+  function setZoom(nk, anchor) {
+    nk = Math.min(4, Math.max(0.08, nk));
+    var cx = anchor ? anchor.x : vp.scrollLeft + vp.clientWidth / 2, cy = anchor ? anchor.y : vp.scrollTop + vp.clientHeight / 2;
+    var ox = (cx - stage.offsetLeft) / k, oy = (cy - stage.offsetTop) / k;
+    k = nk;
+    cv.style.transform = 'scale(' + k + ')';
+    stage.style.width = Math.ceil(W * k) + 'px'; stage.style.height = Math.ceil(H * k) + 'px';
+    pct.textContent = Math.round(k * 100) + '%';
+    vp.scrollLeft = ox * k - (cx - stage.offsetLeft); vp.scrollTop = oy * k - (cy - stage.offsetTop);
+  }
+  function fit(mode) {
+    var kw = (vp.clientWidth - 4) / W, kh = (vp.clientHeight - 4) / H;
+    setZoom(mode === 'fith' ? kh : kw); vp.scrollLeft = 0; vp.scrollTop = 0;
+  }
+  document.querySelectorAll('.toolbar [data-z]').forEach(function (b) {
+    b.onclick = function () {
+      var z = b.getAttribute('data-z');
+      if (z === 'fitw') fit('fitw'); else if (z === 'fith') fit('fith');
+      else if (z === 'in') setZoom(k * 1.25); else if (z === 'out') setZoom(k / 1.25); else setZoom(1);
+    };
+  });
+  vp.addEventListener('wheel', function (ev) {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    var r = vp.getBoundingClientRect();
+    setZoom(k * (ev.deltaY < 0 ? 1.12 : 1 / 1.12), { x: ev.clientX - r.left, y: ev.clientY - r.top });
+  }, { passive: false });
+  var drag = null;
+  var spaceDown = false;                                   // 按住空格：即使在文字上也执行拖拽平移
+  vp.addEventListener('mousedown', function (ev) {
+    if (ev.target.closest('a')) return;
+    var onText = ev.target.closest && ev.target.closest('text');
+    if (ev.button === 0 && onText && !spaceDown) return;   // 落在文字上：交给浏览器选择文字
+    if (ev.button !== 0 && ev.button !== 1) return;
+    ev.preventDefault();                                    // 落在空白/图形上：拖拽平移，不触发文字选择
+    drag = { x: ev.clientX, y: ev.clientY, l: vp.scrollLeft, t: vp.scrollTop, moved: false };
+    vp.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', function (ev) {
+    if (!drag) return;
+    var dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    vp.scrollLeft = drag.l - dx; vp.scrollTop = drag.t - dy;
+  });
+  window.addEventListener('mouseup', function () { if (drag) { var moved = drag.moved; drag = null; vp.classList.remove('dragging'); if (!moved) onBlank(); } });
+  var nodeG = {}; M.nodes.forEach(function (n) { nodeG[n.name] = document.getElementById(n.id); });
+  function edgesOf(name) { return document.querySelectorAll('#canvas g.edge[data-src="' + CSS.escape(name) + '"],#canvas g.edge[data-dst="' + CSS.escape(name) + '"]'); }
+  function clearSvg() {
+    cv.classList.remove('focus');
+    document.querySelectorAll('#canvas .hl,#canvas .hit').forEach(function (el) { el.classList.remove('hl'); el.classList.remove('hit'); });
+    document.querySelectorAll('article.cls.hl').forEach(function (el) { el.classList.remove('hl'); });
+  }
+  function clearSel() { selected = null; detail.innerHTML = '<div class="empty">图中的文字可直接拖选后复制（Ctrl+C）。点击类可查看它的成员和关系。</div>'; }
+
+  function select(name) {
+    selected = name;
+    clearSvg(); cv.classList.add('focus');
+    var n = byName[name]; if (!n) return;
+    nodeG[name].classList.add('hl');
+    edgesOf(name).forEach(function (g) { g.classList.add('hl'); });
+    var art = document.getElementById('c-' + n.id);
+    if (art) { art.classList.add('hl'); }
+    var html = '<h3>' + esc(n.title) + '</h3><div>' + esc(n.st.map(function (s) { return '«' + s + '»'; }).join(' ') || '') + ' · 面板 ' + esc(panelLetter(n.panel)) + '</div>';
+    if (n.lines.length) html += '<pre>' + esc(n.lines.join('\n')) + '</pre>';
+    var groups = {};
+    M.edges.forEach(function (e) {
+      var role = null, other = null;
+      if (e.src === name && e.dst === name) { role = '自环'; other = name; }
+      else if (e.src === name) { role = { inh: '子类', comp: '持有', assoc: '关联到', dep: '依赖/创建' }[e.kind]; other = e.dst; }
+      else if (e.dst === name) { role = { inh: '父类', comp: '被持有于', assoc: '被关联于', dep: '被依赖' }[e.kind]; other = e.src; }
+      if (!role) return;
+      (groups[EDGE_CN[e.kind]] = groups[EDGE_CN[e.kind]] || []).push(
+        '<dd data-edge="' + e.id + '" data-other="' + esc(other) + '"><span class="k">' + role + '</span> ' + esc(other) +
+        (e.label ? ' <span class="lbl">“' + esc(e.label) + '”</span>' : '') + '</dd>');
+    });
+    var keys = Object.keys(groups);
+    if (keys.length) {
+      html += '<dl class="rel">';
+      keys.forEach(function (g) { html += '<dt>' + g + '</dt>' + groups[g].join(''); });
+      html += '</dl>';
+    } else { html += '<p class="lbl">图中没有与它直接相连的关系线。</p>'; }
+    html += '<p><button class="copybtn" id="copyNode">复制此类文字</button></p>';
+    detail.innerHTML = html;
+    document.getElementById('copyNode').onclick = function () { copyText(nodeText(n), this); };
+    detail.querySelectorAll('dd[data-edge]').forEach(function (dd) {
+      dd.onclick = function () {
+        clearSvg(); cv.classList.add('focus');
+        var g = document.getElementById(dd.getAttribute('data-edge')); if (g) g.classList.add('hl');
+        var o = dd.getAttribute('data-other'); if (nodeG[o]) nodeG[o].classList.add('hl');
+        if (nodeG[name]) nodeG[name].classList.add('hl');
+        centerOn(g);
+      };
+    });
+  }
+  function panelLetter(p) { var x = M.panels.filter(function (q) { return q.name === p; })[0]; return x ? x.letter : ''; }
+  function nodeText(n) { return [n.name].concat(n.lines).join('\n'); }
+  function allText() {
+    var out = [M.title, M.subtitle, ''], byPanel = {};
+    M.nodes.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (n) { (byPanel[n.panel] = byPanel[n.panel] || []).push(n); });
+    M.panels.forEach(function (p) {
+      out.push(p.letter + '. ' + p.title.replace(/^[A-Z]\. /, ''), '');
+      (byPanel[p.name] || []).forEach(function (n) { out.push(nodeText(n), ''); });
+    });
+    return out.join('\n');
+  }
+  function copyText(t, btn) {
+    function done(ok) { var old = btn.textContent; btn.textContent = ok ? '已复制' : '复制失败'; setTimeout(function () { btn.textContent = old; }, 1200); }
+    function fallback() {
+      var ta = document.createElement('textarea'), ok = false;
+      ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); return ok;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function () { done(true); }, function () { done(fallback()); });
+    } else { done(fallback()); }
+  }
+  document.getElementById('copyAll').onclick = function () { copyText(allText(), this); };
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function centerOn(el) {
+    if (!el) return;
+    var b = el.getBoundingClientRect(), r = vp.getBoundingClientRect();
+    vp.scrollLeft += (b.left + b.right) / 2 - r.left - vp.clientWidth / 2;
+    vp.scrollTop += (b.top + b.bottom) / 2 - r.top - vp.clientHeight / 2;
+  }
+  function onBlank() { clearSel(); clearSvg(); }
+
+  cv.addEventListener('click', function (ev) {
+    var g = ev.target.closest('g.node'); if (!g) return;
+    var name = g.getAttribute('data-node'); select(name);
+    var art = document.getElementById('c-' + byName[name].id);
+    if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest('[data-node]'); if (!a) return;
+    var name = a.getAttribute('data-node'); select(name); centerOn(nodeG[name]);
+  });
+  document.querySelectorAll('tr[data-edge]').forEach(function (tr) {
+    tr.onclick = function () {
+      clearSvg(); cv.classList.add('focus');
+      var g = document.getElementById(tr.getAttribute('data-edge')); if (g) g.classList.add('hl');
+      centerOn(g);
+    };
+  });
+  document.querySelectorAll('article.cls').forEach(function (art) {
+    art.addEventListener('mouseenter', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.add('hit'); });
+    art.addEventListener('mouseleave', function () { if (selected) return; var g = nodeG[art.getAttribute('data-node')]; if (g) g.classList.remove('hit'); });
+  });
+  document.querySelectorAll('.tabs button').forEach(function (b) {
+    b.onclick = function () {
+      document.querySelectorAll('.tabs button').forEach(function (x) { x.classList.remove('on'); });
+      document.querySelectorAll('.tabpane').forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); document.getElementById('tab-' + b.getAttribute('data-tab')).classList.add('on');
+    };
+  });
+  var hits = [], hi = -1;
+  function search() {
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    document.querySelectorAll('article.cls').forEach(function (a) { a.classList.toggle('hidden', !!q && a.textContent.toLowerCase().indexOf(q) < 0); });
+    document.querySelectorAll('#canvas .hit').forEach(function (el) { el.classList.remove('hit'); });
+    hits = []; hi = -1;
+    if (q) M.nodes.forEach(function (n) { if (n.name.toLowerCase().indexOf(q) >= 0) { hits.push(n.name); nodeG[n.name].classList.add('hit'); } });
+    hitc.textContent = q ? (hits.length ? hits.length + ' 个匹配' : '无匹配') : '';
+  }
+  document.getElementById('search').addEventListener('input', search);
+  document.getElementById('search').addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Enter' || !hits.length) return;
+    ev.preventDefault(); hi = (hi + 1) % hits.length;
+    var name = hits[hi]; select(name); centerOn(nodeG[name]);
+    var art = document.getElementById('c-' + byName[name].id); if (art) art.scrollIntoView({ block: 'nearest' });
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === ' ' && ev.target.tagName !== 'INPUT' && ev.target.tagName !== 'BUTTON' && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      spaceDown = true; vp.style.cursor = 'grab'; ev.preventDefault(); return;
+    }
+    if (ev.target.tagName === 'INPUT' || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key === '+' || ev.key === '=') setZoom(k * 1.25);
+    else if (ev.key === '-' || ev.key === '_') setZoom(k / 1.25);
+    else if (ev.key === '1') setZoom(1);
+    else if (ev.key === '0') fit('fitw');
+    else if (ev.key === '9') fit('fith');
+    else if (ev.key === 'Escape') { clearSel(); clearSvg(); }
+    else if (ev.key === 'd' || ev.key === 'D') { setDesc(document.body.classList.contains('nodesc')); }
+  });
+  window.addEventListener('resize', function () { setZoom(k); });
+  window.addEventListener('keyup', function (ev) { if (ev.key === ' ') { spaceDown = false; vp.style.cursor = ''; } });
+
+  // 右侧描述栏：向右收起 / 展开（状态记在 localStorage，快捷键 d）
+  var tog = document.getElementById('sideToggle');
+  function setDesc(show) {
+    document.body.classList.toggle('nodesc', !show);
+    tog.textContent = show ? '隐藏描述' : '展开描述';
+    try { localStorage.setItem('kb-desc-open', show ? '1' : '0'); } catch (e) {}
+    setTimeout(function () { setZoom(k); }, 280);          // 布局宽度变化后保持当前缩放比例
+  }
+  tog.onclick = function () { setDesc(document.body.classList.contains('nodesc')); };
+  var savedDesc = null;
+  try { savedDesc = localStorage.getItem('kb-desc-open'); } catch (e) {}
+  if (savedDesc === '0') setDesc(false);
+})();
+</script>
+</body>
+</html>

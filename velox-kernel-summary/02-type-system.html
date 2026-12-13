@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 2 章 类型系统 · velox 内核知识库总结</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库总结</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="01-common-base.html">第 1 章 公共基础层</a>
+    <a href="02-type-system.html">第 2 章 类型系统</a>
+    <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 2 章 类型系统</h1>
+<p class="lead">本章讲 velox 类型系统：一列数据是什么类型、值在内存中如何表示、类型如何被构造、比较、分派、序列化与解析。内容覆盖 <code>velox/type/</code> 全部文件——类型核心、编译期映射、文本解析、值层表示、<code>variant</code>、子列路径与过滤条件。在内核中 <code>velox/type/</code> 位于依赖链最底层，<code>Type.h</code> 只引入 <code>common/base</code>、<code>common/serialization</code> 与同目录的几个头文件。GFV 视角下，Flink <code>LogicalType</code> 在 gluten 中转为 velox4j 的 Java 类型对象，经 JSON 进入 C++ <code>Type</code>，这是 GFV 中类型进入 C++ 的主路径。</p>
+
+<h2 id="s1">2.1 定位与范围</h2>
+<ul class="points">
+  <li>类型系统回答三个问题：一列数据是什么类型（<code>TypeKind</code> + <code>Type</code> 层次）、值在内存中如何表示（<code>TypeTraits&lt;KIND&gt;::NativeType</code> 等值层类型）、类型如何被构造/比较/分派/序列化/解析。</li>
+  <li><code>velox/type/</code> 位于依赖链最底层：<code>Type.h</code> 只引入 <code>common/base</code>、<code>common/serialization</code> 与同目录的 <code>HugeInt.h</code>/<code>StringView.h</code>/<code>Timestamp.h</code>/<code>Tree.h</code>（<code>type/Type.h:35-41</code>）。</li>
+  <li>每种逻辑类型有三套 C++ 定义：运行期标签 <code>TypeKind</code>、不可变对象树 <code>Type</code>、只在编译期传递的模板标记（<code>Row&lt;T…&gt;</code>、<code>Map&lt;K, V&gt;</code>，从不实例化）（<code>type/Type.h:52-63</code>）。</li>
+  <li>本章范围：<code>velox/type/</code> 全部文件——类型核心、编译期映射、文本解析、值层表示、<code>variant</code>、子列路径与过滤条件。</li>
+  <li>不在范围但直接相邻：<code>expression/TypeSignature.h</code>、<code>expression/SignatureBinder.h</code>（函数签名绑定）与 <code>vector/BaseVector.*</code>（类型 → 向量编码），仅在 2.7 列出接口。</li>
+  <li>GFV 视角：Flink <code>LogicalType</code> 在 gluten 中转为 velox4j 的 Java 类型对象，经 JSON 进入 C++ <code>Type</code>；这是 GFV 中类型进入 C++ 的主路径（见 2.8）。</li>
+</ul>
+
+<h2 id="s2">2.2 目录与文件地图</h2>
+<table class="grid">
+  <thead><tr><th>文件/目录</th><th>职责</th><th>关键类/符号</th></tr></thead>
+  <tbody>
+    <tr><td><code>type/Type.h</code>、<code>type/Type.cpp</code></td><td>类型核心：标签、类层次、traits、工厂、注册表、序列化缓存</td><td><code>TypeKind</code> <code>type/Type.h:66</code>、<code>Type</code> <code>type/Type.h:442</code>、<code>TypeTraits</code> <code>type/Type.h:145</code>、<code>TypeFactory</code> <code>type/Type.h:1441</code>、<code>getType</code> <code>type/Type.cpp:1369</code>、<code>SerializedTypeCache</code> <code>type/Type.h:2169</code></td></tr>
+    <tr><td><code>type/CppToType.h</code></td><td>C++ 类型 → TypeKind</td><td><code>CppToType&lt;T&gt;</code> <code>type/CppToType.h:23</code>、<code>CppToTypeBase&lt;KIND&gt;</code> <code>type/CppToType.h:26</code></td></tr>
+    <tr><td><code>type/SimpleFunctionApi.h</code></td><td>UDF 模板类型标记与物化类型</td><td><code>Generic&lt;T&gt;</code> <code>type/SimpleFunctionApi.h:82</code>、<code>Row&lt;T…&gt;</code> <code>type/SimpleFunctionApi.h:147</code>、<code>MaterializeType&lt;T&gt;</code> <code>type/SimpleFunctionApi.h:372</code></td></tr>
+    <tr><td><code>type/Tree.h</code></td><td>子节点统一迭代接口</td><td><code>Tree&lt;T&gt;</code> <code>type/Tree.h:73</code>、<code>TreeIterator&lt;T&gt;</code> <code>type/Tree.h:26</code></td></tr>
+    <tr><td><code>type/TypeParser.h</code>、<code>type/parser/</code></td><td>解析器接口与 flex/bison 实现</td><td><code>type::TypeParser</code> <code>type/TypeParser.h:23</code>、<code>parseType</code> <code>type/parser/TypeParser.h:35</code></td></tr>
+    <tr><td><code>type/fbhive/</code></td><td>Hive 类型串解析与打印</td><td><code>HiveTypeParser</code> <code>type/fbhive/HiveTypeParser.h:109</code>、<code>HiveTypeSerializer</code> <code>type/fbhive/HiveTypeSerializer.h:26</code></td></tr>
+    <tr><td><code>type/TypeUtil.h</code>、<code>type/TypeEncodingUtil.h</code></td><td>工具函数</td><td><code>concatRowTypes</code> <code>type/TypeUtil.h:25</code>、<code>approximateTypeEncodingwidth</code> <code>type/TypeEncodingUtil.h:28</code></td></tr>
+    <tr><td><code>type/Timestamp.h</code>、<code>type/TimestampConversion.h</code>、<code>type/tz/</code></td><td>时间戳值、时间戳字符串转换、时区查找</td><td><code>Timestamp</code> <code>type/Timestamp.h:80</code>、<code>locateZone</code> <code>type/tz/TimeZoneMap.h:47</code></td></tr>
+    <tr><td><code>type/StringView.h</code>、<code>type/HugeInt.h</code>、<code>type/FloatingPointUtil.h</code></td><td>字符串、int128、浮点值层工具</td><td><code>StringView</code> <code>type/StringView.h:46</code>、<code>int128_t</code> <code>type/HugeInt.h:27</code>、<code>NaNAwareEquals</code> <code>type/FloatingPointUtil.h:40</code></td></tr>
+    <tr><td><code>type/DecimalUtil.h</code></td><td>Decimal 常量与转换</td><td><code>DecimalUtil</code> <code>type/DecimalUtil.h:32</code></td></tr>
+    <tr><td><code>type/Conversions.h</code></td><td>字符串 → 标量的策略化转换</td><td><code>Converter&lt;KIND, void, TPolicy&gt;</code> <code>type/Conversions.h:55</code></td></tr>
+    <tr><td><code>type/Variant.h</code></td><td>脱离向量存储的运行期单值</td><td><code>variant</code> <code>type/Variant.h:157</code></td></tr>
+    <tr><td><code>type/Subfield.h</code>、<code>type/Tokenizer.h</code>、<code>type/Filter.h</code></td><td>子列路径、路径分词、可下推过滤条件</td><td><code>Subfield</code> <code>type/Subfield.h:56</code>、<code>Tokenizer</code> <code>type/Tokenizer.h:22</code>、<code>Filter</code> <code>type/Filter.h:71</code></td></tr>
+    <tr><td><code>type/OpaqueCustomTypes.h</code></td><td>基于 OpaqueType 的自定义类型注册模板</td><td><code>OpaqueCustomTypeRegister&lt;T&gt;</code> <code>type/OpaqueCustomTypes.h:35</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s3">2.3 核心概念</h2>
+<dl class="terms">
+  <dt><code>TypeKind</code></dt>
+  <dd>运行期类型标签（<code>enum class TypeKind : int8_t</code>）；标量 0–10，复合 30–32，特殊 33–36；复合值从 30 起是为新增标量预留空间（<code>type/Type.h:66-88</code>）。</dd>
+  <dt><code>Type</code></dt>
+  <dd>不可变类型树，以 <code>TypePtr = shared_ptr&lt;const Type&gt;</code> 共享；同时继承 <code>Tree&lt;const TypePtr&gt;</code>（统一迭代子类型）与 <code>ISerializable</code>（可随计划跨进程传递）（<code>type/Type.h:397</code>、<code>type/Type.h:442</code>）。</dd>
+  <dt>逻辑类型 vs 物理类型</dt>
+  <dd><code>name()</code> 是唯一逻辑类型名，<code>kindName()</code> 是物理类型名，多个逻辑类型可共享同一物理名（<code>type/Type.h:482-492</code>）。</dd>
+  <dt>同 kind 的逻辑类型</dt>
+  <dd>DECIMAL、DATE、INTERVAL 没有独立 kind，复用底层整数类型的 kind（<code>type/Type.h:745</code>、<code>type/Type.h:1263</code>、<code>type/Type.h:1369</code>）。</dd>
+  <dt><code>TypeParameter</code></dt>
+  <dd>统一的参数化载体，<code>kType</code> 携带一个 <code>TypePtr</code>，<code>kLongLiteral</code> 携带一个整数（<code>type/Type.h:399-428</code>）。</dd>
+  <dt>三层注册表</dt>
+  <dd>单例内建类型、参数化内建类型（DECIMAL/ARRAY/MAP/ROW/FUNCTION）、自定义类型（<code>type/Type.cpp:1239-1258</code>、<code>type/Type.cpp:1340-1349</code>、<code>type/Type.cpp:1023-1029</code>）。</dd>
+  <dt>序列化载体</dt>
+  <dd>每个类型实现 <code>serialize()</code> 返回 <code>folly::dynamic</code>（可直接转 JSON）（<code>type/Type.h:724-729</code>）。</dd>
+  <dt>值层表示</dt>
+  <dd><code>TypeTraits&lt;KIND&gt;::NativeType</code> 是向量中的物理表示，<code>DeepCopiedType</code> 是脱离向量内存后的拷贝类型（VARCHAR 为 <code>std::string</code>）（<code>type/Type.h:240-250</code>）。</dd>
+  <dt><code>variant</code></dt>
+  <dd>脱离向量存储、带 <code>TypeKind</code> 的单个值（<code>type/Variant.h:157</code>）。</dd>
+  <dt><code>Subfield</code> / <code>Filter</code></dt>
+  <dd><code>Subfield</code> 是嵌套列的一条访问路径；<code>Filter</code> 是可下推到读取器的简单过滤条件（<code>type/Subfield.h:56</code>、<code>type/Filter.h:71</code>）。</dd>
+</dl>
+
+<h2 id="s4">2.4 关键类详解</h2>
+<h3><code>Type</code>（<code>type/Type.h:442-600</code>）</h3>
+<p>职责：所有类型的抽象基类，定义虚接口并持有仅有的两个数据成员。关键成员：<code>kind_</code>（<code>TypeKind</code>）与 <code>providesCustomComparison_</code>（<code>bool</code>），均为 <code>const</code>（<code>type/Type.h:598-599</code>）。</p>
+<p>纯虚接口：<code>isPrimitiveType()</code>、<code>isComparable()</code>、<code>isOrderable()</code>、<code>name()</code>、<code>parameters()</code>、<code>kindName()</code>、<code>toString()</code>、<code>equivalent()</code>、<code>isFixedWidth()</code>（<code>type/Type.h:461-531</code>）。非虚便捷接口：<code>kind()</code>、<code>as&lt;KIND&gt;()</code>（<code>dynamic_cast</code> 到 <code>TypeTraits&lt;KIND&gt;::ImplType</code>）（<code>type/Type.h:447-459</code>）。</p>
+<p>逻辑判定：<code>isDecimal()</code>/<code>isShortDecimal()</code>/<code>isLongDecimal()</code> 基于 RTTI；<code>isDate()</code>/<code>isIntervalDayTime()</code>/<code>isIntervalYearMonth()</code> 与单例做指针比较（<code>type/Type.h:832-842</code>、<code>type/Type.h:1310-1313</code>、<code>type/Type.h:1363-1366</code>、<code>type/Type.h:1421-1424</code>）。</p>
+<p>流式判定：<code>isRow()</code>/<code>asRow()</code> 等由宏 <code>VELOX_FLUENT_CAST</code> 生成，<code>is&lt;KIND&gt;()</code> 只比较 <code>kind()</code>（<code>type/Type.h:388-394</code>、<code>type/Type.h:549-565</code>）。不变量：类型树不可变；<code>cppSizeInBytes()</code> 对非定宽类型抛 <code>std::invalid_argument</code>（<code>type/Type.h:525-529</code>）。</p>
+<h3><code>TypeBase&lt;KIND&gt;</code> / <code>CanProvideCustomComparisonType&lt;KIND&gt;</code> / <code>ScalarType&lt;KIND&gt;</code></h3>
+<p><code>TypeBase&lt;KIND&gt;</code>：所有具体类型的直接基类；<code>isPrimitiveType()</code>、<code>isFixedWidth()</code>、<code>kindName()</code>、<code>name()</code> 均取自 <code>TypeTraits&lt;KIND&gt;</code>，<code>parameters()</code> 返回空列表（<code>type/Type.h:615-657</code>）。默认 <code>isOrderable()</code>/<code>isComparable()</code> 均为 <code>false</code>，由子类覆盖（<code>type/Type.h:637-643</code>）。</p>
+<p>构造校验：<code>providesCustomComparison</code> 只允许"定宽叶子类型"，否则 <code>VELOX_CHECK</code> 失败（<code>type/Type.h:620-627</code>、<code>type/Type.h:604-613</code>）。</p>
+<p><code>CanProvideCustomComparisonType&lt;KIND&gt;</code>：增加虚函数 <code>compare()</code> 与 <code>hash()</code>；类型声明了自定义比较却未实现时调用即 <code>VELOX_FAIL</code>（<code>type/Type.h:659-681</code>）。</p>
+<p><code>ScalarType&lt;KIND&gt;</code>：所有标量的统一模板，<code>size()==0</code>、<code>childAt()</code> 直接失败，<code>isOrderable()</code>/<code>isComparable()</code> 为 <code>true</code>（<code>type/Type.h:683-707</code>）。<code>ScalarType&lt;KIND&gt;::create()</code> 返回函数内静态单例，因此 <code>INTEGER() == INTEGER()</code> 指针相等（<code>type/Type.h:732-736</code>）。</p>
+<p>标量别名：<code>IntegerType</code>、<code>BigintType</code>、<code>VarcharType</code>、<code>TimestampType</code> 等 11 个均为 <code>ScalarType&lt;KIND&gt;</code> 别名（<code>type/Type.h:1245-1255</code>）。</p>
+<h3><code>DecimalType&lt;KIND&gt;</code>（<code>type/Type.h:742-820</code>）</h3>
+<p>职责：定点数类型；<code>static_assert</code> 限定 KIND 只能是 BIGINT 或 HUGEINT，即 DECIMAL 的 kind 就是底层整数类型的 kind（<code>type/Type.h:745</code>）。参数：<code>parameters_</code> 固定两个 <code>kLongLiteral</code>（precision、scale）（<code>type/Type.h:788-789</code>、<code>type/Type.h:807</code>）。</p>
+<p>精度范围：<code>ShortDecimalType = DecimalType&lt;BIGINT&gt;</code>，精度 1–18；<code>LongDecimalType = DecimalType&lt;HUGEINT&gt;</code>，精度 19–38（<code>type/Type.h:746-747</code>、<code>type/Type.h:810-820</code>）。构造校验：<code>scale &lt;= precision</code> 且 <code>kMinPrecision &lt;= precision &lt;= kMaxPrecision</code>（<code>type/Type.h:790-803</code>）。</p>
+<p><code>equivalent()</code> 要求 typeid、precision、scale 全部相同（<code>type/Type.h:749-757</code>）。工厂 <code>DECIMAL(p, s)</code>：精度 ≤ 18 建 <code>ShortDecimalType</code>，否则建 <code>LongDecimalType</code>（<code>type/Type.cpp:928-933</code>）。</p>
+<h3><code>IntervalDayTimeType</code> / <code>IntervalYearMonthType</code> / <code>DateType</code></h3>
+<p>三者都是进程内单例：私有构造函数 + 静态 <code>get()</code>；<code>equivalent()</code> 直接做指针比较（<code>type/Type.h:1263-1281</code>、<code>type/Type.h:1317-1335</code>、<code>type/Type.h:1369-1385</code>）。</p>
+<p><code>IntervalDayTimeType : BigintType</code>，逻辑名 <code>INTERVAL DAY TO SECOND</code>，值为毫秒（<code>type/Type.h:1262-1276</code>）。<code>IntervalYearMonthType : IntegerType</code>，逻辑名 <code>INTERVAL YEAR TO MONTH</code>，值为月数（<code>type/Type.h:1316-1330</code>）。<code>DateType : IntegerType</code>，逻辑名 <code>DATE</code>，值为距 epoch 的天数（<code>type/Type.h:1368-1381</code>）。</p>
+<p>单例访问函数：<code>INTERVAL_DAY_TIME()</code>、<code>INTERVAL_YEAR_MONTH()</code>、<code>DATE()</code>（<code>type/Type.h:1305-1308</code>、<code>type/Type.h:1358-1361</code>、<code>type/Type.h:1413-1415</code>）。</p>
+<p>serde：三者各自实现 <code>serialize()</code>（<code>name</code> 字段分别为类名）与静态 <code>deserialize()</code>（返回单例）（<code>type/Type.h:1293-1302</code>、<code>type/Type.h:1346-1355</code>、<code>type/Type.h:1401-1410</code>）。</p>
+<h3><code>ArrayType</code> / <code>MapType</code> / <code>RowType</code> / <code>FunctionType</code></h3>
+<p><code>ArrayType</code>：持有一个子类型 <code>child_</code>，<code>size()==1</code>，子类型名固定为 <code>element</code>；可比较/可排序委托给元素类型（<code>type/Type.h:892-947</code>）。</p>
+<p><code>MapType</code>：持有 <code>keyType_</code> 与 <code>valueType_</code>，<code>size()==2</code>，子类型名 <code>key</code>/<code>value</code>；<code>isComparable()</code> 要求 key 与 value 均可比较，未覆盖 <code>isOrderable()</code>（继承为 <code>false</code>）（<code>type/Type.h:949-1003</code>）。构造函数只做成员初始化，不校验 key 类型（<code>type/Type.cpp:301-304</code>）。</p>
+<p><code>RowType</code>：持有 <code>names_</code> 与 <code>children_</code>；构造时校验二者长度一致且子类型非空（<code>type/Type.h:1005-1086</code>、<code>type/Type.cpp:362-375</code>）。按名查找：<code>findChild</code>、<code>containsChild</code>、<code>getChildIdx</code>、<code>getChildIdxIfExists</code>；<code>unionWith</code> 合并两个 RowType（<code>type/Type.h:1030-1052</code>）。</p>
+<p><code>RowType::isOrderable()</code>/<code>isComparable()</code> 为"全部子类型满足"（<code>type/Type.cpp:415-427</code>）。<code>RowType::parameters()</code> 惰性构建并用原子指针缓存；<code>hashKind()</code> 结果同样缓存（<code>type/Type.h:1060-1085</code>）。</p>
+<p><code>FunctionType</code>：表示 lambda，<code>children_</code> 为参数类型后接返回类型（末位）；不可比较、不可排序（<code>type/Type.h:1094-1147</code>）。</p>
+<h3><code>OpaqueType</code> / <code>UnknownType</code></h3>
+<p><code>OpaqueType</code>：用 <code>std::type_index</code> 标识任意 C++ 类型，使非 SQL 对象（<code>shared_ptr&lt;void&gt;</code>）可作为列值流转（<code>type/Type.h:1149-1172</code>、<code>type/Type.h:373-383</code>）。<code>OpaqueType::create&lt;T&gt;()</code> 对每个 C++ 类型返回一个单例（<code>type/Type.h:1191-1198</code>）。</p>
+<p><code>type_index</code> 跨进程不稳定，跨进程序列化要求两端以相同持久名调用 <code>registerSerialization&lt;T&gt;()</code>；序列化时未注册即 <code>VELOX_CHECK</code> 失败（<code>type/Type.h:1200-1228</code>、<code>type/Type.cpp:795-808</code>）。</p>
+<p><code>deserializeExtra()</code> 允许反序列化类型时携带额外元数据，默认返回 <code>nullptr</code>（<code>type/Type.h:1183-1184</code>、<code>type/Type.cpp:830-833</code>）。</p>
+<p><code>UnknownType</code>：UNKNOWN 的载体，<code>cppSizeInBytes()==0</code>，可比较、可排序（<code>type/Type.h:850-890</code>）。<code>TypeTraits&lt;UNKNOWN&gt;</code> 把 UNKNOWN 标记为叶子类型且定宽，<code>NativeType = UnknownValue</code>（<code>type/Type.h:334-345</code>）。</p>
+<h3><code>TypeTraits&lt;KIND&gt;</code> / <code>TypeFactory&lt;KIND&gt;</code> / <code>CppToType&lt;T&gt;</code> / <code>SimpleTypeTrait&lt;T&gt;</code></h3>
+<p><code>TypeTraits&lt;KIND&gt;</code>：每个 kind 一份特化，提供 <code>ImplType</code>、<code>NativeType</code>、<code>DeepCopiedType</code>、<code>typeKind</code>、<code>name</code>、<code>minSubTypes</code>/<code>maxSubTypes</code>、<code>isPrimitiveType</code>/<code>isFixedWidth</code>（<code>type/Type.h:145-383</code>）。其中 <code>isPrimitiveType</code> 表示"叶子类型"，TIMESTAMP 也为 <code>true</code>（<code>type/Type.h:260-264</code>）。</p>
+<p><code>TypeFactory&lt;KIND&gt;</code>：通用版本转发到 <code>ImplType::create()</code>；对 UNKNOWN、ARRAY、MAP、ROW 特化以接受子类型参数（<code>type/Type.h:1441-1478</code>）。</p>
+<p><code>CppToType&lt;T&gt;</code>：C++ 类型 → TypeKind；<code>CppToTypeBase&lt;KIND&gt; : TypeTraits&lt;KIND&gt;</code> 并提供 <code>create()</code> 转发到 <code>TypeFactory&lt;KIND&gt;::create()</code>（<code>type/CppToType.h:23-31</code>）。映射示例：<code>int64_t</code>/<code>uint64_t</code> → BIGINT，<code>std::string</code> → VARCHAR，<code>Timestamp</code> → TIMESTAMP，<code>shared_ptr&lt;T&gt;</code> → OPAQUE（<code>type/CppToType.h:39-43</code>、<code>type/CppToType.h:77-78</code>、<code>type/CppToType.h:93-94</code>、<code>type/CppToType.h:98-105</code>）。</p>
+<p><code>SimpleTypeTrait&lt;T&gt;</code>：功能相近的另一张表，另为 <code>SimpleFunctionApi.h</code> 的标记类型提供特化（<code>type/Type.h:1923-1954</code>、<code>type/SimpleFunctionApi.h:304-359</code>）。</p>
+<h3>运行期分派宏（<code>type/Type.h:1502-1855</code>）</h3>
+<p>作用：把运行期 <code>kind()</code> 转成编译期模板实例，是向量创建与表达式读写器的共同机制。</p>
+<p><code>VELOX_DYNAMIC_SCALAR_TYPE_DISPATCH</code>：覆盖 11 个标量 kind，其余 kind 抛 "not a scalar type!"（<code>type/Type.h:1502-1552</code>）。<code>VELOX_DYNAMIC_TYPE_DISPATCH</code>：覆盖标量 + ARRAY/MAP/ROW（<code>type/Type.h:1699-1760</code>）。</p>
+<p><code>_ALL</code> 变体：在上述基础上额外覆盖 UNKNOWN 与 OPAQUE（<code>type/Type.h:1672-1697</code>、<code>type/Type.h:1762-1772</code>）。<code>_TEMPLATE_</code> 变体：带一个额外模板参数 <code>T</code>（<code>type/Type.h:1554</code>、<code>type/Type.h:1608</code>）。</p>
+<p><code>VELOX_STATIC_FIELD_DYNAMIC_DISPATCH</code> 与 <code>_METHOD_</code> 变体：分派静态字段/静态方法；前者没有 HUGEINT 分支（<code>type/Type.h:1797-1842</code>、<code>type/Type.h:1774-1779</code>）。</p>
+<h3><code>TypeParameter</code> 与 <code>getType</code> 注册表</h3>
+<p><code>struct TypeParameter</code>：<code>kind</code> 为 <code>kType</code> 时 <code>type</code> 非空，为 <code>kLongLiteral</code> 时 <code>longLiteral</code> 有值；两个构造函数分别对应（<code>type/Type.h:406-428</code>）。</p>
+<p>单例内建表：<code>{"INTEGER", INTEGER()}</code> 等 15 项，含两个 INTERVAL 逻辑名、DATE、UNKNOWN（<code>type/Type.cpp:1239-1258</code>）。参数化内建表：DECIMAL、ARRAY、MAP、ROW、FUNCTION 各自的 <code>create(parameters)</code>（<code>type/Type.cpp:1260-1349</code>）；其中 <code>DecimalParametricType::create</code> 要求恰好两个 <code>kLongLiteral</code> 参数（<code>type/Type.cpp:1260-1272</code>）。</p>
+<p>自定义类型表：<code>registerCustomType(name, factories)</code> 以大写名登记，重名返回 <code>false</code>（<code>type/Type.cpp:1045-1050</code>）。<code>CustomTypeFactories</code>：自定义类型必须提供 <code>getType(parameters)</code>、<code>getCastOperator()</code>、<code>getInputGenerator()</code>（<code>type/Type.h:2031-2047</code>）。</p>
+<p><code>hasType(name)</code> 依次查三层注册表；<code>getType(name, parameters)</code> 依次查三层并返回 <code>TypePtr</code>，找不到返回 <code>nullptr</code>（<code>type/Type.cpp:1353-1381</code>）。</p>
+<h3><code>SerializedTypeCache</code> / <code>DeserializedTypeCache</code></h3>
+<p><code>SerializedTypeCache</code>：线程本地缓存，默认关闭；开启后只缓存字段数 ≥ <code>minRowTypeSize</code>（默认 10）的 RowType（<code>type/Type.h:2160-2221</code>、<code>type/Type.cpp:586-589</code>）。缓存键是类型实例指针，相等但不同的实例会分别缓存（<code>type/Type.h:2201-2203</code>、<code>type/Type.h:2220</code>）。</p>
+<p><code>put()</code> 返回单调递增的 id；<code>serialize()</code> 按 id 顺序输出 <code>keys</code>/<code>values</code>（<code>type/Type.cpp:548-584</code>）。</p>
+<p><code>DeserializedTypeCache</code>：线程本地，<code>deserialize(obj)</code> 要求缓存为空并按 id 顺序还原每个类型（<code>type/Type.cpp:591-615</code>）。</p>
+<p>不变量：缓存未开启时 <code>RowType::serialize()</code> 输出完整结构，开启且命中条件时输出 <code>{"name":"Type","ref":&lt;id&gt;}</code>（<code>type/Type.cpp:626-649</code>）。</p>
+<h3><code>parseType</code> / <code>HiveTypeParser</code> / <code>HiveTypeSerializer</code></h3>
+<p><code>parseType(text)</code>：flex/bison 实现，大小写不敏感，ROW 字段名可省略，自定义类型必须已注册（<code>type/parser/TypeParser.h:24-35</code>、<code>type/parser/TypeParser.ll:10</code>、<code>type/parser/TypeParser.ll:66</code>）。</p>
+<p>文法覆盖：单词类型、带空格的类型名、<code>varchar(n)</code>、<code>DECIMAL(p, s)</code>、<code>ARRAY&lt;…&gt;</code>、<code>MAP&lt;…&gt;</code>、<code>ROW&lt;…&gt;</code>、<code>FUNCTION(…)</code>、带子类型的自定义类型（<code>type/parser/TypeParser.yy:58-116</code>）。</p>
+<p>单词类型最终经 <code>typeFromString()</code> 调用 <code>getType(upper, {})</code>；带子类型的自定义类型经 <code>customTypeWithChildren()</code> 调用 <code>getType(name, params)</code>（<code>type/parser/ParserUtil.cpp:22-47</code>）。</p>
+<p><code>type::TypeParser</code>：解析器接口，只有纯虚 <code>parse(ser)</code>（<code>type/TypeParser.h:23-29</code>）。<code>fbhive::HiveTypeParser</code>：<code>type::TypeParser</code> 的实现，解析 Hive 风格类型串（<code>type/fbhive/HiveTypeParser.h:109-115</code>）。</p>
+<p><code>HiveTypeSerializer</code>：把 <code>Type</code> 打印为 Hive 类型串（<code>type/fbhive/HiveTypeSerializer.h:26-40</code>）。反向打印：<code>toString()</code> 输出 Velox 规范串；<code>toTypeSql()</code> 输出 DuckDB 方言（<code>type/Type.h:494</code>、<code>type/Type.h:2157-2158</code>、<code>type/Type.cpp:1117-1154</code>）。</p>
+<h3>值层：<code>Timestamp</code> / <code>StringView</code> / <code>int128_t</code> / <code>DecimalUtil</code> / <code>FloatingPointUtil</code> / <code>Converter</code></h3>
+<p><code>Timestamp</code>：<code>seconds_ : int64_t</code> + <code>nanos_ : uint64_t</code>；构造时校验取值范围（<code>type/Timestamp.h:80</code>、<code>type/Timestamp.h:109</code>、<code>type/Timestamp.h:473-474</code>）。转换：<code>toNanos()</code>/<code>toMillis()</code>/<code>toMicros()</code>，静态 <code>fromMillis()</code>/<code>fromMicros()</code>/<code>now()</code>（<code>type/Timestamp.h:143-266</code>）。</p>
+<p><code>StringView</code>：固定 16 字节——4 字节前缀 + 12 字节内联，超长存指针；VARCHAR 与 VARBINARY 共用（<code>type/StringView.h:46-51</code>、<code>type/StringView.h:106-111</code>、<code>type/StringView.h:268-273</code>）。</p>
+<p><code>int128_t</code>：<code>__int128_t</code> 的别名，是 HUGEINT 与 <code>LongDecimalType</code> 的 <code>NativeType</code>；<code>HugeInt</code> 提供 parse/serialize/deserialize（<code>type/HugeInt.h:27</code>、<code>type/HugeInt.h:46-58</code>、<code>type/Type.h:269-272</code>）。</p>
+<p><code>DecimalUtil</code>：10 的幂表 <code>kPowersOfTen</code>、短/长 Decimal 极值、<code>toString</code>/<code>castToString</code>/<code>toByteArray</code>（<code>type/DecimalUtil.h:32-84</code>、<code>type/DecimalUtil.h:105</code>、<code>type/DecimalUtil.h:335</code>、<code>type/DecimalUtil.h:488</code>）。</p>
+<p><code>FloatingPointUtil</code>：<code>NaNAwareEquals</code>、<code>NaNAwareLessThan</code>、<code>NaNAwareHash</code> 与 <code>HashSetNaNAware</code>（<code>type/FloatingPointUtil.h:40-115</code>）。</p>
+<p><code>Converter&lt;KIND, void, TPolicy&gt;</code>：字符串 → 标量的策略化转换，策略为 <code>PrestoCastPolicy</code>/<code>SparkCastPolicy</code>/<code>LegacyCastPolicy</code>（<code>type/Conversions.h:34-56</code>）。</p>
+<h3><code>variant</code>（<code>type/Variant.h:157-668</code>）</h3>
+<p>职责：脱离向量存储的单个值；三个成员 <code>ptr_</code>（堆上按 kind 存放）、<code>kind_</code>、<code>usesCustomComparison_</code>（<code>type/Variant.h:663-667</code>）。</p>
+<p>null 表示：<code>variant(TypeKind kind)</code> 构造出 <code>ptr_ == nullptr</code> 的对象；默认构造的 kind 为 <code>INVALID</code>（<code>type/Variant.h:351-355</code>）。拷贝与析构通过 <code>VELOX_DYNAMIC_TEMPLATE_TYPE_DISPATCH_ALL</code> 按 <code>kind_</code> 分派到具体存储类型（<code>type/Variant.h:186-200</code>）。</p>
+<p>工厂函数：<code>row()</code>、<code>map()</code>、<code>timestamp()</code>、<code>opaque()</code>、<code>array()</code>（<code>type/Variant.h:264-342</code>）。<code>inferType()</code> 由值反推类型（<code>type/Variant.h:588</code>）。</p>
+<h3><code>Subfield</code> / <code>Filter</code> / <code>Tokenizer</code></h3>
+<p><code>Subfield</code>：嵌套列的一条访问路径，成员 <code>path_</code> 为 <code>PathElement</code> 列表（<code>type/Subfield.h:56</code>、<code>type/Subfield.h:300</code>）。<code>PathElement</code> 子类：<code>AllSubscripts</code>、<code>NestedField</code>、<code>LongSubscript</code>、<code>StringSubscript</code>（<code>type/Subfield.h:69</code>、<code>type/Subfield.h:96</code>、<code>type/Subfield.h:140</code>、<code>type/Subfield.h:181</code>）。</p>
+<p><code>Subfield::create(field)</code> 只构造单层 <code>NestedField</code>；多级路径用 <code>Tokenizer</code> 逐段产出 <code>PathElement</code>（<code>type/Subfield.h:231</code>、<code>type/Tokenizer.h:22</code>、<code>type/Tokenizer.cpp:42</code>、<code>type/Tokenizer.cpp:112</code>）。</p>
+<p><code>Filter</code>：继承 <code>ISerializable</code>，成员 <code>nullAllowed_</code> 与 <code>kind_</code>；<code>FilterKind</code> 共 22 种（<code>type/Filter.h:37-81</code>）。</p>
+<p><code>Filter</code> 测试接口：<code>testDouble()</code>、<code>testTimestamp()</code> 等默认抛 <code>VELOX_UNSUPPORTED</code>，由子类按支持的类型覆盖（<code>type/Filter.h:163-164</code>、<code>type/Filter.h:199-200</code>）。</p>
+<p><code>SubfieldFilters = unordered_map&lt;Subfield, unique_ptr&lt;Filter&gt;&gt;</code> 把过滤条件按子列路径组织（<code>type/Filter.h:65</code>）。</p>
+
+<h2 id="s5">2.5 关键流程</h2>
+<h3>类型构造</h3>
+<figure class="diagram" id="fig-flow-ch02">
+<div class="frame">
+<!--DIAGRAM:flow-ch02-->
+<svg class="diagram-svg" id="svg-flow-ch02" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 376 509" width="376" height="509" role="img" aria-label="svg-flow-ch02"><defs><marker id="svg-flow-ch02-arrow" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto"><path d="M0.5,1 L11,6 L0.5,11 Z" fill="#475569"/></marker><marker id="svg-flow-ch02-open" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1 L10,6 L1,11" fill="none" stroke="#475569" stroke-width="1.3"/></marker><marker id="svg-flow-ch02-tri" viewBox="0 0 14 12" refX="13" refY="6" markerWidth="15" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.2 L12.5,6 L1,10.8 Z" fill="#ffffff" stroke="#475569" stroke-width="1.2"/></marker><marker id="svg-flow-ch02-diam" viewBox="0 0 14 10" refX="13" refY="5" markerWidth="14" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M1,1.5 L6.5,5 L1,8.5 Z M7.5,5 L13,1.5 L13,8.5 Z" fill="#ffffff" stroke="#475569" stroke-width="1.1"/></marker></defs><style>text{font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei','Source Han Sans SC','Helvetica Neue',Arial,sans-serif;fill:#1f2937;font-size:12.5px}#svg-flow-ch02 .c{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:11.5px}#svg-flow-ch02 .s{font-size:11px;fill:#64748b}#svg-flow-ch02 .b{font-size:14px;font-weight:600}#svg-flow-ch02 .h{font-size:12.5px;font-weight:600}#svg-flow-ch02 .hc{font-family:'JetBrains Mono','SFMono-Regular',Menlo,Consolas,'Liberation Mono','Noto Sans Mono CJK SC',monospace;font-size:13px;font-weight:600}</style><rect x="0" y="0" width="376" height="509" fill="#ffffff"/><polyline points="260.0,63.0 260.0,88.5 260.0,114.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch02-arrow)" stroke-linejoin="round"/><polyline points="260.0,150.0 260.0,175.0 260.0,200.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch02-arrow)" stroke-linejoin="round"/><polyline points="260.0,236.0 260.0,261.0 260.0,286.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch02-arrow)" stroke-linejoin="round"/><polyline points="260.0,322.0 260.0,347.0 260.0,372.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch02-arrow)" stroke-linejoin="round"/><polyline points="260.0,408.0 260.0,433.5 260.0,459.0" fill="none" stroke="#475569" stroke-width="1.3" marker-end="url(#svg-flow-ch02-arrow)" stroke-linejoin="round"/><rect x="160.5" y="29.0" width="199.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="182.8" y="50.5"><tspan x="182.8" class="t">标量访问函数返回静态单例</tspan></text><rect x="174.0" y="114.0" width="172.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="190.5" y="136.5"><tspan x="190.5" class="t">DECIMAL 按精度选类型</tspan></text><rect x="179.5" y="200.0" width="161.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="222.5"><tspan x="195.6" class="t">复合类型各自新建实例</tspan></text><rect x="175.5" y="286.0" width="169.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="191.8" y="308.5"><tspan x="191.8" class="t">按 kind 经分派宏构造</tspan></text><rect x="186.0" y="372.0" width="148.0" height="36.0" rx="5" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="202.1" y="394.5"><tspan x="202.1" class="t">模板构造入口的限制</tspan></text><rect x="173.5" y="459.0" width="173.0" height="34.0" rx="17.0" fill="#ffffff" stroke="#475569" stroke-width="1.2" /><text x="195.6" y="480.5"><tspan x="195.6" class="t">模板后端转发类型工厂</tspan></text></svg>
+<a class="zoom" href="diagrams/flow-ch02.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:flow-ch02-->
+</div>
+<figcaption><b>图 2-1</b> 类型构造</figcaption>
+</figure>
+<ol class="steps">
+  <li>标量：<code>INTEGER()</code> 等访问函数由宏生成，返回 <code>ScalarType&lt;KIND&gt;::create()</code> 的静态单例（<code>type/Type.cpp:905-920</code>、<code>type/Type.h:732-736</code>）。</li>
+  <li>DECIMAL：<code>DECIMAL(p, s)</code> 按精度选择 <code>ShortDecimalType</code> 或 <code>LongDecimalType</code>，构造函数内校验参数（<code>type/Type.cpp:928-933</code>、<code>type/Type.h:788-804</code>）。</li>
+  <li>复合类型：<code>ARRAY(elem)</code>、<code>MAP(k, v)</code>、<code>ROW(names, types)</code>、<code>FUNCTION(args, ret)</code> 各自新建 <code>shared_ptr</code> 实例（<code>type/Type.h:1480-1495</code>、<code>type/Type.cpp:865-903</code>）。</li>
+  <li>按 kind 构造：<code>createScalarType(kind)</code> 经标量分派宏；<code>createType(kind, children)</code> 对 FUNCTION/UNKNOWN 特判后经 <code>VELOX_DYNAMIC_TYPE_DISPATCH</code>（<code>type/Type.cpp:935-956</code>）。</li>
+  <li><code>createType&lt;KIND&gt;</code> 模板：原始类型不允许有子类型并返回标量单例；ROW 与 OPAQUE 的特化直接报 "Not supported"（<code>type/Type.h:1893-1903</code>、<code>type/Type.cpp:958-962</code>、<code>type/Type.cpp:976-980</code>）。</li>
+  <li>模板后端：<code>Type::create&lt;KIND&gt;(children…)</code> 与 <code>CppToType&lt;T&gt;::create()</code> 都转发到 <code>TypeFactory&lt;KIND&gt;::create()</code>（<code>type/Type.h:543-547</code>、<code>type/CppToType.h:26-31</code>）。</li>
+</ol>
+<h3>按名解析 <code>getType</code></h3>
+<ol class="steps">
+  <li>入口 <code>getType(name, parameters)</code>，先查单例内建表，命中即返回共享单例（<code>type/Type.cpp:1369-1374</code>）。</li>
+  <li>再查参数化内建表，命中则调用对应 <code>create(parameters)</code>，例如 <code>DECIMAL(p, s)</code>（<code>type/Type.cpp:1376-1378</code>、<code>type/Type.cpp:1260-1272</code>）。</li>
+  <li>最后查自定义类型表 <code>getCustomType(name, parameters)</code>，找不到返回 <code>nullptr</code>（<code>type/Type.cpp:1380</code>、<code>type/Type.cpp:1082-1091</code>）。</li>
+  <li>名称与枚举互转：<code>mapNameToTypeKind</code> 找不到即 <code>VELOX_USER_FAIL</code>，<code>tryMapNameToTypeKind</code> 返回 <code>optional</code>（<code>type/Type.cpp:72-90</code>）。</li>
+  <li>调用方：函数签名绑定用 <code>getType(typeName, typeParameters)</code> 把签名中的类型名解析成 <code>TypePtr</code>（<code>expression/SignatureBinder.cpp:273-280</code>）。</li>
+</ol>
+<h3>序列化</h3>
+<ol class="steps">
+  <li>每个类型实现 <code>serialize()</code>；标量输出 <code>{"name":"Type","type":&lt;物理名&gt;}</code>（<code>type/Type.h:724-729</code>）。</li>
+  <li>DECIMAL 另加 <code>"precision"</code>、<code>"scale"</code>；ARRAY/MAP/ROW/FUNCTION 另加 <code>"cTypes"</code>（ROW 再加 <code>"names"</code>）（<code>type/Type.h:775-781</code>、<code>type/Type.cpp:267-277</code>、<code>type/Type.cpp:626-648</code>、<code>type/Type.cpp:760-767</code>）。</li>
+  <li>单例逻辑类型输出各自的 <code>name</code>：<code>IntervalDayTimeType</code>、<code>IntervalYearMonthType</code>、<code>DateType</code>（<code>type/Type.h:1293-1298</code>、<code>type/Type.h:1346-1351</code>、<code>type/Type.h:1401-1406</code>）。</li>
+  <li>OPAQUE 输出 <code>"opaque":&lt;持久名&gt;</code>，未注册持久名则 <code>VELOX_CHECK</code> 失败（<code>type/Type.cpp:795-808</code>）。</li>
+  <li><code>RowType::serialize()</code> 在缓存开启且字段数 ≥ <code>minRowTypeSize</code> 时先查缓存，命中则输出 <code>{"name":"Type","ref":&lt;id&gt;}</code>（<code>type/Type.cpp:626-649</code>）。</li>
+  <li>缓存内容需由调用方用 <code>SerializedTypeCache::serialize()</code> 单独保存（<code>type/Type.cpp:558-584</code>）。</li>
+</ol>
+<h3>反序列化</h3>
+<ol class="steps">
+  <li>入口 <code>ISerializable::deserialize&lt;Type&gt;(obj)</code>：读 <code>obj["name"]</code> 到注册表查构造函数（<code>common/serialization/Serializable.h:180-201</code>）。</li>
+  <li>注册发生在 <code>Type::registerSerDe()</code>：登记 <code>Type</code>、<code>IntervalDayTimeType</code>、<code>IntervalYearMonthType</code>、<code>DateType</code> 四个名字（<code>type/Type.cpp:221-231</code>）。</li>
+  <li><code>Type::create(obj)</code> 先处理 <code>"ref"</code>：直接从 <code>deserializedTypeCache()</code> 按 id 取回（<code>type/Type.cpp:163-166</code>）。</li>
+  <li>其次读取 <code>"cTypes"</code> 子类型列表；类型名为 <code>DECIMAL</code> 时取 <code>precision</code>/<code>scale</code> 调 <code>DECIMAL(p, s)</code>（<code>type/Type.cpp:168-176</code>）。</li>
+  <li>类型名命中自定义类型则 <code>getCustomType(name, params)</code>；否则 <code>mapNameToTypeKind</code> 后按 ROW（读 <code>"names"</code>）、OPAQUE（读 <code>"opaque"</code> 查反向注册表）、默认（<code>createType(kind, children)</code>）三种方式构造（<code>type/Type.cpp:178-217</code>）。</li>
+  <li>不变量：<code>Type::create</code> 只读取 <code>ref</code>/<code>cTypes</code>/<code>type</code>/<code>precision</code>/<code>scale</code>/<code>names</code>/<code>opaque</code> 这些键，其他键被忽略（<code>type/Type.cpp:162-218</code>）。</li>
+  <li><code>DeserializedTypeCache::deserialize(obj)</code> 按 <code>keys</code> 顺序逐个还原，要求缓存初始为空（<code>type/Type.cpp:591-604</code>）。</li>
+</ol>
+<h3><code>parseType</code> 文本解析</h3>
+<ol class="steps">
+  <li><code>parseType(text)</code> 构造 <code>Scanner</code> 与 bison <code>Parser</code>，解析失败抛异常（<code>type/parser/TypeParser.ll:66-76</code>）。</li>
+  <li>词法大小写不敏感（<code>%option … caseless</code>）；关键字 ARRAY/MAP/ROW/FUNCTION/DECIMAL 也可作字段名（<code>type/parser/TypeParser.ll:10</code>、<code>type/parser/TypeParser.yy:83-91</code>）。</li>
+  <li>单词类型经 <code>typeFromString()</code> → <code>getType(upper, {})</code>；带子类型的自定义类型经 <code>customTypeWithChildren()</code> → <code>getType(name, params)</code>（<code>type/parser/ParserUtil.cpp:22-47</code>）。</li>
+  <li>多词类型（如 <code>INTERVAL DAY TO SECOND</code>）由 <code>inferTypeWithSpaces()</code> 先整体匹配类型名，再把首词当字段名（<code>type/parser/TypeParser.yy:134-150</code>）。</li>
+</ol>
+<h3>GFV 入口：Flink <code>LogicalType</code> → C++ <code>Type</code></h3>
+<ol class="steps">
+  <li>gluten <code>LogicalTypeConverter.toVLType</code> 按精确类查找转换器，未登记的类型抛 <code>RuntimeException</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:133-139</code>）。</li>
+  <li>转换结果是 velox4j 的 Java 类型对象，字段名与 C++ JSON 结构一致，由 Jackson 序列化（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/Type.java:21</code>）。</li>
+  <li>velox4j 把 Java 类型类登记到 serde 注册表：工厂名 <code>Type</code>、键 <code>type</code>，另有 <code>IntervalDayTimeType</code>/<code>IntervalYearMonthType</code>/<code>DateType</code> 三个工厂（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:117-145</code>）。</li>
+  <li>C++ 侧先调用 <code>Type::registerSerDe()</code> 完成注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:206</code>）。</li>
+  <li>JNI 入口把 JSON 解析为 <code>folly::dynamic</code> 后调用 <code>ISerializable::deserialize&lt;Type&gt;</code>，进入反序列化流程（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:418</code>）。</li>
+</ol>
+
+<h2 id="s6">2.6 配置项与开关</h2>
+<table class="grid">
+  <thead><tr><th>名称</th><th>默认值</th><th>作用</th><th>锚点</th></tr></thead>
+  <tbody>
+    <tr><td>gflag <code>experimental_enable_legacy_cast</code></td><td><code>false</code></td><td>兼容旧的类型转换输出格式；为 <code>false</code> 时浮点标准表示法字符串会补 <code>.0</code>（<code>type/Conversions.h:610-614</code>）</td><td><code>type/Conversions.cpp:20-26</code></td></tr>
+    <tr><td><code>SerializedTypeCache::Options::minRowTypeSize</code>（API 开关，非配置项）</td><td><code>10</code></td><td>开启缓存后，只有字段数不少于该值的 RowType 才被缓存</td><td><code>type/Type.h:2171-2174</code></td></tr>
+    <tr><td><code>serializedTypeCache().enable()/disable()</code>（API 开关，线程本地）</td><td>关闭</td><td>控制 <code>RowType::serialize()</code> 是否用 <code>"ref"</code> 引用代替完整结构</td><td><code>type/Type.h:2184-2191</code>、<code>type/Type.cpp:628-629</code></td></tr>
+    <tr><td><code>velox::Config</code> 配置项</td><td>无</td><td><code>velox/type/</code> 的 <code>.h/.cpp</code> 中没有任何 <code>Config</code>/<code>SessionConfig</code>/<code>VELOX_CONFIG</code> 引用；唯一的 <code>DEFINE_*</code> 是上面的 gflag</td><td><code>type/Conversions.cpp:20-26</code></td></tr>
+  </tbody>
+</table>
+
+<h2 id="s7">2.7 与相邻章节的接口</h2>
+<ul class="points">
+  <li><strong>1 公共基础层</strong>：<code>Type</code> 继承 <code>ISerializable</code>，经反序列化注册表按 <code>name</code> 还原；方向：类型系统 → 使用公共基础层（<code>common/serialization/Serializable.h:84-86</code>、<code>type/Type.cpp:221-231</code>）。</li>
+  <li><strong>3 向量与编码</strong>：<code>BaseVector::create(type, size, pool)</code> 按 <code>kind()</code> 选向量编码：ROW/ARRAY/MAP/UNKNOWN 特判，其余经标量分派宏得到 <code>FlatVector&lt;NativeType&gt;</code>；方向：第3章 调用 类型系统（<code>vector/BaseVector.h:736-742</code>、<code>vector/BaseVector.cpp:302-363</code>）。</li>
+  <li><strong>4 Plan 表示与接入</strong>：Plan 节点以 <code>RowTypePtr outputType()</code> 描述输出行类型，<code>ITypedExpr</code> 以 <code>TypePtr type()</code> 描述结果类型；序列化时嵌套输出各类型的 <code>serialize()</code>；方向：第4章 持有 类型系统（<code>core/PlanNode.h:168</code>、<code>core/ITypedExpr.h:36</code>、<code>type/Type.cpp:626-648</code>）。</li>
+  <li><strong>5 表达式编译与求值</strong>：<code>SignatureBinder</code> 用 <code>getType()</code> 解析签名类型名；OPAQUE 类型单独构造；方向：第5章 调用 类型系统（<code>expression/SignatureBinder.cpp:273-290</code>）。</li>
+  <li><strong>6 函数库与注册机制</strong>：UDF 用 <code>CppToType&lt;T&gt;</code>、<code>SimpleTypeTrait&lt;T&gt;</code> 与模板标记类型；<code>MaterializeType&lt;T&gt;</code> 定义输出物化容器；方向：第6章 使用 类型系统的编译期表（<code>type/CppToType.h:23-31</code>、<code>type/SimpleFunctionApi.h:372-410</code>）。</li>
+  <li><strong>6 函数库与注册机制</strong>：自定义类型经 <code>registerCustomType</code> 登记，并可提供专属 cast 算子；方向：第6章 扩展 类型系统（<code>type/Type.cpp:1045-1050</code>、<code>type/Type.cpp:1093-1100</code>）。</li>
+  <li><strong>7 执行引擎</strong>：<code>Type::providesCustomComparison()</code> 为真时，比较/哈希须改用 <code>compare()</code>/<code>hash()</code>；方向：第7章 查询 类型系统（<code>type/Type.h:475-480</code>、<code>type/Type.h:665-680</code>）。</li>
+  <li><strong>8 内存管理与溢写/仲裁</strong>：无直接接口：<code>Type</code> 不持有内存池，只有 <code>RowType::parameters()</code> 的惰性堆缓存；方向：无（<code>type/Type.h:1083</code>）。</li>
+  <li><strong>9 连接器、文件格式与序列化</strong>：<code>SubfieldFilters</code> 下推到读取器；Hive 类型串解析/打印；时区查找供时间戳函数使用；方向：第9章 使用 类型系统（<code>type/Filter.h:65</code>、<code>type/fbhive/HiveTypeParser.h:109</code>、<code>type/tz/TimeZoneMap.h:47-61</code>）。</li>
+  <li><strong>10 上游基线与 GFV 增项</strong>：gluten 的 Flink → Velox 类型映射与 velox4j 的 Java 镜像类型；方向：GFV 增项 调用 类型系统（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:52-131</code>）。</li>
+</ul>
+
+<h2 id="s8">2.8 GFV 关注点</h2>
+<ul class="points">
+  <li>映射入口：gluten <code>LogicalTypeConverter</code> 用精确类匹配表把 Flink <code>LogicalType</code> 转为 velox4j 类型对象（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:52-131</code>）。</li>
+  <li>Flink <code>BooleanType</code> / <code>TinyIntType</code> / <code>IntType</code> / <code>BigIntType</code> → velox4j <code>BooleanType</code> / <code>TinyIntType</code> / <code>IntegerType</code> / <code>BigIntType</code>：一一对应（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:54-61</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:122-124</code>）。</li>
+  <li>Flink <code>DoubleType</code> → velox4j <code>DoubleType</code>：无 <code>FloatType</code> 条目（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:62-64</code>）。</li>
+  <li>Flink <code>VarCharType</code> / <code>CharType</code> / <code>SymbolType</code> → velox4j <code>VarCharType</code>：CHAR 与 SYMBOL 退化为 VARCHAR（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:65-69</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:129-131</code>）。</li>
+  <li>Flink <code>DecimalType(p, s)</code> → velox4j <code>DecimalType(p, s)</code>：精度、标度原样保留；C++ 侧 p ≤ 18 为 <code>ShortDecimalType</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:74-80</code>、<code>type/Type.cpp:928-933</code>）。</li>
+  <li>Flink <code>TimestampType</code> / <code>LocalZonedTimestampType</code> → velox4j <code>TimestampType</code>：无参构造，精度固定 6、<code>localZoned=false</code>；源码标注 TODO（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:70-73</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:118-121</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/TimestampType.java:27-29</code>）。</li>
+  <li>Flink <code>DateType</code> → velox4j <code>DateType</code>：值为距 epoch 天数（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:87-88</code>、<code>type/Type.h:1368</code>）。</li>
+  <li>Flink <code>TimeType</code> → velox4j <code>IntegerType</code>：源码注释说明 Flink RowData 以 INT（日内毫秒）表示 TIME（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:125-128</code>）。</li>
+  <li>Flink <code>DayTimeIntervalType</code> → velox4j <code>BigIntType</code>：schema 层映射为 BIGINT，不是逻辑 interval 类型（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:81-83</code>）。</li>
+  <li>Flink <code>YearMonthIntervalType</code> → velox4j <code>IntervalYearMonthType</code>：保留逻辑类型（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:84-86</code>）。</li>
+  <li>Flink <code>RowType</code> / <code>ArrayType</code> / <code>MapType</code> → velox4j <code>RowType</code> / <code>ArrayType</code> / <code>MapType</code>：递归转换，保留字段名（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:89-114</code>）。</li>
+  <li>未登记的类型（如 <code>SmallIntType</code>、<code>FloatType</code>、<code>BinaryType</code>、<code>NullType</code>）在 <code>toVLType</code> 中抛 "Unsupported logical type"（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:135-136</code>）。</li>
+  <li>时间戳精度未透传：velox4j <code>TimestampType</code> 会输出 <code>precision</code>/<code>localZoned</code> 两个 JSON 属性，但 C++ <code>Type::create</code> 只对 DECIMAL 读取 <code>precision</code>，其余键忽略（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/TimestampType.java:38-46</code>、<code>type/Type.cpp:173-176</code>）。</li>
+  <li>结果：Velox 侧 TIMESTAMP 没有精度概念，<code>Timestamp</code> 值固定为秒 + 纳秒（<code>type/Timestamp.h:473-474</code>）。</li>
+  <li>时区：gluten 注释说明 <code>LocalZonedTimestampType</code> 的时区由 Flink <code>LOCAL_TIME_ZONE</code> 传入 velox 的 <code>session_timezone</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:115-117</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:34</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/config/VeloxQueryConfig.java:51-53</code>）。</li>
+  <li>日时间间隔的第二条路径：planner 的 <code>IntervalArithmeticRexCallConverter</code> 按 Calcite <code>SqlTypeName</code> 判定 interval 操作数，并把它重定型为 <code>IntervalDayTimeType</code> 或 <code>IntervalYearMonthType</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/IntervalArithmeticRexCallConverter.java:134-160</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/IntervalArithmeticRexCallConverter.java:162-166</code>）。</li>
+  <li>重定型方式：interval 字面量改为 <code>ConstantTypedExpr</code>（日时间间隔为 <code>BigIntValue</code> 毫秒，年月间隔为 <code>IntegerValue</code> 月数）；非字面量操作数包一层 <code>CastTypedExpr</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/IntervalArithmeticRexCallConverter.java:167-178</code>）。</li>
+  <li>因此 Velox 侧的 interval 值可能以两种类型出现：来自 schema 的是 BIGINT，来自 interval 算术转换的是 <code>INTERVAL DAY TO SECOND</code>；flinksql 函数不能只依赖 <code>isIntervalDayTime()</code>（<code>type/Type.h:1310-1313</code>）。</li>
+  <li>该转换器是否覆盖所有涉及 interval 的表达式（待核实）。</li>
+  <li>Flink 未登记类型是否在 planner 更早阶段被拦截（待核实）。</li>
+  <li>Java 镜像类型类与 C++ JSON 键的对应：<code>cTypes</code>（ARRAY/MAP/ROW/FUNCTION）、<code>names</code>（ROW）、<code>precision</code>/<code>scale</code>（DECIMAL）、<code>opaque</code>（OPAQUE）（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/ArrayType.java:31</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/DecimalType.java:28</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/RowType.java:33</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/type/OpaqueType.java:27</code>）。</li>
+</ul>
+
+<h2 id="s9">2.9 常见陷阱</h2>
+<ol class="steps">
+  <li>用 <code>kind()</code> 判断逻辑类型：<code>kind()==BIGINT</code> 可能是 BIGINT、DECIMAL(p≤18) 或 <code>INTERVAL DAY TO SECOND</code>。正确做法：先用 <code>isDecimal()</code>/<code>isIntervalDayTime()</code> 等逻辑判定（<code>type/Type.h:832-842</code>、<code>type/Type.h:1310-1313</code>）。</li>
+  <li>误以为 DECIMAL、DATE、INTERVAL 有独立 kind。正确做法：它们的 kind 分别是 BIGINT/HUGEINT、INTEGER、BIGINT/INTEGER（<code>type/Type.h:745</code>、<code>type/Type.h:1263</code>、<code>type/Type.h:1317</code>、<code>type/Type.h:1369</code>）。</li>
+  <li>用 <code>hashKind()</code>/<code>kindEquals()</code> 区分同 kind 的逻辑类型。正确做法：二者只递归比较 <code>TypeKind</code>，需要区分时用 <code>equivalent()</code> 或 <code>operator==</code>（<code>type/Type.cpp:651-673</code>）。</li>
+  <li>混淆弱匹配与强匹配：<code>equivalent()</code> 忽略 ROW 字段名与 OPAQUE 的 <code>type_index</code>，<code>operator==</code> 不忽略。正确做法：按语义选择（<code>type/Type.h:507-517</code>、<code>type/Type.h:587-595</code>）。</li>
+  <li>对复合类型比较指针：只有标量与单例逻辑类型可比较指针。正确做法：复合类型用 <code>operator==</code>/<code>equivalent()</code>（<code>type/Type.h:732-736</code>、<code>type/Type.h:1278-1281</code>）。</li>
+  <li>对 <code>UNKNOWN()</code> 做指针比较：<code>UNKNOWN()</code> 每次调用新建实例。正确做法：用 <code>equivalent()</code>，或统一使用 <code>getType("UNKNOWN", {})</code> 返回的表内实例（<code>type/Type.cpp:924-926</code>、<code>type/Type.h:1448-1453</code>、<code>type/Type.cpp:1255</code>）。</li>
+  <li>未经注册就反序列化类型或 OPAQUE 跨进程传递。正确做法：先调用 <code>Type::registerSerDe()</code>；OPAQUE 两端以同一持久名调用 <code>registerSerialization&lt;T&gt;()</code>（<code>type/Type.cpp:221-231</code>、<code>type/Type.h:1200-1228</code>）。</li>
+  <li>对 MAP 排序：<code>MapType</code> 不可排序。正确做法：排序前检查 <code>isOrderable()</code>（<code>type/Type.h:978-980</code>、<code>type/Type.h:637-639</code>）。</li>
+  <li>开启类型缓存后忘记保存/恢复缓存内容。正确做法：序列化端保存 <code>SerializedTypeCache::serialize()</code>，反序列化前先 <code>DeserializedTypeCache::deserialize()</code>（<code>type/Type.h:2160-2168</code>、<code>type/Type.cpp:591-604</code>）。</li>
+  <li>用 <code>createType(kind, children)</code> 构造 ROW 或 OPAQUE。正确做法：ROW 用 <code>ROW(names, types)</code>，OPAQUE 用 <code>OPAQUE&lt;T&gt;()</code>（<code>type/Type.cpp:958-962</code>、<code>type/Type.cpp:976-980</code>、<code>type/Type.h:1482-1489</code>、<code>type/Type.h:1497-1500</code>）。</li>
+  <li>新增标量类型时漏改分派宏。正确做法：同步更新 <code>TypeKind</code>、<code>TypeTraits</code> 特化、各分派宏与 serde（<code>type/Type.h:66-88</code>、<code>type/Type.h:145-383</code>、<code>type/Type.h:1502-1855</code>）。</li>
+  <li>在 GFV 中假设 TIME 是独立类型或日时间间隔是 interval 类型。正确做法：TIME 到达 Velox 是 INTEGER，schema 层的 <code>DayTimeIntervalType</code> 是 BIGINT（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:81-83</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:125-128</code>）。</li>
+</ol>
+
+<h2 id="s10">2.10 类图导读与来源</h2>
+<p>类图页：<a href="class-diagrams/velox-kernel-ch02-type-system.html">第 2 章类图（交互式查看页）</a>。类图文件为 <code>/root/gfv/knowledgeBase/velox-kernel-ch02-type-system.html</code>，生成脚本 <code>tools/diagrams/ch02.py</code>；共三个面板，节点内的 <code>文件:行号</code> 为源码锚点。</p>
+<ul class="points">
+  <li><strong>面板 A「Type 类层次」</strong>：<code>ISerializable</code> 与 <code>Tree&lt;const TypePtr&gt;</code> 多重继承出 <code>Type</code>，向下依次是 <code>TypeBase&lt;KIND&gt;</code>、<code>CanProvideCustomComparisonType&lt;KIND&gt;</code>/<code>ArrayType</code>/<code>MapType</code>/<code>RowType</code>/<code>FunctionType</code>/<code>OpaqueType</code>、<code>ScalarType&lt;KIND&gt;</code>/<code>UnknownType</code>、<code>DecimalType&lt;KIND&gt;</code>/三个单例逻辑类型、<code>Short/LongDecimalType</code>；实线三角箭头表示继承。</li>
+  <li><strong>面板 A 的要点</strong>：<code>DecimalType</code>、<code>IntervalDayTimeType</code>、<code>IntervalYearMonthType</code>、<code>DateType</code> 都挂在 <code>ScalarType&lt;KIND&gt;</code> 之下，直观体现"逻辑类型复用物理 kind"。</li>
+  <li><strong>面板 B「编译期类型表与工厂」</strong>：<code>enum TypeKind</code>、<code>TypeTraits&lt;KIND&gt;</code>、<code>TypeFactory&lt;KIND&gt;</code>、<code>CppToType&lt;T&gt;</code>、<code>SimpleTypeTrait&lt;T&gt;</code>、<code>struct TypeParameter</code>、<code>CustomTypeFactories</code>，以及列出分派宏清单的说明便签。</li>
+  <li><strong>面板 B 的关系</strong>：<code>TypeTraits&lt;KIND&gt;</code> → <code>SimpleTypeTrait&lt;T&gt;</code> 为继承；<code>TypeFactory&lt;KIND&gt;</code> ⇢ <code>TypeTraits&lt;KIND&gt;</code>（虚线，依赖其 <code>ImplType</code>）；<code>CustomTypeFactories</code> ⇢ <code>TypeParameter</code>（<code>getType(parameters)</code> 的参数类型）。</li>
+  <li><strong>面板 C「序列化 / 扩展点 / 值层相关类」</strong>：<code>type::TypeParser</code> 接口、<code>SerializedTypeCache</code>/<code>DeserializedTypeCache</code>、值层的 <code>Timestamp</code>/<code>StringView</code>/<code>DecimalUtil</code>/<code>variant</code>，以及 <code>Subfield</code>/<code>Tokenizer</code>/<code>Filter</code>。</li>
+  <li><strong>面板 C 的关系</strong>：<code>Tokenizer</code> ⇢ <code>Subfield</code>（产出 <code>PathElement</code>）；<code>Filter</code> → <code>Subfield</code>（实线关联，<code>SubfieldFilters</code> 以 <code>Subfield</code> 为键）。</li>
+  <li><strong>跨面板关系</strong>：<code>Type</code> ⇢ <code>TypeParameter</code>（<code>parameters()</code> 的返回元素类型）；<code>type::TypeParser</code> ⇢ <code>Type</code>（<code>parse()</code> 的产出）。</li>
+</ul>
+<p>来源：<code>/root/gfv/skills/velox-kernel-knowledge-base/references/ch02-type-system.md</code>。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>
