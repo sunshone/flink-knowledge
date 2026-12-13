@@ -1,0 +1,30 @@
+@startuml
+title join-reorder 开关：程序链的构造过程因配置而不同
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "StreamCommonSubGraphBasedOptimizer" as opt
+participant "FlinkStreamProgram" as fp <<object>>
+participant "ReadableConfig" as cfg <<tableConfig>>
+participant "FlinkChainedProgram" as chain
+
+opt -> fp : buildProgram(tableConfig)\n（每次 optimizeTree 都重新构建）
+activate fp
+fp -> chain : new FlinkChainedProgram[StreamOptimizeContext]()
+activate chain
+
+fp -> chain : addLast(SUBQUERY_REWRITE, …)\naddLast(TEMPORAL_JOIN_REWRITE, …)\naddLast(DECORRELATE, …)\naddLast(DEFAULT_REWRITE, …)\naddLast(PREDICATE_PUSHDOWN, …)
+fp -> cfg : get(OptimizerConfigOptions.\n  TABLE_OPTIMIZER_JOIN_REORDER_ENABLED)
+
+alt 开关为 true（table.optimizer.join-reorder-enabled=true）
+  fp -> chain : addLast(JOIN_REORDER, 程序组)\n子程序 “merge join into MultiJoin”（Hep，3 条）\n子程序 “do join reorder”（Hep，2 条）
+else 开关为 false（默认值）
+  fp -> fp : 不添加 JOIN_REORDER\n（FlinkStreamProgram.scala:208 的 if 不成立）
+end
+
+fp -> chain : addLast(PROJECT_REWRITE, …)\naddLast(LOGICAL, Volcano 程序)\naddLast(LOGICAL_REWRITE, …)\naddLast(TIME_INDICATOR, …)\naddLast(PHYSICAL, Volcano 程序)\naddLast(PHYSICAL_REWRITE, …)
+fp --> opt : FlinkChainedProgram\n默认 11 个程序组；开启后 12 个，\nproject_rewrite 之后的各组序号顺延 1
+deactivate chain
+deactivate fp
+note over chain : 探针输出 case_join_reorder_off:program_chain\n打印 program groups: 11，\ncase_join_reorder_on:program_chain 打印 12。
+@enduml

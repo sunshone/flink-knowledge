@@ -1,0 +1,94 @@
+@startuml
+title 物理规则：节点转换与 Exchange 的来源
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ranksep 50
+skinparam nodesep 50
+left to right direction
+
+package "Calcite" {
+
+  class "ConverterRule" as ConverterRule <<Calcite>>
+
+  class "RelOptRule" as RelOptRule <<Calcite>>
+
+  class "AbstractConverter" as AbstractConverter <<Calcite>>
+}
+
+package "plan.rules.physical" {
+
+  class StreamPhysicalCalcRule {
+    +{static} INSTANCE
+    +matches(call) : Boolean
+    +convert(rel) : RelNode
+  }
+
+  class StreamPhysicalGroupAggregateRule {
+    +{static} INSTANCE
+    +matches(call) : Boolean
+    +convert(rel) : RelNode
+  }
+
+  class StreamPhysicalTableSourceScanRule {
+    +{static} INSTANCE
+    +matches(call) : Boolean
+    +convert(rel) : RelNode
+  }
+
+  class FlinkExpandConversionRule {
+    +{static} STREAM_INSTANCE
+    +{static} BATCH_INSTANCE
+    +{static} satisfyDistribution(flinkConvention, node, requiredDistribution) : RelNode
+    +{static} satisfyCollation(flinkConvention, node, requiredCollation) : RelNode
+    +matches(call) : Boolean
+    +onMatch(call)
+    -satisfyTraitsBySelf(node, requiredTraits, call)
+    -satisfyTraitsByInput(node, requiredTraits, call)
+  }
+}
+
+package "plan.nodes（StreamPhysicalRel 的实现类与约定）" {
+
+  class FlinkConventions <<object>> {
+    +LOGICAL
+    +STREAM_PHYSICAL
+    +BATCH_PHYSICAL
+  }
+
+  class StreamPhysicalCalc
+
+  class StreamPhysicalGroupAggregate
+
+  class StreamPhysicalTableSourceScan
+
+  class StreamPhysicalChangelogNormalize {
+    +translateToExecNode()
+  }
+
+  class StreamPhysicalExchange {
+    +requireWatermark() : Boolean
+    +translateToExecNode()
+  }
+}
+
+ConverterRule <|-- StreamPhysicalCalcRule
+ConverterRule <|-- StreamPhysicalGroupAggregateRule
+ConverterRule <|-- StreamPhysicalTableSourceScanRule
+RelOptRule <|-- FlinkExpandConversionRule
+
+
+StreamPhysicalCalcRule ..> StreamPhysicalCalc : convert() «create»
+StreamPhysicalGroupAggregateRule ..> StreamPhysicalGroupAggregate : convert() «create»
+StreamPhysicalTableSourceScanRule ..> StreamPhysicalTableSourceScan : convert() «create»
+StreamPhysicalTableSourceScanRule ..> StreamPhysicalChangelogNormalize : convert() «create»
+FlinkExpandConversionRule ..> StreamPhysicalExchange : satisfyDistribution() «create»
+
+FlinkExpandConversionRule ..> AbstractConverter : 操作数
+FlinkConventions <.. StreamPhysicalCalcRule : LOGICAL → STREAM_PHYSICAL
+FlinkConventions <.. StreamPhysicalGroupAggregateRule : LOGICAL → STREAM_PHYSICAL
+FlinkConventions <.. StreamPhysicalTableSourceScanRule : LOGICAL → STREAM_PHYSICAL
+FlinkConventions <.. FlinkExpandConversionRule : STREAM_INSTANCE、BATCH_INSTANCE
+@enduml

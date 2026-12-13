@@ -1,0 +1,51 @@
+@startuml
+title 逻辑阶段时序：从 PlannerBase.optimize 到一个块的逻辑程序组
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "TableEnvironmentImpl" as env
+participant "PlannerBase" as base
+participant "StreamCommonSubGraphBasedOptimizer" as opt
+participant "RelNodeBlockPlanBuilder" as bp
+participant "RelNodeBlock" as block
+participant "FlinkStreamProgram" as fp
+participant "FlinkChainedProgram" as chain
+participant "链上的程序" as prog <<FlinkOptimizeProgram>>
+
+env -> base : translate(modifyOperations)
+base -> base : translateToRel(modifyOperation)\n每个写入操作得到一棵以 LogicalSink 为根的树
+base -> opt : getOptimizer().optimize(relNodes)
+activate opt
+
+opt -> opt : QueryHintsResolver.resolve(roots)\nClearQueryBlockAliasResolver.resolve(…)
+opt -> opt : doOptimize(roots)
+opt -> bp : buildRelNodeBlockPlan(roots, tableConfig)
+bp --> opt : sink 块（只有一个根时就是\n覆盖整棵树的一个块）
+opt -> opt : 开启了 mini-batch 时，\n按 !shouldSkipMiniBatch(sinkBlocks)\n临时改写 table.exec.mini-batch.enabled
+
+opt -> block : setUpdateBeforeRequired(false)\nsetMiniBatchInterval(…)
+opt -> opt : 只有一个 sink 块：\noptimizeTree(block.getPlan, …, isSinkBlock = true)
+
+opt -> fp : calciteConfig.getStreamProgram().getOrElse(\nFlinkStreamProgram.buildProgram(tableConfig))
+fp --> opt : FlinkChainedProgram（每次 optimizeTree 重新构建）
+opt -> opt : new StreamOptimizeContext { … }
+opt -> chain : programs.optimize(relNode, context)
+activate chain
+
+== 逻辑阶段：链上的前 9 个（开启 join-reorder 时为 10 个）程序组 ==
+
+loop programNames 中的名字顺序
+  chain -> prog : program.optimize(input, context)
+  note right of prog : FlinkGroupProgram 把它的子程序\n按顺序执行 iterations 次；\n“谓词改写”子组重复 5 次
+  prog --> chain : 新的计划
+end
+note over chain, prog : subquery_rewrite、temporal_join_rewrite、decorrelate、\ndefault_rewrite、predicate_pushdown、[join_reorder]、\nproject_rewrite、logical（Volcano，输出特征 LOGICAL）、\nlogical_rewrite、time_indicator。logical 之后节点名\n都带 FlinkLogical 前缀。物理阶段的两组见“物理阶段时序”图。
+
+chain --> opt : 逻辑阶段结束时的计划
+deactivate chain
+opt -> block : setOptimizedPlan(optimizedTree)
+opt -> opt : finally 恢复 mini-batch 开关\n取各块的 getOptimizedPlan\nexpandIntermediateTableScan(…)\npostOptimize(…)\nSameRelObjectShuttle\nSubplanReuser.reuseDuplicatedSubplan(…)
+opt --> base : 优化后的根
+deactivate opt
+base -> base : require(optimizedRelNodes.size == relNodes.size)\ntranslateToExecNodeGraph(optimizedRelNodes,\nisCompiled = false)
+@enduml

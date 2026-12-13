@@ -1,0 +1,39 @@
+@startuml
+title 物理阶段时序（一）：PHYSICAL Volcano 程序，Exchange 与 ChangelogNormalize 的来源
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "FlinkChainedProgram" as chain
+participant "FlinkVolcanoProgram" as vp <<PHYSICAL>>
+participant "VolcanoPlanner" as planner <<Calcite>>
+participant "Programs" as programs <<Calcite>>
+participant "StreamPhysicalXxxRule" as rule <<算子规则>>
+participant "FlinkExpandConversionRule" as expand
+
+chain -> vp : optimize(root, context)
+activate vp
+vp -> vp : rules 为空时直接返回 root
+vp -> vp : targetTraits = root.getTraitSet\n  .plusAll([STREAM_PHYSICAL]).simplify()
+vp -> planner : root.getCluster.getPlanner\n（规划器由 PlannerContext 创建，\n这里只是取出）
+vp -> programs : Programs.ofRules(PHYSICAL_OPT_RULES)
+vp -> vp : FlinkRelMdNonCumulativeCost\n  .THREAD_PLANNER.set(planner)
+vp -> programs : optProgram.run(planner, root,\n  targetTraits, [], [])
+activate programs
+
+note over programs, rule : 以下步骤发生在 Volcano 规划器内部，\n属于 Calcite，未核对源码；\n方括号里是 Flink 一侧的依据
+programs -> rule : 命中 FlinkLogicalAggregate 等\nFlinkLogical 节点\n（StreamPhysicalGroupAggregateRule）
+rule -> planner : RelOptRule.convert(input,\n  requiredTraitSet)\n声明输入需要的分布，\n自己不创建 Exchange\n（StreamPhysicalGroupAggregateRule.scala:57-67）
+programs -> expand : 命中 AbstractConverter\n（操作数：AbstractConverter 之下是任意节点）
+expand -> expand : onMatch：satisfyTraitsBySelf，\n再 satisfyTraitsByInput（仅 BatchPhysicalRel）\nsatisfyDistribution(…)\n创建 new StreamPhysicalExchange(…)\n（FlinkExpandConversionRule.scala:47-55, 110-146）
+programs -> rule : StreamPhysicalTableSourceScanRule.convert：\nupsert 源或变更事件重复的源，\n包一层 new StreamPhysicalChangelogNormalize(…)\n（StreamPhysicalTableSourceScanRule.scala:67-91）
+programs --> vp : 满足 STREAM_PHYSICAL 的根\n（节点已是 StreamPhysical…，\nchangelogMode=[NONE]）
+deactivate programs
+
+alt 规划失败
+  vp -> vp : CannotPlanException、TableException、AssertionError\n包装为 TableException("Cannot generate a valid\n  execution plan for the given query: …")
+end
+vp -> vp : finally：THREAD_PLANNER.remove()
+vp --> chain : 以 StreamPhysicalSink 为根的计划
+deactivate vp
+note over chain, expand : 得到的计划进入链上的最后一个程序组 physical_rewrite，\n见“物理阶段时序（二）”。
+@enduml

@@ -1,0 +1,33 @@
+@startuml
+title 物理阶段时序（二）：物理改写组，直到得到优化后的根
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "FlinkChainedProgram" as chain
+participant "FlinkGroupProgram" as group <<PHYSICAL_REWRITE>>
+participant "FlinkChangelogModeInferenceProgram" as cm
+participant "FlinkHepRuleSetProgram" as hep
+participant "StreamCommonSubGraphBasedOptimizer" as opt
+
+note over chain : 承接“物理阶段时序（一）”：\nPHYSICAL 程序返回以 StreamPhysicalSink 为根、\nchangelogMode=[NONE] 的计划
+chain -> group : optimize(root, context)
+activate group
+group -> hep : 子程序 1 “watermark transpose”\n（Hep，2 条规则）
+hep --> group : WatermarkAssigner 移到\nChangelogNormalize 与 Exchange 之下
+group -> cm : 子程序 2 “Changelog mode inference”：\noptimize(root, context)
+activate cm
+cm -> cm : new SatisfyModifyKindSetTraitVisitor()\n  .visit(physicalRoot,\n    ModifyKindSetTrait.ALL_CHANGES, "ROOT")
+cm -> cm : new SatisfyUpdateKindTraitVisitor(context)\n  .visit(rootWithModifyKindSet,\n    requiredUpdateKindTrait)\n（选定 Rank 的处理策略）
+cm --> group : 每个节点带 ModifyKindSet\n与 UpdateKind 特征
+deactivate cm
+group -> group : 子程序 3\nFlinkMiniBatchIntervalTraitInitProgram.optimize：\ninput.copy(traitSet.plus(new MiniBatchIntervalTrait(\n  context.getMiniBatchInterval)), inputs)
+group -> hep : 子程序 4 “mini-batch interval rules”\n（Hep，TOP_DOWN，1 条规则）
+hep --> group : 父节点的 interval 向下传播，\n扫描之上插入 StreamPhysicalMiniBatchAssigner
+group -> hep : 子程序 5 “physical rewrite”\n（Hep，4 条规则）
+hep --> group : GroupAggregate 拆成 LocalGroupAggregate、\nExchange 与 GlobalGroupAggregate
+group --> chain : 改写后的根
+deactivate group
+
+chain --> opt : 程序链结束，回到 optimizeTree\n与 optimizeSinkBlocks（block.setOptimizedPlan）
+opt -> opt : 回到 CommonSubGraphBasedOptimizer\n的 optimize()：取各块的 getOptimizedPlan\nexpandIntermediateTableScan(…)\npostOptimize(…)\nSameRelObjectShuttle\nSubplanReuser.reuseDuplicatedSubplan(…)
+@enduml

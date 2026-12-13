@@ -1,0 +1,138 @@
+@startuml
+title 优化器层次与块计划
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ranksep 40
+skinparam nodesep 70
+
+package "plan.optimize" {
+
+  interface Optimizer <<trait>> {
+    +optimize(roots: Seq[RelNode]) : Seq[RelNode]
+  }
+
+  abstract class CommonSubGraphBasedOptimizer {
+    -NEXT_ID : AtomicInteger
+    #createUniqueIntermediateRelTableName() : String
+    +optimize(roots: Seq[RelNode]) : Seq[RelNode]
+    #doOptimize(roots: Seq[RelNode]) : Seq[RelNodeBlock]
+    #postOptimize(expanded: Seq[RelNode]) : Seq[RelNode]
+    #wrapIntermediateRelTableToTableScan(relTable, name) : TableScan
+    -expandIntermediateTableScan(nodes: Seq[RelNode]) : Seq[RelNode]
+  }
+
+  class StreamCommonSubGraphBasedOptimizer {
+    -planner : StreamPlanner
+    #doOptimize(roots)
+    #postOptimize(expanded)
+    -optimizeSinkBlocks(tableConfig, sinkBlocks)
+    -optimizeBlock(block, isSinkBlock)
+    -optimizeTree(relNode, updateBeforeRequired, miniBatchInterval, isSinkBlock)
+    -propagateUpdateKindAndMiniBatchInterval(block, ...)
+    -resetIntermediateResult(block)
+    -createIntermediateRelTable(name, relNode, ...)
+  }
+
+  class BatchCommonSubGraphBasedOptimizer {
+    -planner : BatchPlanner
+    #doOptimize(roots)
+    -optimizeBlock(block)
+    -optimizeTree(relNode)
+  }
+
+  class StreamPlanner {
+    #getOptimizer() : Optimizer
+  }
+
+  class RelNodeBlock {
+    +outputNode : RelNode
+    -childBlocks : LinkedHashSet[RelNodeBlock]
+    -newOutputNode : Option[RelNode]
+    -outputTableName : Option[String]
+    -optimizedPlan : Option[RelNode]
+    -updateBeforeRequired : Boolean
+    -miniBatchInterval : MiniBatchInterval
+    +addChild(block)
+    +children() : Seq[RelNodeBlock]
+    +getPlan() : RelNode
+    +setOptimizedPlan(rel)
+    +getOptimizedPlan() : RelNode
+    +setUpdateBeforeRequired(requireUpdateBefore)
+    +isUpdateBeforeRequired() : Boolean
+    +setMiniBatchInterval(miniBatchInterval)
+    +getMiniBatchInterval() : MiniBatchInterval
+  }
+
+  class RelNodeWrapper {
+    -parentNodes
+    -blockOutputNodes
+    -visitedParentNodes
+    +addParentNode(parent)
+    +addVisitedParentNode(parent)
+    +addBlockOutputNode(blockOutputNode)
+    +allParentNodesVisited() : Boolean
+    +hasMultipleBlockOutputNodes() : Boolean
+    +getBlockOutputNode() : RelNode
+  }
+
+  class RelNodeBlockPlanBuilder {
+    -node2Wrapper : IdentityHashMap[RelNode, RelNodeWrapper]
+    -node2Block : IdentityHashMap[RelNode, RelNodeBlock]
+    -isUnionAllAsBreakPointEnabled : Boolean
+    +buildRelNodeBlockPlan(sinks) : Seq[RelNodeBlock]
+    -buildRelNodeWrappers(node, parent)
+    -buildBlockPlan(node) : RelNodeBlock
+    -buildBlock(node, currentBlock, createNewBlockWhenMeetValidBreakPoint)
+    -isValidBreakPoint(node) : Boolean
+    -buildBlockOutputNodes(sinks)
+  }
+
+  class "RelNodeBlockPlanBuilder$（伴生对象）" as BlockPlanObject <<object>> {
+    +TABLE_OPTIMIZER_UNIONALL_AS_BREAKPOINT_ENABLED
+    +TABLE_OPTIMIZER_REUSE_OPTIMIZE_BLOCK_WITH_DIGEST_ENABLED
+    +buildRelNodeBlockPlan(sinkNodes, tableConfig) : Seq[RelNodeBlock]
+    -reuseRelNodes(relNodes, tableConfig) : Seq[RelNode]
+  }
+
+  class IntermediateRelTable {
+    +relNode : RelNode
+    +modifyKindSet : ModifyKindSet
+    +isUpdateBeforeRequired : Boolean
+  }
+
+  class SubplanReuser <<object>> {
+    +reuseDuplicatedSubplan(rels, tableConfig, flinkContext, flinkTypeFactory)
+  }
+
+  class SameRelObjectShuttle {
+    +visit(node) : RelNode
+  }
+}
+
+class "RelNode（Calcite）" as RelNode <<Calcite>>
+
+Optimizer <|.. CommonSubGraphBasedOptimizer
+CommonSubGraphBasedOptimizer <|-- StreamCommonSubGraphBasedOptimizer
+CommonSubGraphBasedOptimizer <|-- BatchCommonSubGraphBasedOptimizer
+
+StreamCommonSubGraphBasedOptimizer --> StreamPlanner : planner
+StreamPlanner ..> StreamCommonSubGraphBasedOptimizer : getOptimizer() «create»
+
+StreamCommonSubGraphBasedOptimizer ..> BlockPlanObject : doOptimize() 调用 buildRelNodeBlockPlan
+BatchCommonSubGraphBasedOptimizer ..> BlockPlanObject : doOptimize()
+BlockPlanObject ..> RelNodeBlockPlanBuilder : 多于一个根时 «create»
+BlockPlanObject ..> RelNodeBlock : new RelNodeBlock(root) «create»
+RelNodeBlockPlanBuilder *-- "0..*" RelNodeWrapper : node2Wrapper
+RelNodeBlockPlanBuilder o-- "0..*" RelNodeBlock : node2Block
+
+RelNodeBlock *-- "0..*" RelNodeBlock : childBlocks
+RelNodeBlock --> RelNode : outputNode / newOutputNode / optimizedPlan
+
+StreamCommonSubGraphBasedOptimizer ..> IntermediateRelTable : createIntermediateRelTable() «create»
+CommonSubGraphBasedOptimizer ..> IntermediateRelTable : wrapIntermediateRelTableToTableScan()
+CommonSubGraphBasedOptimizer ..> SubplanReuser : optimize()
+CommonSubGraphBasedOptimizer ..> SameRelObjectShuttle : optimize()
+@enduml

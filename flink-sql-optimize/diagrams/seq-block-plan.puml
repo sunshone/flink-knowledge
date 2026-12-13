@@ -1,0 +1,46 @@
+@startuml
+title 两个 sink 时的块计划：与单个 sink 的差别
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "StreamCommonSubGraphBasedOptimizer" as opt
+participant "RelNodeBlockPlanBuilder" as bpo <<object>>
+participant "RelNodeBlockPlanBuilder" as bp <<class>>
+participant "RelNodeBlock" as block
+participant "SubplanReuseShuttle" as shuttle
+
+opt -> bpo : buildRelNodeBlockPlan(roots, tableConfig)\n（doOptimize；roots.size == 2）
+activate bpo
+bpo -> bpo : ExpandTableScanShuttle 展开视图表
+opt 只有一个根
+  bpo --> opt : Seq(new RelNodeBlock(root))\n一个块覆盖整棵树，不做其它处理
+else 两个及以上的根
+  bpo -> bpo : reuseRelNodes(convertedRelNodes, tableConfig)
+  alt table.optimizer.reuse-optimize-block-with-digest-enabled=true\n（实验选项，默认 false）
+    bpo -> shuttle : accept(reuseShuttle)\nSubplanReuseContext 先按 digest 找出重复的子计划
+    shuttle --> bpo : 重复子计划合并为同一批对象的 DAG
+  else 默认配置
+    bpo -> bpo : 原样返回各棵树，不做合并
+  end
+  bpo -> bp : new RelNodeBlockPlanBuilder(tableConfig)\nbuilder.buildRelNodeBlockPlan(relNodeDag)
+  activate bp
+  bp -> bp : sinks.foreach(buildRelNodeWrappers(_, None))\n记录每个节点的父节点（按对象身份）
+  bp -> bp : buildBlockOutputNodes(sinks)\n节点的所有父节点都访问过之后才向下访问
+  bp -> bp : sinks.map(buildBlockPlan)\nbuildBlock：节点是合法断点且数据流向多个块输出时，\nnode2Block.getOrElseUpdate(node, new RelNodeBlock(node))\n建立子块并 currentBlock.addChild(childBlock)
+  bp --> bpo : sink 块
+  deactivate bp
+end
+bpo --> opt : sink 块列表\n（默认配置下两个 sink 块都没有子块；\n开启 digest 复用后各有 1 个子块）
+deactivate bpo
+
+opt -> block : 每个 sink 块：setUpdateBeforeRequired(false)\nsetMiniBatchInterval(…)
+opt 只有一个 sink 块
+  opt -> opt : optimizeTree 调用一次后返回\n（见“逻辑阶段时序”图）
+else 两个及以上的 sink 块：同一批块走三遍
+  opt -> block : 第一遍：optimizeBlock(b, isSinkBlock = true)\n只为推断各块的 modify kind
+  opt -> block : 第二遍：propagateUpdateKindAndMiniBatchInterval(b, …)\n内部先调用一次 optimizeTree，再把子块输出\n扫描上的 UpdateKind 与 MiniBatchInterval 特征写回子块
+  opt -> block : resetIntermediateResult(b)\n清掉第一遍留下的 newOutputNode、\noutputTableName 与 optimizedPlan
+  opt -> block : 第三遍：optimizeBlock(b, isSinkBlock = true)\n先优化还没有输出的子块；\n非 sink 块的结果包成 IntermediateRelTable，\n变成一个 LogicalTableScan 作为 newOutputNode
+end
+note over opt, block : 三遍都会为每个块调用 optimizeTree，即各跑一遍完整的程序链，\n所以多个 sink 时优化耗时高于单个 sink。\n此路径在探针中未被逐步打印（未在运行时验证）。
+@enduml

@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总览 · Flink SQL 逻辑优化与物理优化</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink SQL 逻辑优化与物理优化</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-logical-optimize.html">1 逻辑优化阶段</a>
+    <a href="2-physical-optimize.html">2 物理优化阶段</a>
+    <a href="3-class-diagrams.html">3 类图</a>
+    <a href="4-sequence-diagrams.html">4 时序图</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>原生 Flink 如何优化一个 SQL 作业：逻辑优化阶段与物理优化阶段</h1>
+<p class="lead">一条 SQL 在变成作业之前，要先被改写成物理计划。本站说明 Flink 1.19 的流模式下这个过程怎样完成：优化器怎样切分计划，程序链由哪些程序组成、按什么顺序运行，每个程序组对计划做了什么，以及 Exchange、ChangelogNormalize 这些节点是在哪一步出现的。</p>
+<p class="meta">源码依据：Flink <code>release-1.19</code>（commit <code>46cbe8bc9d9</code>），本地仓库 <code>/root/gfv/repos/flink</code>。运行证据：<code>verify/OptimizeProbe.java</code> 在原生 Flink 1.19.2 上逐个程序回放优化过程并打印中间计划，原始输出在 <code>demo-out/demo-output.txt</code>；探针只做规划，不向任何集群提交作业。</p>
+
+<h2 id="facts">应当记住的结论</h2>
+<ol>
+  <li><b>优化的入口只做转发，总流程是固定的。</b><code>PlannerBase.optimize</code> 调用 <code>getOptimizer.optimize(relNodes)</code>，并检查优化前后的根的数量相同（<!--SNIPPET:a:planner-optimize-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala">PlannerBase.scala:319-330</a>
+<!--/SNIPPET:a:planner-optimize-->）。<code>CommonSubGraphBasedOptimizer.optimize</code> 依次解析 hint、清除查询块别名、按块优化、展开中间表、执行 <code>postOptimize</code>、运行 <code>SameRelObjectShuttle</code> 与 <code>SubplanReuser</code>（<!--SNIPPET:a:csg-optimize-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/CommonSubGraphBasedOptimizer.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/CommonSubGraphBasedOptimizer.scala">CommonSubGraphBasedOptimizer.scala:78-109</a>
+<!--/SNIPPET:a:csg-optimize-->）。详见 <a href="1-logical-optimize.html#entry">1.1 节</a>。</li>
+  <li><b>计划先被切成块，每个块各运行一遍程序链。</b>只有一个 sink 时只有一个块，它覆盖整棵树（<!--SNIPPET:a:block-build-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala">RelNodeBlock.scala:387-404</a>
+<!--/SNIPPET:a:block-build-->）。流模式的程序链由 <code>FlinkStreamProgram.buildProgram</code> 构造，默认有 11 个程序组，开启 <code>table.optimizer.join-reorder-enabled</code> 后有 12 个；程序分 Hep 规则集、Volcano 与自定义三类（<!--SNIPPET:a:stream-program-names-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:29-45</a>
+<!--/SNIPPET:a:stream-program-names-->）。程序链全貌见 <a href="1-logical-optimize.html#chain">图 1-1</a>，程序组数量取自探针输出 <code>case_join_reorder_off:program_chain</code> 与 <code>case_join_reorder_on:program_chain</code>。</li>
+  <li><b>逻辑阶段与物理阶段以两次 Volcano 规划为界。</b><code>logical</code> 程序有 79 条规则，把节点换成 <code>FlinkLogical…</code>，输出特征是 <code>FlinkConventions.LOGICAL</code>（<!--SNIPPET:a:stream-program-logical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:243-250</a>
+<!--/SNIPPET:a:stream-program-logical-->）；<code>physical</code> 程序有 47 条规则，把节点换成 <code>StreamPhysical…</code>，输出特征是 <code>FlinkConventions.STREAM_PHYSICAL</code>（<!--SNIPPET:a:stream-program-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:275-282</a>
+<!--/SNIPPET:a:stream-program-physical-->、<!--SNIPPET:a:conventions-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala">FlinkConventions.scala:27-54</a>
+<!--/SNIPPET:a:conventions-->）。规则数是探针打印的数量。每个回放案例在 logical 程序（默认序号 [6]）与 physical 程序（默认序号 [9]）之后，节点名都有一次整体的变化，见 <a href="1-logical-optimize.html#cases">1.5 节</a>与 <a href="2-physical-optimize.html#physical">2.1 节</a>。</li>
+  <li><b>常见说法的更正：多个 sink 共用的子计划，在默认配置下不是只优化一次。</b>切分块时，只有当两棵树本来就共享同一批 <code>RelNode</code> 对象，或者开启了 <code>table.optimizer.reuse-optimize-block-with-digest-enabled</code>（实验选项，默认 false），构造器才会切出公共的子块（<!--SNIPPET:a:block-reuse-nodes-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala">RelNodeBlock.scala:414-425</a>
+<!--/SNIPPET:a:block-reuse-nodes-->、<!--SNIPPET:a:block-options-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/RelNodeBlock.scala">RelNodeBlock.scala:353-375</a>
+<!--/SNIPPET:a:block-options-->）。探针的 <code>case_blocks</code> 让两个 INSERT 共用同一个 Table 对象：默认配置下得到 2 个 sink 块，都没有子块，各自完整地运行程序链；优化之后 <code>SubplanReuser</code> 才把重复的子计划合并为同一个对象（<!--SNIPPET:a:subplan-reuser-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/reuse/SubplanReuser.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/reuse/SubplanReuser.scala">SubplanReuser.scala:55-74</a>
+<!--/SNIPPET:a:subplan-reuser-->）。证据见 <a href="1-logical-optimize.html#blocks-evidence">1.2 节</a>。</li>
+  <li><b>常见说法的更正：Exchange 不是由算子规则创建的。</b>算子规则只调用 <code>RelOptRule.convert(input, requiredTraitSet)</code> 声明输入需要的分布（<!--SNIPPET:a:physical-agg-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupAggregateRule.scala">StreamPhysicalGroupAggregateRule.scala:55-78</a>
+<!--/SNIPPET:a:physical-agg-rule-->）。创建 <code>StreamPhysicalExchange</code> 的是 <code>FlinkExpandConversionRule</code>：它作用于 <code>AbstractConverter</code>，在 <code>satisfyDistribution</code> 中创建 Exchange（<!--SNIPPET:a:expand-conversion-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:33-55</a>
+<!--/SNIPPET:a:expand-conversion-rule-->、<!--SNIPPET:a:satisfy-distribution-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:106-146</a>
+<!--/SNIPPET:a:satisfy-distribution-->）。两阶段聚合规则也直接调用 <code>satisfyDistribution</code>。详见 <a href="2-physical-optimize.html#exchange">2.2 节</a>。</li>
+  <li><b>常见说法的更正：把水位线推入数据源发生在逻辑改写阶段。</b><code>PushWatermarkIntoTableSourceScanRule</code> 与 <code>PushWatermarkIntoTableSourceScanAcrossCalcRule</code> 登记在 <code>logical_rewrite</code> 程序组的规则集合里（<!--SNIPPET:a:rs-logical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala">FlinkStreamRuleSets.scala:339-417</a>
+<!--/SNIPPET:a:rs-logical-rewrite-->）。物理改写组里名为“watermark transpose”的程序只把 <code>WatermarkAssigner</code> 移到 <code>ChangelogNormalize</code> 与 <code>Exchange</code> 之下（<!--SNIPPET:a:watermark-transpose-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java">WatermarkAssignerChangelogNormalizeTransposeRule.java:65-148</a>
+<!--/SNIPPET:a:watermark-transpose-rule-->，证据见 <a href="2-physical-optimize.html#e-watermark">2.4 节</a>）。这两条推入规则在探针中没有触发，前半句来自阅读源码。</li>
+  <li><b>常见说法的更正：upsert 源的 ChangelogNormalize 是在 PHYSICAL 程序中插入的。</b>插入它的是源扫描的物理规则 <code>StreamPhysicalTableSourceScanRule</code>（<!--SNIPPET:a:scan-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala">StreamPhysicalTableSourceScanRule.scala:67-91</a>
+<!--/SNIPPET:a:scan-rule-->）。changelog 推断程序只给节点标注 changelog 特征，并选定 Rank 的处理策略（<!--SNIPPET:a:changelog-inference-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala">FlinkChangelogModeInferenceProgram.scala:43-86</a>
+<!--/SNIPPET:a:changelog-inference-->）。探针的 <code>case_watermark_transpose</code> 中，ChangelogNormalize 出现在 [9] physical 这一步，见 <a href="2-physical-optimize.html#normalize">2.3 节</a>。</li>
+  <li><b>物理改写组负责 changelog 特征与 mini-batch。</b>它依次运行 watermark transpose、Changelog mode inference、mini-batch 特征初始化、mini-batch 间隔规则与 physical rewrite 五个子程序（<!--SNIPPET:a:stream-program-physical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:284-319</a>
+<!--/SNIPPET:a:stream-program-physical-rewrite-->）。探针中 Rank 的处理策略在这一组里从 <code>UndefinedStrategy</code> 变为 <code>AppendFastStrategy</code>（<code>case_rank</code>），开启 mini-batch 后聚合被拆成两阶段（<code>case_minibatch</code>）。详见 <a href="2-physical-optimize.html#rewrite">2.4 节</a>。</li>
+  <li><b>回放结果与真实的优化结果一致。</b>九个回放案例的最终计划都与 <code>PlannerBase.optimize(root)</code> 的结果相同（各案例的 <code>replay_check</code> 一节）。回放覆盖的是单个 sink 块的计划。</li>
+</ol>
+
+<h2 id="toc">目录</h2>
+<div class="cards">
+  <a class="card" href="1-logical-optimize.html"><b>1 逻辑优化阶段</b><span>入口、块计划、程序链，以及五个案例在各程序组之后的计划</span></a>
+  <a class="card" href="2-physical-optimize.html"><b>2 物理优化阶段</b><span>PHYSICAL 程序、Exchange 与 ChangelogNormalize 的来源、物理改写组、批模式差异</span></a>
+  <a class="card" href="3-class-diagrams.html"><b>3 类图</b><span>优化器与块计划、程序链与三类程序、约定与逻辑规则、物理规则</span></a>
+  <a class="card" href="4-sequence-diagrams.html"><b>4 时序图</b><span>逻辑阶段、物理阶段、Hep 程序、Volcano 程序、join-reorder 开关、两个 sink 的块计划</span></a>
+</div>
+
+<h2 id="cases">案例</h2>
+<p>探针为每个案例打印 SQL、优化前的计划、逐个程序回放的中间计划、规则归因与最终计划。<code>case_blocks</code> 不做逐程序回放，它打印块计划与优化后的结果。</p>
+<!--SNIPPET:cases-->
+<table class="grid"><thead><tr><th>案例</th><th>查询</th><th>用来说明</th><th>证据所在页面</th></tr></thead><tbody>
+<tr><td><code>case_filter_agg</code></td><td>带 HAVING 的分组聚合</td><td>谓词拆分后下推；Exchange 与 changelogMode 的出现</td><td><a href="1-logical-optimize.html#c-filter-agg">第 1、2 页</a></td></tr>
+<tr><td><code>case_project</code></td><td>两层投影加过滤</td><td>过滤移到投影之下、投影合并；changelog 特征的推断</td><td><a href="1-logical-optimize.html#c-project">第 1、2 页</a></td></tr>
+<tr><td><code>case_filter_join</code></td><td>两表连接加过滤</td><td>过滤与投影推入连接的两个输入</td><td><a href="1-logical-optimize.html#c-filter-join">第 1 页</a></td></tr>
+<tr><td><code>case_subquery</code></td><td>IN 子查询</td><td>子查询改写为 semi join</td><td><a href="1-logical-optimize.html#c-subquery">第 1 页</a></td></tr>
+<tr><td><code>case_rank</code></td><td>OVER 窗口加名次过滤（Top-N）</td><td>LogicalWindow → Rank → StreamPhysicalRank；处理策略的选定</td><td><a href="1-logical-optimize.html#c-rank">第 1、2 页</a></td></tr>
+<tr><td><code>case_minibatch</code></td><td>开启 mini-batch 的聚合</td><td>MiniBatchAssigner 与两阶段聚合</td><td><a href="2-physical-optimize.html#c-minibatch">第 2 页</a></td></tr>
+<tr><td><code>case_join_reorder_off</code></td><td>三表连接，join-reorder 关闭（默认）</td><td>11 个程序组；连接顺序不变</td><td><a href="1-logical-optimize.html#c-join-reorder">第 1 页</a></td></tr>
+<tr><td><code>case_join_reorder_on</code></td><td>同一查询，join-reorder 开启</td><td>12 个程序组；MultiJoin 与新的连接顺序</td><td><a href="1-logical-optimize.html#c-join-reorder">第 1 页</a></td></tr>
+<tr><td><code>case_blocks</code></td><td>一次翻译两个写入语句，共用同一个 Table 对象</td><td>块计划与优化后的子计划复用</td><td><a href="1-logical-optimize.html#blocks">第 1 页</a></td></tr>
+<tr><td><code>case_watermark_transpose</code></td><td>upsert 流上的分组窗口聚合</td><td>ChangelogNormalize 的来源；WatermarkAssigner 的位置调整</td><td><a href="2-physical-optimize.html#c-watermark">第 2 页</a></td></tr>
+</tbody></table>
+<!--/SNIPPET:cases-->
+
+<h2 id="reproduce">如何复现</h2>
+<p>探针直接调用规划器的内部方法，使用原生 Flink 发行版作为类路径，在进程内完成规划。它不提交作业。</p>
+<pre><code>FLINK_HOME=/opt/flink-1.19.2 bash verify/run.sh   # 编译并运行探针，输出写入 demo-out/demo-output.txt
+python3 tools/build.py                               # 渲染 12 张图，并把探针输出写回页面</code></pre>
+<p>页面不依赖网络，用浏览器打开 <code>index.html</code> 即可。构建与检查的完整命令见 <code>README.md</code>。</p>
+
+<h2 id="limits">本站没有做的事</h2>
+<ul>
+  <li><b>没有运行时的逐步推演。</b>逻辑优化与物理优化是规划阶段的工作，不存在“每处理一条记录之后”的运行时状态可以逐步核对。本站的运行证据是探针在优化过程中打印的中间计划。</li>
+  <li><b>没有核对 Calcite 的内部实现。</b>仓库里没有 Calcite 的源码。Hep 规划器与 Volcano 规划器内部如何匹配规则、如何选择计划，本站只引用 Flink 一侧的调用点。</li>
+  <li><b>没有运行批模式。</b>批模式与流模式的差异只来自阅读源码，见 <a href="2-physical-optimize.html#batch">2.6 节</a>。</li>
+  <li><b>没有逐步验证多个 sink 时的优化过程。</b>探针只直接调用了块计划的构造器，并比较了最终的优化结果。</li>
+</ul>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,110 @@
+@startuml
+title 约定（FlinkConventions）与逻辑规则
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ranksep 50
+skinparam nodesep 50
+left to right direction
+
+package "plan.nodes" {
+
+  class FlinkConventions <<object>> {
+    +LOGICAL : Convention.Impl
+    +STREAM_PHYSICAL : FlinkConvention
+    +BATCH_PHYSICAL : FlinkConvention
+  }
+
+  class FlinkConvention {
+    +useAbstractConvertersForConversion(fromTraits, toTraits) : Boolean
+  }
+
+  interface FlinkRelNode <<trait>>
+
+  interface FlinkLogicalRel <<trait>>
+
+  interface FlinkPhysicalRel <<trait>> {
+    +translateToExecNode(isCompiled) : ExecNode
+  }
+
+  interface StreamPhysicalRel <<trait>> {
+    +requireWatermark() : Boolean
+  }
+
+  abstract class Rank {
+    +partitionKey : ImmutableBitSet
+    +orderKey : RelCollation
+    +rankType : RankType
+    +rankRange : RankRange
+    +outputRankNumber : Boolean
+  }
+}
+
+package "plan.rules.logical" {
+
+  class FlinkSubQueryRemoveRule {
+    +{static} FILTER
+    +onMatch(call)
+  }
+
+  abstract class FlinkFilterJoinRule {
+    +{static} FILTER_INTO_JOIN
+    +{static} JOIN_CONDITION_PUSH
+  }
+
+  class FlinkFilterIntoJoinRule {
+    +matches(call) : Boolean
+    +onMatch(call)
+  }
+
+  abstract class FlinkLogicalRankRuleBase {
+    +onMatch(call)
+  }
+
+  class FlinkLogicalRankRuleForRangeEnd {
+    +matches(call) : Boolean
+  }
+
+  class "FlinkLogicalRankRule" as FlinkLogicalRankRuleObject <<object>> {
+    +INSTANCE
+    +CONSTANT_RANGE_INSTANCE
+  }
+}
+
+package "Calcite" {
+
+  class "Convention.Impl" as ConventionImpl <<Calcite>>
+
+  class "RelOptRule" as RelOptRule <<Calcite>>
+
+  class "RelRule" as RelRule <<Calcite>>
+
+  class "LogicalJoin" as LogicalJoin <<Calcite>>
+}
+
+class FlinkLogicalRank
+
+ConventionImpl <|-- FlinkConvention
+FlinkRelNode <|-- FlinkLogicalRel
+FlinkRelNode <|-- FlinkPhysicalRel
+FlinkPhysicalRel <|-- StreamPhysicalRel
+
+RelOptRule <|-- FlinkSubQueryRemoveRule
+RelRule <|-- FlinkFilterJoinRule
+FlinkFilterJoinRule <|-- FlinkFilterIntoJoinRule
+RelOptRule <|-- FlinkLogicalRankRuleBase
+FlinkLogicalRankRuleBase <|-- FlinkLogicalRankRuleForRangeEnd
+FlinkLogicalRankRuleObject ..> FlinkLogicalRankRuleForRangeEnd : new … «create»
+FlinkLogicalRankRuleForRangeEnd -[hidden]right- FlinkLogicalRankRuleObject
+
+FlinkConventions ..> ConventionImpl : LOGICAL = new Convention.Impl(…)
+FlinkConventions ..> FlinkConvention : STREAM_PHYSICAL、BATCH_PHYSICAL = new FlinkConvention(…)
+FlinkConventions ..> StreamPhysicalRel : classOf[StreamPhysicalRel]
+
+FlinkSubQueryRemoveRule ..> LogicalJoin : onMatch() «create» semi join
+FlinkLogicalRankRuleBase ..> FlinkLogicalRank : onMatch() «create»
+Rank <|-- FlinkLogicalRank
+FlinkLogicalRel <|.. FlinkLogicalRank
+@enduml

@@ -1,0 +1,40 @@
+@startuml
+title 一个 Volcano 程序的执行过程（以 logical 程序为例）
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "FlinkChainedProgram" as chain
+participant "FlinkVolcanoProgram" as vp <<logical>>
+participant "RelNode" as root <<root>>
+participant "VolcanoPlanner" as planner <<Calcite>>
+participant "Programs" as programs <<Calcite>>
+participant "FlinkLogicalCalc.CONVERTER 等" as conv <<ConverterRule>>
+participant "FlinkRelMdNonCumulativeCost" as md <<object>>
+
+chain -> vp : optimize(root, context)
+activate vp
+vp -> vp : rules 为空时直接返回 root\nrequiredOutputTraits 未设置时抛出 TableException
+vp -> root : getTraitSet()
+vp -> vp : targetTraits =\nroot.getTraitSet.plusAll([LOGICAL]).simplify()
+vp -> root : getCluster().getPlanner()
+root --> vp : VolcanoPlanner\n（不是在这里创建：它由 PlannerContext\n在创建规划器上下文时创建一次）
+vp -> programs : Programs.ofRules(LOGICAL_OPT_RULES)
+vp -> md : THREAD_PLANNER.set(planner)
+vp -> programs : optProgram.run(planner, root,\n  targetTraits, ImmutableList.of(), ImmutableList.of())
+activate programs
+
+note over programs, conv : 以下发生在 Volcano 规划器内部，\n属于 Calcite，未核对源码；方括号里是 Flink 一侧的依据
+programs -> conv : LOGICAL_CONVERTERS 中的 ConverterRule 命中\nConvention.NONE 的 LogicalCalc 等节点
+conv -> planner : RelOptRule.convert(calc.getInput, FlinkConventions.LOGICAL)\nFlinkLogicalCalc.create(newInput, calc.getProgram)\n（FlinkLogicalCalc.scala:53-68）
+conv --> programs : 带 FlinkConventions.LOGICAL 特征的 FlinkLogicalCalc
+programs --> vp : 满足 targetTraits 的根
+
+alt 无法规划
+  programs --> vp : CannotPlanException、TableException、AssertionError\n或包装了 TableException 的 RuntimeException
+  vp -> vp : 抛出 TableException("Cannot generate a valid\n  execution plan for the given query: …")\n消息中附带计划文本
+end
+deactivate programs
+vp -> md : finally：THREAD_PLANNER.remove()
+vp --> chain : 根都带 LOGICAL 特征的计划\n（节点名全部变为 FlinkLogical…）
+deactivate vp
+@enduml

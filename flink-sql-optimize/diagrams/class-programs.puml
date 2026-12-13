@@ -1,0 +1,172 @@
+@startuml
+title 程序链与三类优化程序
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam ranksep 40
+skinparam nodesep 60
+left to right direction
+
+package "plan.optimize.program" {
+
+  interface "FlinkOptimizeProgram[OC]" as FlinkOptimizeProgram <<trait>> {
+    +optimize(root: RelNode, context: OC) : RelNode
+  }
+
+  class "FlinkChainedProgram[OC]" as FlinkChainedProgram {
+    -programNames : ArrayList[String]
+    -programMap : HashMap[String, FlinkOptimizeProgram[OC]]
+    +optimize(root, context) : RelNode
+    +get(name)
+    +getFlinkRuleSetProgram(name)
+    +addLast(name, program) : Boolean
+    +addFirst(name, program) : Boolean
+    +addBefore(nameOfBefore, name, program) : Boolean
+    +remove(name)
+    +getProgramNames() : List[String]
+  }
+
+  class "FlinkGroupProgram[OC]" as FlinkGroupProgram {
+    -programs : ArrayList[(FlinkOptimizeProgram[OC], String)]
+    -iterations : Int = 1
+    +optimize(root, context) : RelNode
+    +addProgram(program, description)
+    +setIterations(iterations)
+  }
+
+  abstract class "FlinkRuleSetProgram[OC]" as FlinkRuleSetProgram {
+    #rules : List[RelOptRule]
+    +add(ruleSet)
+    +remove(ruleSet)
+    +replaceAll(ruleSet)
+    +contains(rule) : Boolean
+  }
+
+  class "FlinkHepRuleSetProgram[OC]" as FlinkHepRuleSetProgram {
+    -matchOrder : HepMatchOrder = ARBITRARY
+    -matchLimit : Int = MAX_VALUE
+    -executionType = RULE_SEQUENCE
+    -requestedRootTraits : Option[Array[RelTrait]]
+    +optimize(input, context) : RelNode
+    +setHepMatchOrder(matchOrder)
+    +setMatchLimit(matchLimit)
+    +setHepRulesExecutionType(executionType)
+    +setRequestedRootTraits(relTraits)
+  }
+
+  class "FlinkHepProgram[OC]" as FlinkHepProgram {
+    -hepProgram : Option[HepProgram]
+    -requestedRootTraits : Option[Array[RelTrait]]
+    +optimize(root, context) : RelNode
+    +setHepProgram(hepProgram)
+    +setRequestedRootTraits(relTraits)
+  }
+
+  class "FlinkVolcanoProgram[OC]" as FlinkVolcanoProgram {
+    #requiredOutputTraits : Option[Array[RelTrait]]
+    +optimize(root, context) : RelNode
+    +setRequiredOutputTraits(relTraits)
+  }
+
+  class "FlinkGroupProgramBuilder[OC]" as FlinkGroupProgramBuilder {
+    -groupProgram
+    +addProgram(program, description)
+    +setIterations(iterations)
+    +build()
+  }
+
+  class "FlinkHepRuleSetProgramBuilder[OC]" as FlinkHepRuleSetProgramBuilder {
+    -hepRuleSetProgram
+    +setHepRulesExecutionType(executionType)
+    +setHepMatchOrder(matchOrder)
+    +add(ruleSet)
+    +build()
+  }
+
+  class "FlinkVolcanoProgramBuilder[OC]" as FlinkVolcanoProgramBuilder {
+    -volcanoProgram
+    +add(ruleSet)
+    +setRequiredOutputTraits(relTraits)
+    +build()
+  }
+}
+
+package "自定义程序（直接改写计划）" {
+
+  class "FlinkDecorrelateProgram[OC]" as FlinkDecorrelateProgram {
+    +optimize(root, context) : RelNode
+  }
+
+  class "FlinkRelTimeIndicatorProgram[OC]" as FlinkRelTimeIndicatorProgram {
+    +optimize(input, context) : RelNode
+  }
+
+  class FlinkChangelogModeInferenceProgram {
+    +optimize(root, context: StreamOptimizeContext) : RelNode
+  }
+
+  class FlinkMiniBatchIntervalTraitInitProgram {
+    +optimize(input, context: StreamOptimizeContext) : RelNode
+  }
+}
+
+package "Calcite" {
+
+  class "RelOptRule" as RelOptRule <<Calcite>>
+
+  class "HepProgram" as HepProgram <<Calcite>>
+
+  class "HepPlanner" as HepPlanner <<Calcite>>
+
+  class "VolcanoPlanner" as VolcanoPlanner <<Calcite>>
+
+  class "Programs" as Programs <<Calcite>>
+}
+
+class FlinkStreamProgram <<object>> {
+  +SUBQUERY_REWRITE … PHYSICAL_REWRITE : String
+  +buildProgram(tableConfig) : FlinkChainedProgram[StreamOptimizeContext]
+}
+
+class FlinkStreamRuleSets <<object>> {
+  +SEMI_JOIN_RULES : RuleSet
+  +DEFAULT_REWRITE_RULES : RuleSet
+  +LOGICAL_OPT_RULES : RuleSet
+  +LOGICAL_REWRITE : RuleSet
+  +PHYSICAL_OPT_RULES : RuleSet
+  +PHYSICAL_REWRITE : RuleSet
+}
+
+FlinkOptimizeProgram <|.. FlinkChainedProgram
+FlinkOptimizeProgram <|.. FlinkGroupProgram
+FlinkOptimizeProgram <|.. FlinkRuleSetProgram
+FlinkOptimizeProgram <|.. FlinkHepProgram
+FlinkRuleSetProgram <|-- FlinkHepRuleSetProgram
+FlinkRuleSetProgram <|-- FlinkVolcanoProgram
+FlinkOptimizeProgram <|.. FlinkDecorrelateProgram
+FlinkOptimizeProgram <|.. FlinkRelTimeIndicatorProgram
+FlinkOptimizeProgram <|.. FlinkChangelogModeInferenceProgram
+FlinkOptimizeProgram <|.. FlinkMiniBatchIntervalTraitInitProgram
+
+FlinkOptimizeProgram "0..*" --* FlinkChainedProgram : programMap
+FlinkOptimizeProgram "0..*" --* FlinkGroupProgram : programs
+FlinkRuleSetProgram *-- "0..*" RelOptRule : rules
+FlinkGroupProgram --* FlinkGroupProgramBuilder : groupProgram
+FlinkHepRuleSetProgram --* FlinkHepRuleSetProgramBuilder : hepRuleSetProgram
+FlinkVolcanoProgram --* FlinkVolcanoProgramBuilder : volcanoProgram
+
+FlinkHepRuleSetProgram ..> FlinkHepProgram : optimize() «create»
+FlinkHepProgram ..> HepPlanner : optimize() «create»
+FlinkHepProgram --> HepProgram : hepProgram
+FlinkVolcanoProgram ..> VolcanoPlanner : root.getCluster.getPlanner
+FlinkVolcanoProgram ..> Programs : ofRules(rules)
+
+FlinkStreamProgram ..> FlinkChainedProgram : buildProgram() «create»
+FlinkStreamProgram ..> FlinkGroupProgram : «create»
+FlinkStreamProgram ..> FlinkHepRuleSetProgram : «create»
+FlinkStreamProgram ..> FlinkVolcanoProgram : «create»
+FlinkStreamProgram ..> FlinkDecorrelateProgram : 自定义程序 «create»
+FlinkStreamProgram ..> FlinkStreamRuleSets : 读取规则集合
+@enduml

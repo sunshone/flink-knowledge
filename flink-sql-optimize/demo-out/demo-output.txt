@@ -1,0 +1,1506 @@
+#### BEGIN case_filter_agg
+---- sql
+-- 聚合之上的 HAVING 条件被拆开：只引用分组键的谓词下推到聚合之下，引用聚合结果的谓词留在聚合之上
+INSERT INTO bh_agg
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src
+GROUP BY category
+HAVING category = 'book' AND SUM(sales) > 20
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
++- LogicalFilter(condition=[AND(=($0, _UTF-16LE'book'), >($1, 20))])
+   +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+      +- LogicalProject(category=[$0], sales=[$2])
+         +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
++- Calc(select=[category, total, cnt], where=[>(total, 20)])
+   +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+      +- Exchange(distribution=[hash[category]])
+         +- Calc(select=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE" AS VARCHAR(2147483647) CHARACTER SET "UTF-16LE") AS category, sales], where=[=(category, _UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE")])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+  StreamPhysicalCalc(select=[category, total, cnt], where=[>(total, 20)])
+    StreamPhysicalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt])
+      StreamPhysicalExchange(distribution=[hash[category]])
+        StreamPhysicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')])
+          StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> unchanged
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+      +- LogicalFilter(condition=[>($1, 20)])
+         +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+            +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+               +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+                  +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+      +- LogicalFilter(condition=[>($1, 20)])
+         +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+            +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$1])
+               +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+                  +- LogicalProject(category=[$0], sales=[$2])
+                     +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+      +- FlinkLogicalCalc(select=[category, total, cnt], where=[>(total, 20)])
+         +- FlinkLogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+            +- FlinkLogicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')])
+               +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- Calc(select=[category, total, cnt], where=[>(total, 20)], changelogMode=[NONE])
+         +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+               +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')], changelogMode=[NONE])
+                  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- Calc(select=[category, total, cnt], where=[>(total, 20)], changelogMode=[I,UB,UA])
+         +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UB,UA])
+            +- Exchange(distribution=[hash[category]], changelogMode=[I])
+               +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')], changelogMode=[I])
+                  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+    其余 27 条规则单独应用时计划不变
+[4] predicate_pushdown.0.0  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    其余 1 条规则单独应用时计划不变
+[4] predicate_pushdown.0.1  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14)
+    单独应用即改变计划: FilterAggregateTransposeRule [FilterAggregateTransposeRule]
+        LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+        +- LogicalFilter(condition=[>($1, 20)])
+           +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+              +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+                 +- LogicalProject(category=[$0], sales=[$2])
+                    +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 13 条规则单独应用时计划不变
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+    单独应用即改变计划: ProjectFilterTransposeRule [ProjectFilterTransposeRule]
+        LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+        +- LogicalFilter(condition=[>($1, 20)])
+           +- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+              +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$1])
+                 +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+                    +- LogicalProject(category=[$0], sales=[$2])
+                       +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 7 条规则单独应用时计划不变
+#### END case_filter_agg
+#### BEGIN case_project
+---- sql
+-- 投影改写：上层的投影只保留两列，下层的投影没有被用到的列不再计算，过滤与投影合并为一个 Calc
+INSERT INTO bh_simple
+SELECT category, sales FROM (
+  SELECT category, product, sales, sales * 2 AS double_sales FROM sales_src) t
+WHERE category = 'book'
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
++- LogicalProject(category=[$0], sales=[$2])
+   +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+      +- LogicalProject(category=[$0], product=[$1], sales=[$2], double_sales=[*($2, 2)])
+         +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
++- Calc(select=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE" AS VARCHAR(2147483647) CHARACTER SET "UTF-16LE") AS category, sales], where=[=(category, _UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE")])
+   +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+  StreamPhysicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')])
+    StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+         +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+            +- LogicalProject(category=[$0], product=[$1], sales=[$2], double_sales=[*($2, 2)])
+               +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+         +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$1], sales=[$2], double_sales=[*($2, 2)])
+            +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+               +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$1])
+         +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+            +- LogicalProject(category=[$0], sales=[$2])
+               +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+      +- FlinkLogicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')])
+         +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales], changelogMode=[NONE])
+      +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')], changelogMode=[NONE])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales], changelogMode=[NONE])
+      +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')], changelogMode=[I])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+    单独应用即改变计划: ProjectReduceExpressionsRule [ReduceExpressionsRule(Project)]
+        LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+           +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+              +- LogicalProject(category=[$0], product=[$1], sales=[$2], double_sales=[*($2, 2)])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 26 条规则单独应用时计划不变
+[4] predicate_pushdown.0.1  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14)
+    单独应用即改变计划: FlinkFilterProjectTransposeRule [FlinkFilterProjectTransposeRule]
+        LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+           +- LogicalProject(category=[$0], product=[$1], sales=[$2], double_sales=[*($2, 2)])
+              +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 13 条规则单独应用时计划不变
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+    单独应用即改变计划: FlinkProjectMergeRule [FlinkProjectMergeRule]
+        LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], sales=[$2])
+           +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+              +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 7 条规则单独应用时计划不变
+#### END case_project
+#### BEGIN case_filter_join
+---- sql
+-- 连接之上的过滤条件被推入连接的两个输入，投影只把连接用到的列留给连接
+INSERT INTO bh_join
+SELECT l.category, r.product, l.sales, r.price
+FROM sales_src l JOIN dim_src r ON l.product = r.product
+WHERE l.category = 'book' AND r.price > 10
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
++- LogicalProject(category=[$0], product=[$3], sales=[$2], price=[$4])
+   +- LogicalFilter(condition=[AND(=($0, _UTF-16LE'book'), >($4, 10))])
+      +- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+         :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+         +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
++- Calc(select=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE" AS VARCHAR(2147483647) CHARACTER SET "UTF-16LE") AS category, product0 AS product, sales, price])
+   +- Join(joinType=[InnerJoin], where=[=(product, product0)], select=[product, sales, product0, price], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+      :- Exchange(distribution=[hash[product]])
+      :  +- Calc(select=[product, sales], where=[=(category, _UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE")])
+      :     +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+      +- Exchange(distribution=[hash[product]])
+         +- Calc(select=[product, price], where=[>(price, 10)])
+            +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+  StreamPhysicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product0 AS product, sales, price])
+    StreamPhysicalJoin(joinType=[InnerJoin], where=[=(product, product0)], select=[product, sales, product0, price], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+      StreamPhysicalExchange(distribution=[hash[product]])
+        StreamPhysicalCalc(select=[product, sales], where=[=(category, 'book')])
+          StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+      StreamPhysicalExchange(distribution=[hash[product]])
+        StreamPhysicalCalc(select=[product, price], where=[>(price, 10)])
+          StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$3], sales=[$2], price=[$4])
+         +- LogicalFilter(condition=[AND(=($0, _UTF-16LE'book'), >($4, 10))])
+            +- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+               :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+               +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$3], sales=[$2], price=[$4])
+         +- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+            :- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+            :  +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+            +- LogicalFilter(condition=[>($1, 10)])
+               +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+      +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$2], sales=[$1], price=[$3])
+         +- LogicalJoin(condition=[=($0, $2)], joinType=[inner])
+            :- LogicalProject(product=[$1], sales=[$2])
+            :  +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+            :     +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+            +- LogicalFilter(condition=[>($1, 10)])
+               +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+      +- FlinkLogicalCalc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product0 AS product, sales, price])
+         +- FlinkLogicalJoin(condition=[=($0, $2)], joinType=[inner])
+            :- FlinkLogicalCalc(select=[product, sales], where=[=(category, 'book')])
+            :  +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+            +- FlinkLogicalCalc(select=[product, price], where=[>(price, 10)])
+               +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price], changelogMode=[NONE])
+      +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product0 AS product, sales, price], changelogMode=[NONE])
+         +- Join(joinType=[InnerJoin], where=[=(product, product0)], select=[product, sales, product0, price], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+            :- Exchange(distribution=[hash[product]], changelogMode=[NONE])
+            :  +- Calc(select=[product, sales], where=[=(category, 'book')], changelogMode=[NONE])
+            :     +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[product]], changelogMode=[NONE])
+               +- Calc(select=[product, price], where=[>(price, 10)], changelogMode=[NONE])
+                  +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price], changelogMode=[NONE])
+      +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product0 AS product, sales, price], changelogMode=[I])
+         +- Join(joinType=[InnerJoin], where=[=(product, product0)], select=[product, sales, product0, price], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+            :- Exchange(distribution=[hash[product]], changelogMode=[I])
+            :  +- Calc(select=[product, sales], where=[=(category, 'book')], changelogMode=[I])
+            :     +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+            +- Exchange(distribution=[hash[product]], changelogMode=[I])
+               +- Calc(select=[product, price], where=[>(price, 10)], changelogMode=[I])
+                  +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+    单独应用即改变计划: ProjectReduceExpressionsRule [ReduceExpressionsRule(Project)]
+        LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$3], sales=[$2], price=[$4])
+           +- LogicalFilter(condition=[AND(=($0, _UTF-16LE'book'), >($4, 10))])
+              +- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+                 :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+
+    其余 26 条规则单独应用时计划不变
+[4] predicate_pushdown.0.1  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14)
+    单独应用即改变计划: FlinkFilterIntoJoinRule [FlinkFilterIntoJoinRule]
+        LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$3], sales=[$2], price=[$4])
+           +- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+              :- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+              :  +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+              +- LogicalFilter(condition=[>($1, 10)])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+
+    其余 13 条规则单独应用时计划不变
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+    单独应用即改变计划: FlinkProjectJoinTransposeRule [FlinkProjectJoinTransposeRule]
+        LogicalSink(table=[default_catalog.default_database.bh_join], fields=[category, product, sales, price])
+        +- LogicalProject(category=[CAST(_UTF-16LE'book':VARCHAR(2147483647) CHARACTER SET "UTF-16LE"):VARCHAR(2147483647) CHARACTER SET "UTF-16LE"], product=[$2], sales=[$1], price=[$3])
+           +- LogicalJoin(condition=[=($0, $2)], joinType=[inner])
+              :- LogicalProject(product=[$1], sales=[$2])
+              :  +- LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+              :     +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+              +- LogicalProject(product=[$0], price=[$1])
+                 +- LogicalFilter(condition=[>($1, 10)])
+                    +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+
+    其余 7 条规则单独应用时计划不变
+#### END case_filter_join
+#### BEGIN case_subquery
+---- sql
+-- IN 子查询：过滤条件里的子查询先被改写成 semi join，随后去掉子查询节点
+INSERT INTO bh_sub
+SELECT category, product, sales FROM sales_src
+WHERE product IN (SELECT product FROM dim_src WHERE price > 10)
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
++- LogicalProject(category=[$0], product=[$1], sales=[$2])
+   +- LogicalFilter(condition=[IN($1, {
+LogicalProject(product=[$0])
+  LogicalFilter(condition=[>($1, 10)])
+    LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+})])
+      +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
++- Join(joinType=[LeftSemiJoin], where=[=(product, product0)], select=[category, product, sales], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+   :- Exchange(distribution=[hash[product]])
+   :  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+   +- Exchange(distribution=[hash[product]])
+      +- Calc(select=[product], where=[>(price, 10)])
+         +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+  StreamPhysicalJoin(joinType=[LeftSemiJoin], where=[=(product, product0)], select=[category, product, sales], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+    StreamPhysicalExchange(distribution=[hash[product]])
+      StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+    StreamPhysicalExchange(distribution=[hash[product]])
+      StreamPhysicalCalc(select=[product], where=[>(price, 10)])
+        StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+      +- LogicalProject(category=[$0], product=[$1], sales=[$2])
+         +- LogicalJoin(condition=[=($1, $3)], joinType=[semi])
+            :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+            +- LogicalProject(product=[$0])
+               +- LogicalFilter(condition=[>($1, 10)])
+                  +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> unchanged
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+      +- LogicalJoin(condition=[=($1, $3)], joinType=[semi])
+         :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+         +- LogicalProject(product=[$0])
+            +- LogicalFilter(condition=[>($1, 10)])
+               +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+      +- FlinkLogicalJoin(condition=[=($1, $3)], joinType=[semi])
+         :- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+         +- FlinkLogicalCalc(select=[product], where=[>(price, 10)])
+            +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales], changelogMode=[NONE])
+      +- Join(joinType=[LeftSemiJoin], where=[=(product, product0)], select=[category, product, sales], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+         :- Exchange(distribution=[hash[product]], changelogMode=[NONE])
+         :  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+         +- Exchange(distribution=[hash[product]], changelogMode=[NONE])
+            +- Calc(select=[product], where=[>(price, 10)], changelogMode=[NONE])
+               +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales], changelogMode=[NONE])
+      +- Join(joinType=[LeftSemiJoin], where=[=(product, product0)], select=[category, product, sales], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+         :- Exchange(distribution=[hash[product]], changelogMode=[I])
+         :  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+         +- Exchange(distribution=[hash[product]], changelogMode=[I])
+            +- Calc(select=[product], where=[>(price, 10)], changelogMode=[I])
+               +- TableSourceScan(table=[[default_catalog, default_database, dim_src]], fields=[product, price], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[0] subquery_rewrite.1  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5)
+    单独应用即改变计划: FlinkSubQueryRemoveRule [FlinkSubQueryRemoveRule:Filter]
+        LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+        +- LogicalProject(category=[$0], product=[$1], sales=[$2])
+           +- LogicalJoin(condition=[=($1, $3)], joinType=[semi])
+              :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+              +- LogicalProject(product=[$0])
+                 +- LogicalFilter(condition=[>($1, 10)])
+                    +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+
+    其余 4 条规则单独应用时计划不变
+[0] subquery_rewrite.2  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3)
+    其余 3 条规则单独应用时计划不变
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+    单独应用即改变计划: ProjectRemoveRule [ProjectRemoveRule]
+        LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+        +- LogicalJoin(condition=[=($1, $3)], joinType=[semi])
+           :- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+           +- LogicalProject(product=[$0])
+              +- LogicalFilter(condition=[>($1, 10)])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, dim_src]])
+
+    其余 7 条规则单独应用时计划不变
+#### END case_subquery
+#### BEGIN case_rank
+---- sql
+-- 窗口排名：OVER 窗口加上对名次的过滤被识别为 Top-N，改写成 Rank 节点
+INSERT INTO bh_rank
+SELECT category, product, sales, rownum FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS rownum
+  FROM sales_src) t
+WHERE rownum <= 2
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
++- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[$3])
+   +- LogicalFilter(condition=[<=($3, 2)])
+      +- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+         +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
+   +- Exchange(distribution=[hash[category]])
+      +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
+  StreamPhysicalRank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
+    StreamPhysicalExchange(distribution=[hash[category]])
+      StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
+      +- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[$3])
+         +- LogicalFilter(condition=[<=($3, 2)])
+            +- LogicalWindow(window#0=[window(partition {0} order by [2 DESC-nulls-last] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+               +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
+      +- LogicalFilter(condition=[<=($3, 2)])
+         +- LogicalWindow(window#0=[window(partition {0} order by [2 DESC-nulls-last] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+            +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
+      +- FlinkLogicalCalc(select=[category, product, sales, w0$o0], where=[<=(w0$o0, 2)])
+         +- FlinkLogicalOverAggregate(window#0=[window(partition {0} order by [2 DESC-nulls-last] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+            +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
+      +- FlinkLogicalRank(rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
+         +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
+      +- Rank(strategy=[UndefinedStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[NONE])
+         +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
+      +- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+    单独应用即改变计划: ProjectToLogicalProjectAndWindowRule [ProjectToWindowRule:project]
+        LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
+        +- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[$3])
+           +- LogicalFilter(condition=[<=($3, 2)])
+              +- LogicalWindow(window#0=[window(partition {0} order by [2 DESC-nulls-last] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 26 条规则单独应用时计划不变
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+    单独应用即改变计划: ProjectRemoveRule [ProjectRemoveRule]
+        LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
+        +- LogicalFilter(condition=[<=($3, 2)])
+           +- LogicalWindow(window#0=[window(partition {0} order by [2 DESC-nulls-last] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+              +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+
+    其余 7 条规则单独应用时计划不变
+[7] logical_rewrite.0  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35)
+    单独应用即改变计划: FlinkLogicalRankRuleForRangeEnd [FlinkLogicalRankRuleForRangeEnd]
+        FlinkLogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
+        +- FlinkLogicalRank(rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
+           +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+
+    其余 34 条规则单独应用时计划不变
+---- optimized_changelog
+-- explainSql(sql, CHANGELOG_MODE)：Rank 节点选定了处理策略，changelogMode 由推断得出
+Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+#### END case_rank
+#### BEGIN case_minibatch
+---- sql
+-- 开启 mini-batch（table.exec.mini-batch.enabled=true，allow-latency=5s，size=5000）的聚合：计划中出现 MiniBatchAssigner，聚合被改写成 Local 与 Global 两阶段
+INSERT INTO bh_agg
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src GROUP BY category
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
++- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+   +- LogicalProject(category=[$0], sales=[$2])
+      +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
++- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt])
+   +- Exchange(distribution=[hash[category]])
+      +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1])
+         +- Calc(select=[category, sales])
+            +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime])
+               +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+  StreamPhysicalGlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt])
+    StreamPhysicalExchange(distribution=[hash[category]])
+      StreamPhysicalLocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1])
+        StreamPhysicalCalc(select=[category, sales])
+          StreamPhysicalMiniBatchAssigner(interval=[5000ms], mode=[ProcTime])
+            StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> unchanged
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
+      +- FlinkLogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+         +- FlinkLogicalCalc(select=[category, sales])
+            +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[NONE])
+         +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+            +- Calc(select=[category, sales], changelogMode=[NONE])
+               +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UA])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- Calc(select=[category, sales], changelogMode=[I])
+               +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UA])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- Calc(select=[category, sales], changelogMode=[I])
+               +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt], changelogMode=[I,UA])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1], changelogMode=[I])
+               +- Calc(select=[category, sales], changelogMode=[I])
+                  +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                     +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[10] physical_rewrite.3  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1)
+    单独应用即改变计划: MiniBatchIntervalInferRule [MiniBatchIntervalInferRule]
+        Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+        +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UA])
+           +- Exchange(distribution=[hash[category]], changelogMode=[I])
+              +- Calc(select=[category, sales], changelogMode=[I])
+                 +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                    +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+
+    其余 0 条规则单独应用时计划不变
+[10] physical_rewrite.4  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4)
+    单独应用即改变计划: TwoStageOptimizedAggregateRule [TwoStageOptimizedAggregateRule]
+        Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+        +- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt], changelogMode=[I,UA])
+           +- Exchange(distribution=[hash[category]], changelogMode=[I])
+              +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1], changelogMode=[I])
+                 +- Calc(select=[category, sales], changelogMode=[I])
+                    +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                       +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+
+    其余 3 条规则单独应用时计划不变
+---- optimized_changelog
+-- explainSql(sql, CHANGELOG_MODE)：每个节点的 changelogMode
+Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
++- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt], changelogMode=[I,UA])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1], changelogMode=[I])
+         +- Calc(select=[category, sales], changelogMode=[I])
+            +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+               +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+#### END case_minibatch
+#### BEGIN case_join_reorder_off
+---- sql
+-- 同一条三表连接查询，table.optimizer.join-reorder-enabled = false（SQL 里 big_src 上有 1 个谓词，mid_src 与 small_src 上各有 2 个；谓词改写还会由 d > 10 与 b = d 推导出 b > 10）
+INSERT INTO bh_reorder
+SELECT a, b, c, d, e, f, g
+FROM big_src
+  JOIN mid_src ON b = d
+  JOIN small_src ON e = f
+WHERE c > 100 AND d > 10 AND e > 10 AND f > 10 AND g > 10
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
++- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+   +- LogicalFilter(condition=[AND(>($2, 100), >($3, 10), >($4, 10), >($5, 10), >($6, 10))])
+      +- LogicalJoin(condition=[=($4, $5)], joinType=[inner])
+         :- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+         :  :- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+         :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+         +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
++- Join(joinType=[InnerJoin], where=[=(e, f)], select=[a, b, c, d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+   :- Exchange(distribution=[hash[e]])
+   :  +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[a, b, c, d, e], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+   :     :- Exchange(distribution=[hash[b]])
+   :     :  +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+   :     :     +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+   :     +- Exchange(distribution=[hash[d]])
+   :        +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+   :           +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+   +- Exchange(distribution=[hash[f]])
+      +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+         +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+  StreamPhysicalJoin(joinType=[InnerJoin], where=[=(e, f)], select=[a, b, c, d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+    StreamPhysicalExchange(distribution=[hash[e]])
+      StreamPhysicalJoin(joinType=[InnerJoin], where=[=(b, d)], select=[a, b, c, d, e], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+        StreamPhysicalExchange(distribution=[hash[b]])
+          StreamPhysicalCalc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+            StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+        StreamPhysicalExchange(distribution=[hash[d]])
+          StreamPhysicalCalc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+            StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+    StreamPhysicalExchange(distribution=[hash[f]])
+      StreamPhysicalCalc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+        StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> unchanged
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+         +- LogicalJoin(condition=[=($4, $5)], joinType=[inner])
+            :- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+            :  :- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+            :  :  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+            :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            :     +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+            +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+               +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalJoin(condition=[=($4, $5)], joinType=[inner])
+         :- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+         :  :- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+         :  :  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+         :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+         :     +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+         +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            +- LogicalProject(f=[$0], g=[$1])
+               +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- FlinkLogicalJoin(condition=[=($4, $5)], joinType=[inner])
+         :- FlinkLogicalJoin(condition=[=($1, $3)], joinType=[inner])
+         :  :- FlinkLogicalCalc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+         :  :  +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+         :  +- FlinkLogicalCalc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+         :     +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+         +- FlinkLogicalCalc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+            +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g], changelogMode=[NONE])
+      +- Join(joinType=[InnerJoin], where=[=(e, f)], select=[a, b, c, d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+         :- Exchange(distribution=[hash[e]], changelogMode=[NONE])
+         :  +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[a, b, c, d, e], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+         :     :- Exchange(distribution=[hash[b]], changelogMode=[NONE])
+         :     :  +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))], changelogMode=[NONE])
+         :     :     +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c], changelogMode=[NONE])
+         :     +- Exchange(distribution=[hash[d]], changelogMode=[NONE])
+         :        +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))], changelogMode=[NONE])
+         :           +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e], changelogMode=[NONE])
+         +- Exchange(distribution=[hash[f]], changelogMode=[NONE])
+            +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))], changelogMode=[NONE])
+               +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g], changelogMode=[NONE])
+      +- Join(joinType=[InnerJoin], where=[=(e, f)], select=[a, b, c, d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+         :- Exchange(distribution=[hash[e]], changelogMode=[I])
+         :  +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[a, b, c, d, e], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+         :     :- Exchange(distribution=[hash[b]], changelogMode=[I])
+         :     :  +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))], changelogMode=[I])
+         :     :     +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c], changelogMode=[I])
+         :     +- Exchange(distribution=[hash[d]], changelogMode=[I])
+         :        +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))], changelogMode=[I])
+         :           +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e], changelogMode=[I])
+         +- Exchange(distribution=[hash[f]], changelogMode=[I])
+            +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))], changelogMode=[I])
+               +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h], changelogMode=[I])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[4] predicate_pushdown.0.0  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    其余 1 条规则单独应用时计划不变
+---- program_chain
+-- 程序链的组成：FlinkStreamProgram.buildProgram(tableConfig) 在当前配置下生成的程序组
+program groups: 11
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  "convert table references before rewriting sub-queries to semi-join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    [0] subquery_rewrite.2  "rewrite sub-queries to semi-join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5)
+    [0] subquery_rewrite.3  "sub-queries remove"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3)
+    [0] subquery_rewrite.4  "convert table references after sub-queries removed"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  "convert correlate to temporal table join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5)
+    [1] temporal_join_rewrite.2  "convert enumerable table scan"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  "pre-rewrite before decorrelation"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    [2] decorrelate.2  ""  CUSTOM FlinkDecorrelateProgram
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  "predicate rewrite"  CUSTOM FlinkGroupProgram
+    [4] predicate_pushdown.2  "push predicate into table scan"  CUSTOM FlinkGroupProgram
+    [4] predicate_pushdown.3  "prune empty after predicate push down"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7)
+[5] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+[6] logical  VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  ""  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35)
+    [7] logical_rewrite.2  ""  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8)
+[8] time_indicator  CUSTOM FlinkRelTimeIndicatorProgram
+[9] physical  VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  "watermark transpose"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2)
+    [10] physical_rewrite.2  "Changelog mode inference"  CUSTOM FlinkChangelogModeInferenceProgram
+    [10] physical_rewrite.3  "Initialization for mini-batch interval inference"  CUSTOM FlinkMiniBatchIntervalTraitInitProgram
+    [10] physical_rewrite.4  "mini-batch interval rules"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1)
+    [10] physical_rewrite.5  "physical rewrite"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4)
+#### END case_join_reorder_off
+#### BEGIN case_join_reorder_on
+---- sql
+-- 同一条三表连接查询，table.optimizer.join-reorder-enabled = true（SQL 里 big_src 上有 1 个谓词，mid_src 与 small_src 上各有 2 个；谓词改写还会由 d > 10 与 b = d 推导出 b > 10）
+INSERT INTO bh_reorder
+SELECT a, b, c, d, e, f, g
+FROM big_src
+  JOIN mid_src ON b = d
+  JOIN small_src ON e = f
+WHERE c > 100 AND d > 10 AND e > 10 AND f > 10 AND g > 10
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
++- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+   +- LogicalFilter(condition=[AND(>($2, 100), >($3, 10), >($4, 10), >($5, 10), >($6, 10))])
+      +- LogicalJoin(condition=[=($4, $5)], joinType=[inner])
+         :- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+         :  :- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+         :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+         +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
++- Calc(select=[a, b, c, d, e, f, g])
+   +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[d, e, f, g, a, b, c], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+      :- Exchange(distribution=[hash[d]])
+      :  +- Join(joinType=[InnerJoin], where=[=(e, f)], select=[d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+      :     :- Exchange(distribution=[hash[e]])
+      :     :  +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+      :     :     +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+      :     +- Exchange(distribution=[hash[f]])
+      :        +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+      :           +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+      +- Exchange(distribution=[hash[b]])
+         +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+            +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+  StreamPhysicalCalc(select=[a, b, c, d, e, f, g])
+    StreamPhysicalJoin(joinType=[InnerJoin], where=[=(b, d)], select=[d, e, f, g, a, b, c], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+      StreamPhysicalExchange(distribution=[hash[d]])
+        StreamPhysicalJoin(joinType=[InnerJoin], where=[=(e, f)], select=[d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey])
+          StreamPhysicalExchange(distribution=[hash[e]])
+            StreamPhysicalCalc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+              StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+          StreamPhysicalExchange(distribution=[hash[f]])
+            StreamPhysicalCalc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+              StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+      StreamPhysicalExchange(distribution=[hash[b]])
+        StreamPhysicalCalc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+          StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> unchanged
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+         +- LogicalJoin(condition=[=($4, $5)], joinType=[inner])
+            :- LogicalJoin(condition=[=($1, $3)], joinType=[inner])
+            :  :- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+            :  :  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+            :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            :     +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+            +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+               +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] join_reorder  GROUP(iterations=1, sub-programs=2)
+    [5] join_reorder.1  [merge join into MultiJoin] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+         +- MultiJoin(joinFilter=[AND(=($4, $5), =($1, $3))], isFullOuterJoin=[false], joinTypes=[[INNER, INNER, INNER]], outerJoinConditions=[[NULL, NULL, NULL]], projFields=[[{0, 1, 2}, {0, 1}, {0, 1}]])
+            :- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+            :  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+            :- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+            +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+               +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+    [5] join_reorder.2  [do join reorder] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+         +- LogicalProject(a=[$5], b=[$6], c=[$7], d=[$0], e=[$1], f=[$2], g=[$3], h=[$4])
+            +- LogicalJoin(condition=[=($6, $0)], joinType=[inner])
+               :- LogicalJoin(condition=[=($1, $2)], joinType=[inner])
+               :  :- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+               :  :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+               :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+               :     +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+               +- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+                  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+[6] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- LogicalProject(a=[$4], b=[$5], c=[$6], d=[$0], e=[$1], f=[$2], g=[$3])
+         +- LogicalJoin(condition=[=($5, $0)], joinType=[inner])
+            :- LogicalJoin(condition=[=($1, $2)], joinType=[inner])
+            :  :- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            :  :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+            :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+            :     +- LogicalProject(f=[$0], g=[$1])
+            :        +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+            +- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+               +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+[7] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+      +- FlinkLogicalCalc(select=[a, b, c, d, e, f, g])
+         +- FlinkLogicalJoin(condition=[=($5, $0)], joinType=[inner])
+            :- FlinkLogicalJoin(condition=[=($1, $2)], joinType=[inner])
+            :  :- FlinkLogicalCalc(select=[d, e], where=[AND(>(d, 10), >(e, 10))])
+            :  :  +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e])
+            :  +- FlinkLogicalCalc(select=[f, g], where=[AND(>(f, 10), >(g, 10))])
+            :     +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h])
+            +- FlinkLogicalCalc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))])
+               +- FlinkLogicalTableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c])
+[8] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [8] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [8] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[9] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[10] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g], changelogMode=[NONE])
+      +- Calc(select=[a, b, c, d, e, f, g], changelogMode=[NONE])
+         +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[d, e, f, g, a, b, c], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+            :- Exchange(distribution=[hash[d]], changelogMode=[NONE])
+            :  +- Join(joinType=[InnerJoin], where=[=(e, f)], select=[d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[NONE])
+            :     :- Exchange(distribution=[hash[e]], changelogMode=[NONE])
+            :     :  +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))], changelogMode=[NONE])
+            :     :     +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e], changelogMode=[NONE])
+            :     +- Exchange(distribution=[hash[f]], changelogMode=[NONE])
+            :        +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))], changelogMode=[NONE])
+            :           +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[b]], changelogMode=[NONE])
+               +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))], changelogMode=[NONE])
+                  +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c], changelogMode=[NONE])
+[11] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [11] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [11] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g], changelogMode=[NONE])
+      +- Calc(select=[a, b, c, d, e, f, g], changelogMode=[I])
+         +- Join(joinType=[InnerJoin], where=[=(b, d)], select=[d, e, f, g, a, b, c], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+            :- Exchange(distribution=[hash[d]], changelogMode=[I])
+            :  +- Join(joinType=[InnerJoin], where=[=(e, f)], select=[d, e, f, g], leftInputSpec=[NoUniqueKey], rightInputSpec=[NoUniqueKey], changelogMode=[I])
+            :     :- Exchange(distribution=[hash[e]], changelogMode=[I])
+            :     :  +- Calc(select=[d, e], where=[AND(>(d, 10), >(e, 10))], changelogMode=[I])
+            :     :     +- TableSourceScan(table=[[default_catalog, default_database, mid_src]], fields=[d, e], changelogMode=[I])
+            :     +- Exchange(distribution=[hash[f]], changelogMode=[I])
+            :        +- Calc(select=[f, g], where=[AND(>(f, 10), >(g, 10))], changelogMode=[I])
+            :           +- TableSourceScan(table=[[default_catalog, default_database, small_src]], fields=[f, g, h], changelogMode=[I])
+            +- Exchange(distribution=[hash[b]], changelogMode=[I])
+               +- Calc(select=[a, b, c], where=[AND(>(c, 100), >(b, 10))], changelogMode=[I])
+                  +- TableSourceScan(table=[[default_catalog, default_database, big_src]], fields=[a, b, c], changelogMode=[I])
+    [11] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [11] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [11] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[4] predicate_pushdown.0.0  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    其余 1 条规则单独应用时计划不变
+[5] join_reorder.0  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3)
+    单独应用即改变计划: FlinkJoinToMultiJoinRule [FlinkJoinToMultiJoinRule]
+        LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+        +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+           +- MultiJoin(joinFilter=[AND(=($4, $5), =($1, $3))], isFullOuterJoin=[false], joinTypes=[[INNER, INNER, INNER]], outerJoinConditions=[[NULL, NULL, NULL]], projFields=[[ALL, ALL, ALL]])
+              :- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+              :  +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+              :- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+              :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+              +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+                 +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+
+    其余 2 条规则单独应用时计划不变
+[5] join_reorder.1  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2)
+    单独应用即改变计划: FlinkJoinReorderRule [FlinkJoinReorderRule]
+        LogicalSink(table=[default_catalog.default_database.bh_reorder], fields=[a, b, c, d, e, f, g])
+        +- LogicalProject(a=[$0], b=[$1], c=[$2], d=[$3], e=[$4], f=[$5], g=[$6])
+           +- LogicalProject(a=[$5], b=[$6], c=[$7], d=[$0], e=[$1], f=[$2], g=[$3], h=[$4])
+              +- LogicalJoin(condition=[=($6, $0)], joinType=[inner])
+                 :- LogicalJoin(condition=[=($1, $2)], joinType=[inner])
+                 :  :- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+                 :  :  +- LogicalTableScan(table=[[default_catalog, default_database, mid_src]])
+                 :  +- LogicalFilter(condition=[AND(>($0, 10), >($1, 10))])
+                 :     +- LogicalTableScan(table=[[default_catalog, default_database, small_src]])
+                 +- LogicalFilter(condition=[AND(>($2, 100), >($1, 10))])
+                    +- LogicalTableScan(table=[[default_catalog, default_database, big_src]])
+
+    其余 1 条规则单独应用时计划不变
+---- program_chain
+-- 程序链的组成：FlinkStreamProgram.buildProgram(tableConfig) 在当前配置下生成的程序组
+program groups: 12
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  "convert table references before rewriting sub-queries to semi-join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    [0] subquery_rewrite.2  "rewrite sub-queries to semi-join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5)
+    [0] subquery_rewrite.3  "sub-queries remove"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3)
+    [0] subquery_rewrite.4  "convert table references after sub-queries removed"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  "convert correlate to temporal table join"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5)
+    [1] temporal_join_rewrite.2  "convert enumerable table scan"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  "pre-rewrite before decorrelation"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1)
+    [2] decorrelate.2  ""  CUSTOM FlinkDecorrelateProgram
+[3] default_rewrite  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27)
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  "predicate rewrite"  CUSTOM FlinkGroupProgram
+    [4] predicate_pushdown.2  "push predicate into table scan"  CUSTOM FlinkGroupProgram
+    [4] predicate_pushdown.3  "prune empty after predicate push down"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7)
+[5] join_reorder  GROUP(iterations=1, sub-programs=2)
+    [5] join_reorder.1  "merge join into MultiJoin"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3)
+    [5] join_reorder.2  "do join reorder"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2)
+[6] project_rewrite  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8)
+[7] logical  VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL])
+[8] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [8] logical_rewrite.1  ""  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35)
+    [8] logical_rewrite.2  ""  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8)
+[9] time_indicator  CUSTOM FlinkRelTimeIndicatorProgram
+[10] physical  VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL])
+[11] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [11] physical_rewrite.1  "watermark transpose"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2)
+    [11] physical_rewrite.2  "Changelog mode inference"  CUSTOM FlinkChangelogModeInferenceProgram
+    [11] physical_rewrite.3  "Initialization for mini-batch interval inference"  CUSTOM FlinkMiniBatchIntervalTraitInitProgram
+    [11] physical_rewrite.4  "mini-batch interval rules"  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1)
+    [11] physical_rewrite.5  "physical rewrite"  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4)
+#### END case_join_reorder_on
+#### BEGIN case_blocks
+---- sql
+-- 一次翻译两个写入语句（StatementSet），两个 sink 共用同一个 Table 对象 base：
+base = sales_src 中 sales > 10 的行
+INSERT INTO bh_sub    SELECT category, product, sales FROM base WHERE category = 'book'
+INSERT INTO bh_simple SELECT category, sales         FROM base WHERE sales < 50
+---- roots
+-- 优化前的两个根（带 RelNode 编号）
+51057:LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
++- 51056:LogicalProject(category=[$0], product=[$1], sales=[$2])
+   +- 51055:LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+      +- 51054:LogicalFilter(condition=[>($2, 10)])
+         +- 51053:LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+51062:LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
++- 51061:LogicalProject(category=[$0], sales=[$2])
+   +- 51060:LogicalFilter(condition=[<($2, 50)])
+      +- 51059:LogicalFilter(condition=[>($2, 10)])
+         +- 51058:LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- blocks
+-- RelNodeBlockPlanBuilder.buildRelNodeBlockPlan(roots, tableConfig) 在默认配置下切出的块（table.optimizer.reuse-optimize-block-with-digest-enabled=false）
+sink blocks: 2
+sink block 0: outputNode = LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales]), children = 0, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+  LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+    LogicalProject(category=[$0], product=[$1], sales=[$2])
+      LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+        LogicalFilter(condition=[>($2, 10)])
+          LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+sink block 1: outputNode = LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales]), children = 0, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+  LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+    LogicalProject(category=[$0], sales=[$2])
+      LogicalFilter(condition=[<($2, 50)])
+        LogicalFilter(condition=[>($2, 10)])
+          LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- blocks_digest
+-- 同一对根，在 table.optimizer.reuse-optimize-block-with-digest-enabled=true 时切出的块（优化器先用 digest 合并重复的子计划，再找断点）
+sink blocks: 2
+sink block 0: outputNode = LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales]), children = 1, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+  LogicalSink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
+    LogicalProject(category=[$0], product=[$1], sales=[$2])
+      LogicalFilter(condition=[=($0, _UTF-16LE'book')])
+        LogicalFilter(condition=[>($2, 10)])
+          LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+  child block 0: outputNode = LogicalFilter(condition=[>($2, 10)]), children = 0, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+    LogicalFilter(condition=[>($2, 10)])
+      LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+sink block 1: outputNode = LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales]), children = 1, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+  LogicalSink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
+    LogicalProject(category=[$0], sales=[$2])
+      LogicalFilter(condition=[<($2, 50)])
+        LogicalFilter(condition=[>($2, 10)])
+          LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+  child block 0: outputNode = LogicalFilter(condition=[>($2, 10)]), children = 0, updateBeforeRequired = false, miniBatchInterval = MiniBatchInterval{interval=0, mode=None}
+    LogicalFilter(condition=[>($2, 10)])
+      LogicalTableScan(table=[[default_catalog, default_database, sales_src]])
+---- optimized
+-- PlannerBase.optimize(roots) 的结果：两个根，带 RelNode 编号
+52948:Sink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
++- 52947:Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product, sales], where=[=(category, 'book')])
+   +- 52458:Calc(select=[category, product, sales], where=[>(sales, 10)])
+      +- 52451:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+52954:Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
++- 52953:Calc(select=[category, sales], where=[<(sales, 50)])
+   +- 52458:Calc(select=[category, product, sales], where=[>(sales, 10)])
+      +- 52451:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+---- shared_nodes
+-- 按对象身份统计优化后计划里的 RelNode（不是按 digest）：根 0 可达 4 个节点；根 1 可达 4 个节点；并集 6 个节点；两个根共有的节点 2 个
+---- optimized_digest
+-- 同一对根，在 table.optimizer.reuse-optimize-block-with-digest-enabled=true 时调用 PlannerBase.optimize(roots) 的结果
+54840:Sink(table=[default_catalog.default_database.bh_sub], fields=[category, product, sales])
++- 54839:Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, product, sales], where=[=(category, 'book')])
+   +- 54350:Calc(select=[category, product, sales], where=[>(sales, 10)])
+      +- 54343:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+54846:Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales])
++- 54845:Calc(select=[category, sales], where=[<(sales, 50)])
+   +- 54350:Calc(select=[category, product, sales], where=[>(sales, 10)])
+      +- 54343:TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])
+-- 按对象身份统计优化后计划里的 RelNode（不是按 digest）：根 0 可达 4 个节点；根 1 可达 4 个节点；并集 6 个节点；两个根共有的节点 2 个
+-- 两种配置下的最终计划是否相同（按 digest 比较）: true
+#### END case_blocks
+#### BEGIN case_watermark_transpose
+---- sql
+-- 输入是 upsert changelog 流（只有 INSERT / UPDATE_AFTER / DELETE，主键为 category, product；rt 为 rowtime，水位线延迟 5 秒）：分组窗口聚合的输入含更新时要求输入带 UPDATE_BEFORE，而源只产生 UPDATE_AFTER，于是计划中出现 ChangelogNormalize；物理改写阶段把 WatermarkAssigner 移到 ChangelogNormalize 与 Exchange 下面
+INSERT INTO bh_wm
+SELECT category, TUMBLE_START(rt, INTERVAL '10' SECOND) AS wstart, SUM(sales) AS total
+FROM cdc_src
+GROUP BY category, TUMBLE(rt, INTERVAL '10' SECOND)
+---- ast
+-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
++- LogicalProject(category=[$0], wstart=[TUMBLE_START($1)], total=[$2])
+   +- LogicalAggregate(group=[{0, 1}], total=[SUM($2)])
+      +- LogicalProject(category=[$0], $f1=[$TUMBLE($3, 10000:INTERVAL SECOND)], sales=[$2])
+         +- LogicalWatermarkAssigner(rowtime=[rt], watermark=[-($3, 5000:INTERVAL SECOND)])
+            +- LogicalProject(category=[$0], product=[$1], sales=[$2], rt=[CAST($3):TIMESTAMP_LTZ(3) *ROWTIME*])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]])
+---- optimized
+-- TableEnvironment.explainSql(sql) 的 == Optimized Physical Plan == 一节：优化后的物理计划（打印时省略了节点名里的 StreamPhysical 前缀）
+Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
++- Calc(select=[category, w$start AS wstart, total])
+   +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime])
+      +- Exchange(distribution=[hash[category]])
+         +- Calc(select=[category, rt, sales])
+            +- ChangelogNormalize(key=[category, product])
+               +- Exchange(distribution=[hash[category, product]])
+                  +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)])
+                     +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product])
+                        +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt])
+---- optimized_rel
+-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
+  StreamPhysicalCalc(select=[category, w$start AS wstart, total])
+    StreamPhysicalGroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime])
+      StreamPhysicalExchange(distribution=[hash[category]])
+        StreamPhysicalCalc(select=[category, rt, sales])
+          StreamPhysicalChangelogNormalize(key=[category, product])
+            StreamPhysicalExchange(distribution=[hash[category, product]])
+              StreamPhysicalWatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)])
+                StreamPhysicalCalc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product])
+                  StreamPhysicalTableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt])
+---- groups
+-- 回放方式：用 FlinkStreamProgram.buildProgram(tableConfig) 生成程序链，按链中顺序逐个调用程序的 optimize(root, context)（程序组内的子程序逐个调用，并按组重复 iterations 次），每一步之后打印计划；只打印计划发生变化的那一步（节点属性、changelog 特征、行类型任一不同即算变化）
+-- 打印格式与 EXPLAIN 相同：物理节点名省略 StreamPhysical 前缀，带 changelog 特征的节点附有 changelogMode
+-- context 与 StreamCommonSubGraphBasedOptimizer.optimizeTree 为单个 sink 块创建的 context 取值相同（updateBeforeRequired=false，needFinalTimeIndicatorConversion=true）
+[0] subquery_rewrite  GROUP(iterations=1, sub-programs=4)
+    [0] subquery_rewrite.1  [convert table references before rewriting sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [0] subquery_rewrite.2  [rewrite sub-queries to semi-join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [0] subquery_rewrite.3  [sub-queries remove] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=3) -> unchanged
+    [0] subquery_rewrite.4  [convert table references after sub-queries removed] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[1] temporal_join_rewrite  GROUP(iterations=1, sub-programs=2)
+    [1] temporal_join_rewrite.1  [convert correlate to temporal table join] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=5) -> unchanged
+    [1] temporal_join_rewrite.2  [convert enumerable table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+[2] decorrelate  GROUP(iterations=1, sub-programs=2)
+    [2] decorrelate.1  [pre-rewrite before decorrelation] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+    [2] decorrelate.2  [program] CUSTOM FlinkDecorrelateProgram -> unchanged
+[3] default_rewrite  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=27) -> CHANGED
+      LogicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
+      +- LogicalProject(category=[$0], wstart=[$2], total=[$1])
+         +- LogicalWindowAggregate(group=[{0}], total=[SUM($2)], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime])
+            +- LogicalProject(category=[$0], rt=[$3], sales=[$2])
+               +- LogicalWatermarkAssigner(rowtime=[rt], watermark=[-($3, 5000:INTERVAL SECOND)])
+                  +- LogicalProject(category=[$0], product=[$1], sales=[$2], rt=[CAST($3):TIMESTAMP_LTZ(3) *ROWTIME*])
+                     +- LogicalTableScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]])
+[4] predicate_pushdown  GROUP(iterations=1, sub-programs=3)
+    [4] predicate_pushdown.1  GROUP(iterations=5, sub-programs=2)
+        [4] predicate_pushdown.1.1@1  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@1  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@2  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@2  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@3  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@3  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@4  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@4  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+        [4] predicate_pushdown.1.1@5  [join predicate rewrite] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=1) -> unchanged
+        [4] predicate_pushdown.1.2@5  [filter rules] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=14) -> unchanged
+    [4] predicate_pushdown.2  GROUP(iterations=1, sub-programs=2)
+        [4] predicate_pushdown.2.1  [push down partitions into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+        [4] predicate_pushdown.2.2  [push down filters into table scan] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=2) -> unchanged
+    [4] predicate_pushdown.3  [prune empty after predicate push down] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=7) -> unchanged
+[5] project_rewrite  [program] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -> CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
+      +- FlinkLogicalCalc(select=[category, w$start AS wstart, total])
+         +- FlinkLogicalWindowAggregate(group=[{0}], total=[SUM($2)], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime])
+            +- FlinkLogicalWatermarkAssigner(rowtime=[rt], watermark=[-($1, 5000:INTERVAL SECOND)])
+               +- FlinkLogicalCalc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales])
+                  +- FlinkLogicalTableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt])
+[7] logical_rewrite  GROUP(iterations=1, sub-programs=2)
+    [7] logical_rewrite.1  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=35) -> unchanged
+    [7] logical_rewrite.2  [program] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=BOTTOM_UP, rules=8) -> unchanged
+[8] time_indicator  [program] CUSTOM FlinkRelTimeIndicatorProgram -> unchanged
+[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+               +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                  +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales], changelogMode=[NONE])
+                     +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                        +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                           +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])
+[10] physical_rewrite  GROUP(iterations=1, sub-programs=5)
+    [10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+               +- Calc(select=[category, rt, sales], changelogMode=[NONE])
+                  +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                     +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                        +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                           +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[NONE])
+                              +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])
+    [10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -> CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[I])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[I])
+            +- Exchange(distribution=[hash[category]], changelogMode=[I,UB,UA,D])
+               +- Calc(select=[category, rt, sales], changelogMode=[I,UB,UA,D])
+                  +- ChangelogNormalize(key=[category, product], changelogMode=[I,UB,UA,D])
+                     +- Exchange(distribution=[hash[category, product]], changelogMode=[I,UA,D])
+                        +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[I,UA,D])
+                           +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[I,UA,D])
+                              +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[I,UA,D])
+    [10] physical_rewrite.3  [Initialization for mini-batch interval inference] CUSTOM FlinkMiniBatchIntervalTraitInitProgram -> unchanged
+    [10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -> unchanged
+    [10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -> unchanged
+---- replay_check
+replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true
+---- rules
+-- 规则归因：对指定的 Hep 规则集合程序，先回放到它前面的计划，再把它的每条规则单独应用到这份计划上，只列出单独应用就能改变计划的规则（匹配顺序与执行类型沿用程序自身的设置）
+[10] physical_rewrite.0  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2)
+    单独应用即改变计划: WatermarkAssignerChangelogNormalizeTransposeRule [WatermarkAssignerChangelogNormalizeTransposeRuleWithCalc]
+        Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+        +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+           +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+              +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+                 +- Calc(select=[category, rt, sales], changelogMode=[NONE])
+                    +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                       +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                          +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                             +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[NONE])
+                                +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])
+
+    其余 1 条规则单独应用时计划不变
+---- optimized_changelog
+-- explainSql(sql, CHANGELOG_MODE)
+Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
++- Calc(select=[category, w$start AS wstart, total], changelogMode=[I])
+   +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[I])
+      +- Exchange(distribution=[hash[category]], changelogMode=[I,UB,UA,D])
+         +- Calc(select=[category, rt, sales], changelogMode=[I,UB,UA,D])
+            +- ChangelogNormalize(key=[category, product], changelogMode=[I,UB,UA,D])
+               +- Exchange(distribution=[hash[category, product]], changelogMode=[I,UA,D])
+                  +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[I,UA,D])
+                     +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[I,UA,D])
+                        +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[I,UA,D])
+#### END case_watermark_transpose

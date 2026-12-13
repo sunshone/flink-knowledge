@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2 物理优化阶段 · Flink SQL 逻辑优化与物理优化</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">Flink SQL 逻辑优化与物理优化</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-logical-optimize.html">1 逻辑优化阶段</a>
+    <a href="2-physical-optimize.html">2 物理优化阶段</a>
+    <a href="3-class-diagrams.html">3 类图</a>
+    <a href="4-sequence-diagrams.html">4 时序图</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>物理优化阶段</h1>
+<p class="lead">物理阶段是程序链的最后两个程序组。<code>physical</code> 是一次 Volcano 规划，它把 <code>FlinkLogical…</code> 计划变成 <code>StreamPhysical…</code> 计划；<code>physical_rewrite</code> 再对物理计划依次做五步改写，其中之一是为每个节点推断 changelog 特征。之后优化器收尾，把结果交给 ExecNode 图。</p>
+<p class="meta">源码依据与运行证据同 <a href="1-logical-optimize.html">第 1 页</a>。本页的计划输出取自三个案例的回放：<code>case_rank</code>、<code>case_minibatch</code> 与 <code>case_watermark_transpose</code>。</p>
+
+<div class="toc">
+<a href="#physical">2.1 PHYSICAL Volcano 程序</a><br>
+<a href="#exchange">2.2 Exchange 从哪里来</a><br>
+<a href="#normalize">2.3 ChangelogNormalize 从哪里来</a><br>
+<a href="#rewrite">2.4 物理改写组</a><br>
+<a href="#exec">2.5 结果如何交给 ExecNode 图</a><br>
+<a href="#batch">2.6 批模式的差异</a><br>
+<a href="#anchors">源码锚点</a><br>
+<a href="#unverified">未验证的内容</a>
+</div>
+
+<h2 id="physical">2.1 PHYSICAL Volcano 程序</h2>
+<ul>
+  <li><b>定义。</b><code>PHYSICAL</code> 是一个 <code>FlinkVolcanoProgram</code>：规则集合是 <code>FlinkStreamRuleSets.PHYSICAL_OPT_RULES</code>，要求的输出特征是 <code>FlinkConventions.STREAM_PHYSICAL</code>。见 <!--SNIPPET:a:stream-program-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:275-282</a>
+<!--/SNIPPET:a:stream-program-physical-->。</li>
+  <li><b>STREAM_PHYSICAL 是一个约定。</b><code>FlinkConventions.STREAM_PHYSICAL</code> 是 <code>new FlinkConvention("STREAM_PHYSICAL", classOf[StreamPhysicalRel])</code>；<code>LOGICAL</code> 是普通的 <code>Convention.Impl("LOGICAL", classOf[FlinkLogicalRel])</code>。见 <!--SNIPPET:a:conventions-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala">FlinkConventions.scala:27-54</a>
+<!--/SNIPPET:a:conventions-->。</li>
+  <li><b>物理约定用自己的类，是为了允许插入 AbstractConverter。</b><code>FlinkConvention.useAbstractConvertersForConversion</code> 在源与目标两个特征集合都带有同一个物理约定（STREAM_PHYSICAL 或 BATCH_PHYSICAL）、并且源不满足目标时返回 true。这样 Volcano 规划器可以在物理约定内部为一个特征变化（例如数据分布）插入 <code>AbstractConverter</code>。见 <!--SNIPPET:a:conventions-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala">FlinkConventions.scala:27-54</a>
+<!--/SNIPPET:a:conventions-->。</li>
+  <li><b>规则集合有 47 条规则</b>（探针打印的数量），依次是 <code>FlinkCalcMergeRule.STREAM_PHYSICAL_INSTANCE</code>、<code>FlinkExpandConversionRule.STREAM_INSTANCE</code>、每个算子一条 <code>StreamPhysicalXxxRule</code>，以及 sink 的规则。见 <!--SNIPPET:a:rs-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala">FlinkStreamRuleSets.scala:419-482</a>
+<!--/SNIPPET:a:rs-physical-->。</li>
+  <li><b>算子规则多数是 ConverterRule。</b>例如 <code>StreamPhysicalCalcRule</code> 把约定是 LOGICAL 的 <code>FlinkLogicalCalc</code> 换成约定是 STREAM_PHYSICAL 的 <code>StreamPhysicalCalc</code>，条件是程序里没有 Python 调用，也没有异步调用（<!--SNIPPET:a:physical-calc-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalCalcRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalCalcRule.scala">StreamPhysicalCalcRule.scala:35-60</a>
+<!--/SNIPPET:a:physical-calc-rule-->）。连接规则是例外：<code>StreamPhysicalJoinRule</code> 继承 <code>StreamPhysicalJoinRuleBase</code>，后者直接继承 Calcite 的 <code>RelOptRule</code>（<!--SNIPPET:a:join-rule-base-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalJoinRuleBase.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalJoinRuleBase.scala">StreamPhysicalJoinRuleBase.scala:38-44</a>
+<!--/SNIPPET:a:join-rule-base-->）。</li>
+  <li><b>规划器不是在这里创建的。</b><code>FlinkVolcanoProgram.optimize</code> 使用 <code>root.getCluster.getPlanner</code> 得到的 <code>VolcanoPlanner</code>（<!--SNIPPET:a:volcano-program-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkVolcanoProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkVolcanoProgram.scala">FlinkVolcanoProgram.scala:38-96</a>
+<!--/SNIPPET:a:volcano-program-->）；这个规划器在 <code>PlannerContext</code> 构造时创建一次（<!--SNIPPET:a:planner-context-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/delegation/PlannerContext.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/delegation/PlannerContext.java">PlannerContext.java:127-135</a>
+<!--/SNIPPET:a:planner-context-->）。流模式向它注册的特征定义有五个：<code>ConventionTraitDef</code>、<code>FlinkRelDistributionTraitDef</code>、<code>MiniBatchIntervalTraitDef</code>、<code>ModifyKindSetTraitDef</code> 与 <code>UpdateKindTraitDef</code>（<!--SNIPPET:a:stream-trait-defs-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala">StreamPlanner.scala:67-75</a>
+<!--/SNIPPET:a:stream-trait-defs-->）。</li>
+</ul>
+<p>一个 Volcano 程序内部的调用顺序见 <a href="4-sequence-diagrams.html#s-volcano">图 4-5</a>；PHYSICAL 程序中 Exchange 与 ChangelogNormalize 产生的过程见 <a href="4-sequence-diagrams.html#s-physical">图 4-2</a>。</p>
+
+<h3 id="c-rank">证据：case_rank 在 PHYSICAL 程序前后的计划</h3>
+<div class="two">
+<div>
+<h4>SQL</h4>
+<!--SNIPPET:p:case_rank:sql-->
+<pre class="probe"><code>-- 窗口排名：OVER 窗口加上对名次的过滤被识别为 Top-N，改写成 Rank 节点
+INSERT INTO bh_rank
+SELECT category, product, sales, rownum FROM (
+  SELECT category, product, sales,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY sales DESC) AS rownum
+  FROM sales_src) t
+WHERE rownum &lt;= 2</code></pre>
+<!--/SNIPPET:p:case_rank:sql-->
+</div>
+<div>
+<h4>优化前的计划</h4>
+<!--SNIPPET:p:case_rank:ast-->
+<pre class="probe"><code>-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, rownum])
++- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[$3])
+   +- LogicalFilter(condition=[&lt;=($3, 2)])
+      +- LogicalProject(category=[$0], product=[$1], sales=[$2], rownum=[ROW_NUMBER() OVER (PARTITION BY $0 ORDER BY $2 DESC NULLS LAST)])
+         +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])</code></pre>
+<!--/SNIPPET:p:case_rank:ast-->
+</div>
+</div>
+<!--SNIPPET:steps:case_rank-->
+<table class="grid steps" id="steps-case_rank"><thead><tr><th>回放步骤</th><th>子程序</th><th>执行方式</th><th>结果</th></tr></thead><tbody>
+<tr class="group"><td>[0] subquery_rewrite</td><td></td><td>程序组：重复 1 次，4 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.1</td><td>convert table references before rewriting sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.2</td><td>rewrite sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.3</td><td>sub-queries remove</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，3 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.4</td><td>convert table references after sub-queries removed</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[1] temporal_join_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.1</td><td>convert correlate to temporal table join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.2</td><td>convert enumerable table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[2] decorrelate</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.1</td><td>pre-rewrite before decorrelation</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.2</td><td></td><td>自定义程序 FlinkDecorrelateProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[3] default_rewrite</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，27 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[4] predicate_pushdown</td><td></td><td>程序组：重复 1 次，3 个子程序</td><td></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1</td><td></td><td>程序组：重复 5 次，2 个子程序（第 2 到 5 次重复都不改变计划，表中省略）</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.1@1</td><td>join predicate rewrite</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.2@1</td><td>filter rules</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，14 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.1</td><td>push down partitions into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.2</td><td>push down filters into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.3</td><td>prune empty after predicate push down</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，7 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[5] project_rewrite</td><td></td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，8 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>[6] logical</td><td></td><td>Volcano：79 条规则，输出特征 LOGICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[7] logical_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.1</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，35 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.2</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，8 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[8] time_indicator</td><td></td><td>自定义程序 FlinkRelTimeIndicatorProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[9] physical</td><td></td><td>Volcano：47 条规则，输出特征 STREAM_PHYSICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[10] physical_rewrite</td><td></td><td>程序组：重复 1 次，5 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.1</td><td>watermark transpose</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.2</td><td>Changelog mode inference</td><td>自定义程序 FlinkChangelogModeInferenceProgram</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.3</td><td>Initialization for mini-batch interval inference</td><td>自定义程序 FlinkMiniBatchIntervalTraitInitProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.4</td><td>mini-batch interval rules</td><td>Hep 规则集：RULE_SEQUENCE，TOP_DOWN，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.5</td><td>physical rewrite</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，4 条规则</td><td><span class="res same">不变</span></td></tr>
+</tbody></table>
+<p class="meta">步骤编号与探针输出一致：方括号里是程序组在链上的序号，后面是组内子程序的路径，<code>@n</code> 是“谓词改写”子组的第 n 次重复。原始输出见 <code>demo-out/demo-output.txt</code> 中该案例的 <code>groups</code> 一节。</p>
+<!--/SNIPPET:steps:case_rank-->
+<p>逻辑阶段结束时，这个案例的计划是 <code>FlinkLogicalSink</code> 压在 <code>FlinkLogicalRank</code> 上（见 <a href="1-logical-optimize.html#c-rank">第 1 页的 case_rank</a>）。第 [9] 步 PHYSICAL 程序运行之后：</p>
+<!--SNIPPET:pg:case_rank:9-->
+<pre class="probe" id="pg-case_rank-9"><code>[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
+      +- Rank(strategy=[UndefinedStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[NONE])
+         +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[NONE])</code></pre>
+<!--/SNIPPET:pg:case_rank:9-->
+<ul>
+  <li>节点名全部换成 <code>StreamPhysical…</code>。</li>
+  <li>Rank 节点的处理策略是 <code>UndefinedStrategy</code>：物理规则创建 <code>StreamPhysicalRank</code> 时填入的就是这个值（<!--SNIPPET:a:physical-rank-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala">StreamPhysicalRankRule.scala:35-77</a>
+<!--/SNIPPET:a:physical-rank-rule-->），真正的策略在 2.4 节的 changelog 推断中选定。</li>
+  <li>Rank 的输入多了一个按 <code>category</code> 哈希分区的 <code>Exchange</code>。</li>
+  <li>每个节点的 <code>changelogMode</code> 都是 <code>[NONE]</code>：此时还没有推断 changelog 特征。</li>
+</ul>
+
+<h2 id="exchange">2.2 Exchange 从哪里来</h2>
+<ul>
+  <li><b>算子规则只提出分布要求，不创建 Exchange。</b><code>StreamPhysicalGroupAggregateRule.convert</code> 按分组键计算输入需要的分布（有分组键时按分组键哈希，没有分组键时是 SINGLETON），然后调用 <code>RelOptRule.convert(agg.getInput, requiredTraitSet)</code>（<!--SNIPPET:a:physical-agg-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupAggregateRule.scala">StreamPhysicalGroupAggregateRule.scala:55-78</a>
+<!--/SNIPPET:a:physical-agg-rule-->）。Rank 规则按分区键要求哈希分布，没有分区键时要求 SINGLETON（<!--SNIPPET:a:physical-rank-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalRankRule.scala">StreamPhysicalRankRule.scala:35-77</a>
+<!--/SNIPPET:a:physical-rank-rule-->）。连接规则对左右两个输入各调用一次 <code>RelOptRule.convert</code>（<!--SNIPPET:a:join-rule-convert-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalJoinRuleBase.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalJoinRuleBase.scala">StreamPhysicalJoinRuleBase.scala:76-79</a>
+<!--/SNIPPET:a:join-rule-convert-->）。</li>
+  <li><b>创建 Exchange 的是 FlinkExpandConversionRule。</b>它的操作数是“<code>AbstractConverter</code> 之下是任意节点”；<code>matches</code> 要求两端都带有物理约定，并且子节点不满足目标特征；<code>onMatch</code> 先尝试让节点自己满足特征，再让 <code>BatchPhysicalRel</code> 通过它的输入满足（<!--SNIPPET:a:expand-conversion-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:33-55</a>
+<!--/SNIPPET:a:expand-conversion-rule-->）。其中 <code>satisfyDistribution</code> 在节点的分布不满足要求时创建 <code>new StreamPhysicalExchange(cluster, traitSet, node, requiredDistribution)</code>，适用于 SINGLETON、HASH、RANGE、BROADCAST 与 RANDOM 五种分布（<!--SNIPPET:a:satisfy-distribution-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:106-146</a>
+<!--/SNIPPET:a:satisfy-distribution-->）。规划器的 Scala 源码中另一处 <code>new StreamPhysicalExchange</code> 只有这个节点自己的 <code>copy</code> 方法（<!--SNIPPET:a:stream-exchange-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalExchange.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalExchange.scala">StreamPhysicalExchange.scala:29-54</a>
+<!--/SNIPPET:a:stream-exchange-->）。</li>
+  <li><b>AbstractConverter 由谁登记</b>：<span class="muted">Calcite 内部，未核对源码。</span>据推断，<code>RelOptRule.convert</code> 最终调用 <code>VolcanoPlanner.changeTraits</code> 登记一个 <code>AbstractConverter</code>，Volcano 规划器再对它应用 <code>FlinkExpandConversionRule</code>。Flink 一侧的 <code>matches</code>、<code>onMatch</code> 与 <code>useAbstractConvertersForConversion</code> 已核对。</li>
+  <li><b>两阶段聚合规则也直接调用 satisfyDistribution。</b><code>TwoStageOptimizedAggregateRule.onMatch</code> 在创建全局聚合之前调用 <code>satisfyDistribution(FlinkConventions.STREAM_PHYSICAL, localHashAgg, globalDistribution)</code>，源码注释写的是“create exchange if needed”（<!--SNIPPET:a:two-stage-agg-onmatch-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala">TwoStageOptimizedAggregateRule.scala:96-145</a>
+<!--/SNIPPET:a:two-stage-agg-onmatch-->）。所以 <code>case_minibatch</code> 里局部聚合与全局聚合之间的 Exchange 是在物理改写组的第 5 个子程序里出现的，不是在 PHYSICAL 程序里。</li>
+</ul>
+<p>三个案例在 PHYSICAL 程序之后出现的 Exchange，以及提出分布要求的规则：</p>
+<table class="grid">
+  <thead><tr><th>案例</th><th>Exchange</th><th>出现的步骤</th><th>分布要求的来源</th></tr></thead>
+  <tbody>
+    <tr><td><code>case_rank</code></td><td><code>Exchange(distribution=[hash[category]])</code>，在 Rank 之下</td><td>[9] physical</td><td><code>StreamPhysicalRankRule</code> 按分区键要求哈希分布</td></tr>
+    <tr><td><code>case_minibatch</code></td><td><code>Exchange(distribution=[hash[category]])</code>，在 GroupAggregate 之下</td><td>[9] physical</td><td><code>StreamPhysicalGroupAggregateRule</code> 按分组键要求哈希分布</td></tr>
+    <tr><td><code>case_minibatch</code></td><td>LocalGroupAggregate 与 GlobalGroupAggregate 之间的 <code>Exchange</code></td><td>[10] physical_rewrite 的第 5 个子程序</td><td><code>TwoStageOptimizedAggregateRule</code> 直接调用 <code>satisfyDistribution</code></td></tr>
+    <tr><td><code>case_watermark_transpose</code></td><td><code>Exchange(distribution=[hash[category, product]])</code>，在 ChangelogNormalize 之下</td><td>[9] physical</td><td><code>StreamPhysicalTableSourceScanRule</code> 按主键列要求严格哈希分布（见 2.3 节）</td></tr>
+    <tr><td><code>case_watermark_transpose</code></td><td><code>Exchange(distribution=[hash[category]])</code>，在 GroupWindowAggregate 之下</td><td>[9] physical</td><td><code>StreamPhysicalGroupWindowAggregateRule</code> 按分组键要求哈希分布（<!--SNIPPET:a:physical-window-agg-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupWindowAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalGroupWindowAggregateRule.scala">StreamPhysicalGroupWindowAggregateRule.scala:55-70</a>
+<!--/SNIPPET:a:physical-window-agg-rule-->）</td></tr>
+  </tbody>
+</table>
+<div class="key">
+<p><b>常见说法的更正。</b>Exchange 不是由各个算子规则创建的。算子规则只用 <code>RelOptRule.convert(input, requiredTraitSet)</code> 声明输入需要什么分布；<code>StreamPhysicalExchange</code> 由 <code>FlinkExpandConversionRule</code> 的 <code>satisfyDistribution</code> 创建，对 <code>AbstractConverter</code> 应用这个规则，或者由两阶段聚合规则直接调用这个方法。</p>
+</div>
+
+<h2 id="normalize">2.3 ChangelogNormalize 从哪里来</h2>
+<p><code>StreamPhysicalTableSourceScanRule.convert</code> 先创建 <code>StreamPhysicalTableSourceScan</code>。如果扫描不要求事件时间快照，并且源是 upsert 源（定义了主键，但不产生 UPDATE_BEFORE），或者源的变更事件可能重复，它就按主键列要求严格哈希分布（<code>FlinkRelDistribution.hash(primaryKeyIndices, requireStrict = true)</code>），再创建 <code>StreamPhysicalChangelogNormalize</code> 包在扫描之外。见 <!--SNIPPET:a:scan-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala">StreamPhysicalTableSourceScanRule.scala:67-91</a>
+<!--/SNIPPET:a:scan-rule-->。这条规则登记在 <code>PHYSICAL_OPT_RULES</code> 里（<!--SNIPPET:a:rs-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala">FlinkStreamRuleSets.scala:419-482</a>
+<!--/SNIPPET:a:rs-physical-->），所以 ChangelogNormalize 是在 PHYSICAL Volcano 程序中插入的。</p>
+
+<h3 id="c-watermark">证据：case_watermark_transpose</h3>
+<div class="two">
+<div>
+<h4>SQL</h4>
+<!--SNIPPET:p:case_watermark_transpose:sql-->
+<pre class="probe"><code>-- 输入是 upsert changelog 流（只有 INSERT / UPDATE_AFTER / DELETE，主键为 category, product；rt 为 rowtime，水位线延迟 5 秒）：分组窗口聚合的输入含更新时要求输入带 UPDATE_BEFORE，而源只产生 UPDATE_AFTER，于是计划中出现 ChangelogNormalize；物理改写阶段把 WatermarkAssigner 移到 ChangelogNormalize 与 Exchange 下面
+INSERT INTO bh_wm
+SELECT category, TUMBLE_START(rt, INTERVAL '10' SECOND) AS wstart, SUM(sales) AS total
+FROM cdc_src
+GROUP BY category, TUMBLE(rt, INTERVAL '10' SECOND)</code></pre>
+<!--/SNIPPET:p:case_watermark_transpose:sql-->
+</div>
+<div>
+<h4>优化前的计划</h4>
+<!--SNIPPET:p:case_watermark_transpose:ast-->
+<pre class="probe"><code>-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
++- LogicalProject(category=[$0], wstart=[TUMBLE_START($1)], total=[$2])
+   +- LogicalAggregate(group=[{0, 1}], total=[SUM($2)])
+      +- LogicalProject(category=[$0], $f1=[$TUMBLE($3, 10000:INTERVAL SECOND)], sales=[$2])
+         +- LogicalWatermarkAssigner(rowtime=[rt], watermark=[-($3, 5000:INTERVAL SECOND)])
+            +- LogicalProject(category=[$0], product=[$1], sales=[$2], rt=[CAST($3):TIMESTAMP_LTZ(3) *ROWTIME*])
+               +- LogicalTableScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]])</code></pre>
+<!--/SNIPPET:p:case_watermark_transpose:ast-->
+</div>
+</div>
+<!--SNIPPET:steps:case_watermark_transpose-->
+<table class="grid steps" id="steps-case_watermark_transpose"><thead><tr><th>回放步骤</th><th>子程序</th><th>执行方式</th><th>结果</th></tr></thead><tbody>
+<tr class="group"><td>[0] subquery_rewrite</td><td></td><td>程序组：重复 1 次，4 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.1</td><td>convert table references before rewriting sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.2</td><td>rewrite sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.3</td><td>sub-queries remove</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，3 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.4</td><td>convert table references after sub-queries removed</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[1] temporal_join_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.1</td><td>convert correlate to temporal table join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.2</td><td>convert enumerable table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[2] decorrelate</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.1</td><td>pre-rewrite before decorrelation</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.2</td><td></td><td>自定义程序 FlinkDecorrelateProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[3] default_rewrite</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，27 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[4] predicate_pushdown</td><td></td><td>程序组：重复 1 次，3 个子程序</td><td></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1</td><td></td><td>程序组：重复 5 次，2 个子程序（第 2 到 5 次重复都不改变计划，表中省略）</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.1@1</td><td>join predicate rewrite</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.2@1</td><td>filter rules</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，14 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.1</td><td>push down partitions into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.2</td><td>push down filters into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.3</td><td>prune empty after predicate push down</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，7 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[5] project_rewrite</td><td></td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，8 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[6] logical</td><td></td><td>Volcano：79 条规则，输出特征 LOGICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[7] logical_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.1</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，35 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.2</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，8 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[8] time_indicator</td><td></td><td>自定义程序 FlinkRelTimeIndicatorProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[9] physical</td><td></td><td>Volcano：47 条规则，输出特征 STREAM_PHYSICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[10] physical_rewrite</td><td></td><td>程序组：重复 1 次，5 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.1</td><td>watermark transpose</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，2 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.2</td><td>Changelog mode inference</td><td>自定义程序 FlinkChangelogModeInferenceProgram</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.3</td><td>Initialization for mini-batch interval inference</td><td>自定义程序 FlinkMiniBatchIntervalTraitInitProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.4</td><td>mini-batch interval rules</td><td>Hep 规则集：RULE_SEQUENCE，TOP_DOWN，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.5</td><td>physical rewrite</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，4 条规则</td><td><span class="res same">不变</span></td></tr>
+</tbody></table>
+<p class="meta">步骤编号与探针输出一致：方括号里是程序组在链上的序号，后面是组内子程序的路径，<code>@n</code> 是“谓词改写”子组的第 n 次重复。原始输出见 <code>demo-out/demo-output.txt</code> 中该案例的 <code>groups</code> 一节。</p>
+<!--/SNIPPET:steps:case_watermark_transpose-->
+<p>这个案例的源是只有 INSERT、UPDATE_AFTER、DELETE 的 upsert 流，主键是 <code>category, product</code>。第 [9] 步 PHYSICAL 程序之后，<code>ChangelogNormalize(key=[category, product])</code> 已经在计划里，位于主键哈希的 Exchange 之上：</p>
+<!--SNIPPET:pg:case_watermark_transpose:9-->
+<pre class="probe" id="pg-case_watermark_transpose-9"><code>[9] physical  [program] VOLCANO ruleset(rules=47, requiredOutputTraits=[STREAM_PHYSICAL]) -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+               +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                  +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales], changelogMode=[NONE])
+                     +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                        +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                           +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])</code></pre>
+<!--/SNIPPET:pg:case_watermark_transpose:9-->
+<p>对照逻辑阶段结束时的计划（第 [6] 步）：<code>FlinkLogicalWatermarkAssigner</code> 之下只有 <code>FlinkLogicalCalc</code> 与 <code>FlinkLogicalTableSourceScan</code>。ChangelogNormalize 与它下面的 Exchange 都是在第 [9] 步出现的。</p>
+<!--SNIPPET:pg:case_watermark_transpose:6-->
+<pre class="probe" id="pg-case_watermark_transpose-6"><code>[6] logical  [program] VOLCANO ruleset(rules=79, requiredOutputTraits=[LOGICAL]) -&gt; CHANGED
+      FlinkLogicalSink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total])
+      +- FlinkLogicalCalc(select=[category, w$start AS wstart, total])
+         +- FlinkLogicalWindowAggregate(group=[{0}], total=[SUM($2)], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime])
+            +- FlinkLogicalWatermarkAssigner(rowtime=[rt], watermark=[-($1, 5000:INTERVAL SECOND)])
+               +- FlinkLogicalCalc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales])
+                  +- FlinkLogicalTableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt])</code></pre>
+<!--/SNIPPET:pg:case_watermark_transpose:6-->
+<div class="key">
+<p><b>常见说法的更正。</b>upsert 源的 <code>ChangelogNormalize</code> 不是 changelog 推断插入的：它在 PHYSICAL Volcano 程序中由 <code>StreamPhysicalTableSourceScanRule</code> 创建。changelog 推断程序只给每个节点标注 changelog 特征，并选定 Rank 的处理策略，见下面的计划。</p>
+</div>
+
+<h2 id="rewrite">2.4 物理改写组</h2>
+<p><code>physical_rewrite</code> 是一个程序组，含 5 个子程序，按下面的顺序运行（<!--SNIPPET:a:stream-program-physical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:284-319</a>
+<!--/SNIPPET:a:stream-program-physical-rewrite-->）。</p>
+<table class="grid">
+  <thead><tr><th>顺序</th><th>子程序</th><th>类型</th><th>作用</th><th>证据</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>watermark transpose</td><td>Hep：RULE_COLLECTION，BOTTOM_UP，2 条规则</td><td>把 <code>StreamPhysicalWatermarkAssigner</code>（可带一个 <code>StreamPhysicalCalc</code>）移到 <code>StreamPhysicalChangelogNormalize</code> 与 <code>StreamPhysicalExchange</code> 之下。源码注释说明用 Hep 程序是为了让这项优化是确定性的。<br>见 <!--SNIPPET:a:watermark-transpose-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java">WatermarkAssignerChangelogNormalizeTransposeRule.java:65-148</a>
+<!--/SNIPPET:a:watermark-transpose-rule-->、<!--SNIPPET:a:watermark-transpose-operands-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java">WatermarkAssignerChangelogNormalizeTransposeRule.java:387-437</a>
+<!--/SNIPPET:a:watermark-transpose-operands--></td><td><a href="#e-watermark">case_watermark_transpose</a></td></tr>
+    <tr><td>2</td><td>Changelog mode inference</td><td>自定义程序 <code>FlinkChangelogModeInferenceProgram</code></td><td>两个访问器依次访问计划：<code>SatisfyModifyKindSetTraitVisitor</code> 从根出发，要求是 <code>ModifyKindSetTrait.ALL_CHANGES</code>；<code>SatisfyUpdateKindTraitVisitor</code> 以要求的 <code>UpdateKindTrait</code> 访问：父块要求 UPDATE_BEFORE 时是 BEFORE_AND_AFTER，否则先试 ONLY_UPDATE_AFTER，再试 BEFORE_AND_AFTER；计划里没有更新时是 NONE。返回第一个非空的结果，都失败则抛出 <code>TableException</code>。它还按顺序尝试 Rank 的处理策略。<br>见 <!--SNIPPET:a:changelog-inference-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala">FlinkChangelogModeInferenceProgram.scala:43-86</a>
+<!--/SNIPPET:a:changelog-inference-->、<!--SNIPPET:a:changelog-rank-strategy-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkChangelogModeInferenceProgram.scala">FlinkChangelogModeInferenceProgram.scala:776-796</a>
+<!--/SNIPPET:a:changelog-rank-strategy--></td><td><a href="#e-changelog">case_rank</a>、<a href="#e-watermark">case_watermark_transpose</a></td></tr>
+    <tr><td>3</td><td>Initialization for mini-batch interval inference</td><td>自定义程序 <code>FlinkMiniBatchIntervalTraitInitProgram</code></td><td>把根节点复制一份，在特征集合中加上 <code>MiniBatchIntervalTrait(context.getMiniBatchInterval)</code>。<br>见 <!--SNIPPET:a:minibatch-init-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkMiniBatchIntervalTraitInitProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkMiniBatchIntervalTraitInitProgram.scala">FlinkMiniBatchIntervalTraitInitProgram.scala:24-32</a>
+<!--/SNIPPET:a:minibatch-init--></td><td>只改变特征，打印的计划中不可见</td></tr>
+    <tr><td>4</td><td>mini-batch interval rules</td><td>Hep：RULE_SEQUENCE，<b>TOP_DOWN</b>，1 条规则 <code>MiniBatchIntervalInferRule</code></td><td>把父节点的 mini-batch 间隔向下传播；在扫描或 <code>StreamPhysicalWatermarkAssigner</code> 之上插入 <code>StreamPhysicalMiniBatchAssigner</code>。规则的注释说明它只支持 TOP_DOWN 的匹配顺序。<br>见 <!--SNIPPET:a:minibatch-infer-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala">MiniBatchIntervalInferRule.scala:46-49</a>
+<!--/SNIPPET:a:minibatch-infer-rule-->、<!--SNIPPET:a:minibatch-infer-onmatch-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala">MiniBatchIntervalInferRule.scala:63-145</a>
+<!--/SNIPPET:a:minibatch-infer-onmatch--></td><td><a href="#c-minibatch">case_minibatch</a></td></tr>
+    <tr><td>5</td><td>physical rewrite</td><td>Hep：RULE_COLLECTION，BOTTOM_UP，4 条规则</td><td><code>TwoStageOptimizedAggregateRule</code> 把 <code>StreamPhysicalGroupAggregate</code> 拆成局部聚合、Exchange 与全局聚合，条件是 mini-batch 开启、两阶段聚合开启、所有聚合函数可以合并，并且 Exchange 的输入不满足所需的分布。另外三条规则是 <code>IncrementalAggregateRule</code>、<code>TwoStageOptimizedWindowAggregateRule</code> 与 <code>PushCalcPastChangelogNormalizeRule</code>。<br>见 <!--SNIPPET:a:two-stage-agg-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala">TwoStageOptimizedAggregateRule.scala:53-66</a>
+<!--/SNIPPET:a:two-stage-agg-rule--></td><td><a href="#c-minibatch">case_minibatch</a></td></tr>
+  </tbody>
+</table>
+<p>这五步的调用顺序见 <a href="4-sequence-diagrams.html#s-physical-rewrite">图 4-3</a>。</p>
+
+<h3 id="e-watermark">证据一：watermark transpose（case_watermark_transpose）</h3>
+<p>第 1 个子程序把 <code>WatermarkAssigner</code> 连同它上面的 <code>Calc</code> 移到了 <code>ChangelogNormalize</code> 与 <code>Exchange</code> 之下；对照 2.3 节第 [9] 步的计划：</p>
+<!--SNIPPET:pg:case_watermark_transpose:10.1-->
+<pre class="probe" id="pg-case_watermark_transpose-10.1"><code>[10] physical_rewrite.1  [watermark transpose] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2) -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+            +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+               +- Calc(select=[category, rt, sales], changelogMode=[NONE])
+                  +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                     +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                        +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                           +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[NONE])
+                              +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])</code></pre>
+<!--/SNIPPET:pg:case_watermark_transpose:10.1-->
+<p>单独应用时能改变计划的规则是 <code>WatermarkAssignerChangelogNormalizeTransposeRuleWithCalc</code>：</p>
+<!--SNIPPET:rules:case_watermark_transpose:0-->
+<pre class="probe" id="rules-case_watermark_transpose-0"><code>[10] physical_rewrite.0  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=2)
+    单独应用即改变计划: WatermarkAssignerChangelogNormalizeTransposeRule [WatermarkAssignerChangelogNormalizeTransposeRuleWithCalc]
+        Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+        +- Calc(select=[category, w$start AS wstart, total], changelogMode=[NONE])
+           +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[NONE])
+              +- Exchange(distribution=[hash[category]], changelogMode=[NONE])
+                 +- Calc(select=[category, rt, sales], changelogMode=[NONE])
+                    +- ChangelogNormalize(key=[category, product], changelogMode=[NONE])
+                       +- Exchange(distribution=[hash[category, product]], changelogMode=[NONE])
+                          +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[NONE])
+                             +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[NONE])
+                                +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[NONE])
+
+    其余 1 条规则单独应用时计划不变</code></pre>
+<!--/SNIPPET:rules:case_watermark_transpose:0-->
+<p>这个案例的 <code>WatermarkAssigner</code> 没有在逻辑阶段被推入数据源：回放中 [7] logical_rewrite 这一步不变（见上面的回放步骤表），计划里一直保留着 <code>WatermarkAssigner</code> 节点，它的水位线表达式是 <code>rt - INTERVAL '5' SECOND</code>。把水位线推入扫描的规则为什么不匹配这个形状，没有进一步核对。</p>
+
+<h3 id="e-changelog">证据二：changelog 推断（case_rank）</h3>
+<p>第 2 个子程序给每个节点标注 changelog 特征，并把 Rank 的策略从 <code>UndefinedStrategy</code> 改为 <code>AppendFastStrategy</code>：</p>
+<!--SNIPPET:pg:case_rank:10.2-->
+<pre class="probe" id="pg-case_rank-10.2"><code>[10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
+      +- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:pg:case_rank:10.2-->
+<p>数据源与 Exchange 只产生插入（<code>changelogMode=[I]</code>）；Rank 会输出插入、更新与删除（<code>[I,UA,D]</code>）；sink 的 <code>changelogMode=[NONE]</code>。<code>EXPLAIN</code> 加上 <code>CHANGELOG_MODE</code> 时打印的就是这些特征：</p>
+<!--SNIPPET:p:case_rank:optimized_changelog-->
+<pre class="probe"><code>-- explainSql(sql, CHANGELOG_MODE)：Rank 节点选定了处理策略，changelogMode 由推断得出
+Sink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0], changelogMode=[NONE])
++- Rank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0], changelogMode=[I,UA,D])
+   +- Exchange(distribution=[hash[category]], changelogMode=[I])
+      +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:p:case_rank:optimized_changelog-->
+<p>不带 changelog 特征的最终计划（<code>PlannerBase.optimize(root)</code> 返回的树）：</p>
+<!--SNIPPET:p:case_rank:optimized_rel-->
+<pre class="probe"><code>-- PlannerBase.optimize(root) 返回的 RelNode 树（RelNode.explain()，节点名是完整的类名）
+StreamPhysicalSink(table=[default_catalog.default_database.bh_rank], fields=[category, product, sales, w0$o0])
+  StreamPhysicalRank(strategy=[AppendFastStrategy], rankType=[ROW_NUMBER], rankRange=[rankStart=1, rankEnd=2], partitionBy=[category], orderBy=[sales DESC], select=[category, product, sales, w0$o0])
+    StreamPhysicalExchange(distribution=[hash[category]])
+      StreamPhysicalTableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales])</code></pre>
+<!--/SNIPPET:p:case_rank:optimized_rel-->
+<p>只含插入的计划（<code>case_project</code>）在推断之后，每个节点都是 <code>changelogMode=[I]</code>：</p>
+<!--SNIPPET:pg:case_project:10.2-->
+<pre class="probe" id="pg-case_project-10.2"><code>[10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_simple], fields=[category, sales], changelogMode=[NONE])
+      +- Calc(select=[CAST('book' AS VARCHAR(2147483647)) AS category, sales], where=[=(category, 'book')], changelogMode=[I])
+         +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:pg:case_project:10.2-->
+<p>同一个子程序在 <code>case_watermark_transpose</code> 中的结果：<code>ChangelogNormalize</code> 之下的节点输出 <code>[I,UA,D]</code>，它之上的节点输出 <code>[I,UB,UA,D]</code>。</p>
+<!--SNIPPET:pg:case_watermark_transpose:10.2-->
+<pre class="probe" id="pg-case_watermark_transpose-10.2"><code>[10] physical_rewrite.2  [Changelog mode inference] CUSTOM FlinkChangelogModeInferenceProgram -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_wm], fields=[category, wstart, total], changelogMode=[NONE])
+      +- Calc(select=[category, w$start AS wstart, total], changelogMode=[I])
+         +- GroupWindowAggregate(groupBy=[category], window=[TumblingGroupWindow('w$, rt, 10000)], properties=[w$start, w$end, w$rowtime, w$proctime], select=[category, SUM(sales) AS total, start('w$) AS w$start, end('w$) AS w$end, rowtime('w$) AS w$rowtime, proctime('w$) AS w$proctime], changelogMode=[I])
+            +- Exchange(distribution=[hash[category]], changelogMode=[I,UB,UA,D])
+               +- Calc(select=[category, rt, sales], changelogMode=[I,UB,UA,D])
+                  +- ChangelogNormalize(key=[category, product], changelogMode=[I,UB,UA,D])
+                     +- Exchange(distribution=[hash[category, product]], changelogMode=[I,UA,D])
+                        +- WatermarkAssigner(rowtime=[rt], watermark=[-(rt, 5000:INTERVAL SECOND)], changelogMode=[I,UA,D])
+                           +- Calc(select=[category, CAST(rt AS TIMESTAMP_LTZ(3) *ROWTIME*) AS rt, sales, product], changelogMode=[I,UA,D])
+                              +- TableSourceScan(table=[[*anonymous_datastream_source$1*, metadata=[rowtime]]], fields=[category, product, sales, rt], changelogMode=[I,UA,D])</code></pre>
+<!--/SNIPPET:pg:case_watermark_transpose:10.2-->
+
+<h3 id="c-minibatch">证据三：mini-batch 与两阶段聚合（case_minibatch）</h3>
+<div class="two">
+<div>
+<h4>SQL</h4>
+<!--SNIPPET:p:case_minibatch:sql-->
+<pre class="probe"><code>-- 开启 mini-batch（table.exec.mini-batch.enabled=true，allow-latency=5s，size=5000）的聚合：计划中出现 MiniBatchAssigner，聚合被改写成 Local 与 Global 两阶段
+INSERT INTO bh_agg
+SELECT category, SUM(sales) AS total, COUNT(*) AS cnt FROM sales_src GROUP BY category</code></pre>
+<!--/SNIPPET:p:case_minibatch:sql-->
+</div>
+<div>
+<h4>优化前的计划</h4>
+<!--SNIPPET:p:case_minibatch:ast-->
+<pre class="probe"><code>-- TableEnvironment.explainSql(sql) 的 == Abstract Syntax Tree == 一节：优化前的逻辑计划，以 LogicalSink 为根
+LogicalSink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt])
++- LogicalAggregate(group=[{0}], total=[SUM($1)], cnt=[COUNT()])
+   +- LogicalProject(category=[$0], sales=[$2])
+      +- LogicalTableScan(table=[[default_catalog, default_database, sales_src]])</code></pre>
+<!--/SNIPPET:p:case_minibatch:ast-->
+</div>
+</div>
+<!--SNIPPET:steps:case_minibatch-->
+<table class="grid steps" id="steps-case_minibatch"><thead><tr><th>回放步骤</th><th>子程序</th><th>执行方式</th><th>结果</th></tr></thead><tbody>
+<tr class="group"><td>[0] subquery_rewrite</td><td></td><td>程序组：重复 1 次，4 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.1</td><td>convert table references before rewriting sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.2</td><td>rewrite sub-queries to semi-join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.3</td><td>sub-queries remove</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，3 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[0] subquery_rewrite.4</td><td>convert table references after sub-queries removed</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[1] temporal_join_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.1</td><td>convert correlate to temporal table join</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，5 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[1] temporal_join_rewrite.2</td><td>convert enumerable table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[2] decorrelate</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.1</td><td>pre-rewrite before decorrelation</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[2] decorrelate.2</td><td></td><td>自定义程序 FlinkDecorrelateProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[3] default_rewrite</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，27 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>[4] predicate_pushdown</td><td></td><td>程序组：重复 1 次，3 个子程序</td><td></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1</td><td></td><td>程序组：重复 5 次，2 个子程序（第 2 到 5 次重复都不改变计划，表中省略）</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.1@1</td><td>join predicate rewrite</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，1 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.1.2@1</td><td>filter rules</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，14 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr class="group"><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.1</td><td>push down partitions into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.2.2</td><td>push down filters into table scan</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[4] predicate_pushdown.3</td><td>prune empty after predicate push down</td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，7 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[5] project_rewrite</td><td></td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，8 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[6] logical</td><td></td><td>Volcano：79 条规则，输出特征 LOGICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[7] logical_rewrite</td><td></td><td>程序组：重复 1 次，2 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.1</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，35 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[7] logical_rewrite.2</td><td></td><td>Hep 规则集：RULE_SEQUENCE，BOTTOM_UP，8 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[8] time_indicator</td><td></td><td>自定义程序 FlinkRelTimeIndicatorProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>[9] physical</td><td></td><td>Volcano：47 条规则，输出特征 STREAM_PHYSICAL</td><td><span class="res changed">计划改变</span></td></tr>
+<tr class="group"><td>[10] physical_rewrite</td><td></td><td>程序组：重复 1 次，5 个子程序</td><td></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.1</td><td>watermark transpose</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，2 条规则</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.2</td><td>Changelog mode inference</td><td>自定义程序 FlinkChangelogModeInferenceProgram</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.3</td><td>Initialization for mini-batch interval inference</td><td>自定义程序 FlinkMiniBatchIntervalTraitInitProgram</td><td><span class="res same">不变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.4</td><td>mini-batch interval rules</td><td>Hep 规则集：RULE_SEQUENCE，TOP_DOWN，1 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+<tr><td>&nbsp;&nbsp;&nbsp;&nbsp;[10] physical_rewrite.5</td><td>physical rewrite</td><td>Hep 规则集：RULE_COLLECTION，BOTTOM_UP，4 条规则</td><td><span class="res changed">计划改变</span></td></tr>
+</tbody></table>
+<p class="meta">步骤编号与探针输出一致：方括号里是程序组在链上的序号，后面是组内子程序的路径，<code>@n</code> 是“谓词改写”子组的第 n 次重复。原始输出见 <code>demo-out/demo-output.txt</code> 中该案例的 <code>groups</code> 一节。</p>
+<!--/SNIPPET:steps:case_minibatch-->
+<p>这个案例开启了 <code>table.exec.mini-batch.enabled</code>（延迟 5 秒）。优化器的 <code>doOptimize</code> 在构造块计划之后，会在 mini-batch 开启时按 <code>!shouldSkipMiniBatch(sinkBlocks)</code> 临时改写这个开关：计划里只有 Filter、Project、TableScan、Calc、Values、Sink 或 UNION ALL 节点时把它关掉，结束时在 <code>finally</code> 中恢复（<!--SNIPPET:a:stream-do-optimize-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/StreamCommonSubGraphBasedOptimizer.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/StreamCommonSubGraphBasedOptimizer.scala">StreamCommonSubGraphBasedOptimizer.scala:106-125</a>
+<!--/SNIPPET:a:stream-do-optimize-->、<!--SNIPPET:a:should-skip-minibatch-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/FlinkRexUtil.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/utils/FlinkRexUtil.scala">FlinkRexUtil.scala:97-121</a>
+<!--/SNIPPET:a:should-skip-minibatch-->）。这个案例有聚合节点，开关保持开启。</p>
+<p>第 [9] 步之后，聚合之上只有一层 <code>GroupAggregate</code>。物理改写组的第 4 个子程序在扫描之上插入了 <code>MiniBatchAssigner(interval=[5000ms], mode=[ProcTime])</code>：</p>
+<!--SNIPPET:pg:case_minibatch:10.4-->
+<pre class="probe" id="pg-case_minibatch-10.4"><code>[10] physical_rewrite.4  [mini-batch interval rules] HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1) -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UA])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- Calc(select=[category, sales], changelogMode=[I])
+               +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                  +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:pg:case_minibatch:10.4-->
+<p>第 5 个子程序把聚合拆成两阶段，中间多出一个 Exchange：</p>
+<!--SNIPPET:pg:case_minibatch:10.5-->
+<pre class="probe" id="pg-case_minibatch-10.5"><code>[10] physical_rewrite.5  [physical rewrite] HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4) -&gt; CHANGED
+      Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+      +- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt], changelogMode=[I,UA])
+         +- Exchange(distribution=[hash[category]], changelogMode=[I])
+            +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1], changelogMode=[I])
+               +- Calc(select=[category, sales], changelogMode=[I])
+                  +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                     +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])</code></pre>
+<!--/SNIPPET:pg:case_minibatch:10.5-->
+<p>单独应用时能改变计划的规则：</p>
+<!--SNIPPET:rules:case_minibatch:0-->
+<pre class="probe" id="rules-case_minibatch-0"><code>[10] physical_rewrite.3  HEP ruleset(executionType=RULE_SEQUENCE, matchOrder=TOP_DOWN, rules=1)
+    单独应用即改变计划: MiniBatchIntervalInferRule [MiniBatchIntervalInferRule]
+        Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+        +- GroupAggregate(groupBy=[category], select=[category, SUM(sales) AS total, COUNT(*) AS cnt], changelogMode=[I,UA])
+           +- Exchange(distribution=[hash[category]], changelogMode=[I])
+              +- Calc(select=[category, sales], changelogMode=[I])
+                 +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                    +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+
+    其余 0 条规则单独应用时计划不变</code></pre>
+<!--/SNIPPET:rules:case_minibatch:0-->
+<!--SNIPPET:rules:case_minibatch:1-->
+<pre class="probe" id="rules-case_minibatch-1"><code>[10] physical_rewrite.4  HEP ruleset(executionType=RULE_COLLECTION, matchOrder=BOTTOM_UP, rules=4)
+    单独应用即改变计划: TwoStageOptimizedAggregateRule [TwoStageOptimizedAggregateRule]
+        Sink(table=[default_catalog.default_database.bh_agg], fields=[category, total, cnt], changelogMode=[NONE])
+        +- GlobalGroupAggregate(groupBy=[category], select=[category, SUM(sum$0) AS total, COUNT(count1$1) AS cnt], changelogMode=[I,UA])
+           +- Exchange(distribution=[hash[category]], changelogMode=[I])
+              +- LocalGroupAggregate(groupBy=[category], select=[category, SUM(sales) AS sum$0, COUNT(*) AS count1$1], changelogMode=[I])
+                 +- Calc(select=[category, sales], changelogMode=[I])
+                    +- MiniBatchAssigner(interval=[5000ms], mode=[ProcTime], changelogMode=[I])
+                       +- TableSourceScan(table=[[default_catalog, default_database, sales_src]], fields=[category, product, sales], changelogMode=[I])
+
+    其余 3 条规则单独应用时计划不变</code></pre>
+<!--/SNIPPET:rules:case_minibatch:1-->
+<!--SNIPPET:rc:case_minibatch-->
+<p class="meta">replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true</p>
+<!--/SNIPPET:rc:case_minibatch-->
+<!--SNIPPET:rc:case_watermark_transpose-->
+<p class="meta">replay 的最终计划与 PlannerBase.optimize(root) 的结果一致: true</p>
+<!--/SNIPPET:rc:case_watermark_transpose-->
+
+<h2 id="exec">2.5 结果如何交给 ExecNode 图</h2>
+<p>程序链对每个块运行完毕后，<code>CommonSubGraphBasedOptimizer.optimize</code> 完成第 1 页列出的收尾步骤（展开中间表、<code>postOptimize</code>、<code>SameRelObjectShuttle</code>、<code>SubplanReuser</code>），把优化后的根交还给 <code>PlannerBase</code>。</p>
+<ul>
+  <li><b>检查根的类型。</b><code>PlannerBase.translateToExecNodeGraph</code> 要求每个根都是 <code>FlinkPhysicalRel</code>，否则抛出 <code>TableException</code>。见 <!--SNIPPET:a:to-exec-graph-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala">PlannerBase.scala:337-358</a>
+<!--/SNIPPET:a:to-exec-graph-->。</li>
+  <li><b>生成 ExecNode 图。</b><code>ExecNodeGraphGenerator.generate</code> 对每个根做深度优先访问，先处理输入节点，再调用 <code>rel.translateToExecNode(isCompiled)</code>，用 <code>ExecEdge</code> 把输入节点连到当前节点，并按 <code>FlinkPhysicalRel</code> 对象的身份缓存已经生成的节点。见 <!--SNIPPET:a:exec-graph-generator-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/ExecNodeGraphGenerator.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/ExecNodeGraphGenerator.java">ExecNodeGraphGenerator.java:51-82</a>
+<!--/SNIPPET:a:exec-graph-generator-->。</li>
+  <li><b>流模式没有后处理。</b><code>translateToExecNodeGraph</code> 随后应用当前模式登记的 <code>ExecNodeGraphProcessor</code>；<code>StreamPlanner</code> 登记的是一个空列表（<!--SNIPPET:a:stream-processors-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala">StreamPlanner.scala:79</a>
+<!--/SNIPPET:a:stream-processors-->）。批模式登记了多个处理器，见 2.6 节。</li>
+</ul>
+
+<h2 id="batch">2.6 批模式的差异</h2>
+<div class="warn">
+<p><b>本节只来自阅读源码。</b>探针没有运行批模式，下面列出的批模式规则没有被触发过，批模式的程序组数量（14 个，开启 join-reorder 后 15 个）是从源码中的 <code>addLast</code> 调用数出来的。</p>
+</div>
+<table class="grid">
+  <thead><tr><th>项目</th><th>流模式</th><th>批模式</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr><td>程序组数量</td><td>默认 11 个，开启 join-reorder 后 12 个</td><td>默认 14 个，开启 join-reorder 后 15 个</td><td><!--SNIPPET:a:stream-program-names-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:29-45</a>
+<!--/SNIPPET:a:stream-program-names--> <!--SNIPPET:a:batch-program-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala">FlinkBatchProgram.scala:46-300</a>
+<!--/SNIPPET:a:batch-program--></td></tr>
+    <tr><td>批模式多出的程序组</td><td>没有</td><td><code>JOIN_REWRITE</code>（位于 join reorder 之后）、<code>DYNAMIC_PARTITION_PRUNING</code> 与 <code>RUNTIME_FILTER</code>（位于链的末尾）</td><td><!--SNIPPET:a:batch-join-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala">FlinkBatchProgram.scala:219-240</a>
+<!--/SNIPPET:a:batch-join-rewrite--> <!--SNIPPET:a:batch-program-tail-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala">FlinkBatchProgram.scala:262-297</a>
+<!--/SNIPPET:a:batch-program-tail--></td></tr>
+    <tr><td>物理改写</td><td>程序组：3 个 Hep 子程序加 2 个自定义程序</td><td>单个 Hep 程序，含 8 条局部聚合规则</td><td><!--SNIPPET:a:stream-program-physical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:284-319</a>
+<!--/SNIPPET:a:stream-program-physical-rewrite--> <!--SNIPPET:a:batch-rulesets-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkBatchRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkBatchRuleSets.scala">FlinkBatchRuleSets.scala:375-444</a>
+<!--/SNIPPET:a:batch-rulesets--></td></tr>
+    <tr><td>changelog 与 mini-batch</td><td>有 changelog 推断、mini-batch 特征初始化与推断</td><td>没有这些程序；<code>BatchOptimizeContext</code> 是空的 trait</td><td><!--SNIPPET:a:batch-context-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/BatchOptimizeContext.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/BatchOptimizeContext.scala">BatchOptimizeContext.scala:21</a>
+<!--/SNIPPET:a:batch-context--></td></tr>
+    <tr><td>注册的特征定义</td><td>5 个，含 MiniBatchInterval、ModifyKindSet 与 UpdateKind</td><td>3 个：Convention、FlinkRelDistribution 与 RelCollation</td><td><!--SNIPPET:a:stream-trait-defs-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala">StreamPlanner.scala:67-75</a>
+<!--/SNIPPET:a:stream-trait-defs--> <!--SNIPPET:a:batch-trait-defs-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala">BatchPlanner.scala:63-68</a>
+<!--/SNIPPET:a:batch-trait-defs--></td></tr>
+    <tr><td>要求的输出特征</td><td><code>FlinkConventions.STREAM_PHYSICAL</code></td><td><code>FlinkConventions.BATCH_PHYSICAL</code></td><td><!--SNIPPET:a:batch-program-tail-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkBatchProgram.scala">FlinkBatchProgram.scala:262-297</a>
+<!--/SNIPPET:a:batch-program-tail--></td></tr>
+    <tr><td>优化后的图处理</td><td>没有处理器</td><td>死锁拆解、可选的动态过滤依赖、可选的多输入节点、前向哈希 Exchange</td><td><!--SNIPPET:a:batch-processors-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala">BatchPlanner.scala:72-85</a>
+<!--/SNIPPET:a:batch-processors--></td></tr>
+    <tr><td>块的优化</td><td>多个 sink 时对同一批块走三遍</td><td>对每个根块调用一次 <code>optimizeBlock</code></td><td><!--SNIPPET:a:optimize-sink-blocks-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/StreamCommonSubGraphBasedOptimizer.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/StreamCommonSubGraphBasedOptimizer.scala">StreamCommonSubGraphBasedOptimizer.scala:50-104</a>
+<!--/SNIPPET:a:optimize-sink-blocks--> <!--SNIPPET:a:batch-optimizer-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/BatchCommonSubGraphBasedOptimizer.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/BatchCommonSubGraphBasedOptimizer.scala">BatchCommonSubGraphBasedOptimizer.scala:37-114</a>
+<!--/SNIPPET:a:batch-optimizer--></td></tr>
+    <tr><td>规则集合的差异</td><td>见第 1 页</td><td>展开计划的规则只有两个 lookup join 变体；去相关只有 <code>FlinkDecorrelateProgram</code>；默认改写使用 <code>BatchLogicalWindowAggregateRule</code>；Rank 的三条规则放在 LOGICAL Volcano 程序里；同时登记哈希聚合与排序聚合两种规则</td><td><!--SNIPPET:a:batch-rulesets-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkBatchRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkBatchRuleSets.scala">FlinkBatchRuleSets.scala:375-444</a>
+<!--/SNIPPET:a:batch-rulesets--></td></tr>
+    <tr><td>EXPLAIN 的 Optimized Physical Plan</td><td>按 digest 属性打印，可以附加 changelogMode</td><td>按执行计划属性打印；不支持 <code>PLAN_ADVICE</code></td><td><!--SNIPPET:a:stream-explain-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/StreamPlanner.scala">StreamPlanner.scala:95-158</a>
+<!--/SNIPPET:a:stream-explain--> <!--SNIPPET:a:batch-explain-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/BatchPlanner.scala">BatchPlanner.scala:102-138</a>
+<!--/SNIPPET:a:batch-explain--></td></tr>
+  </tbody>
+</table>
+
+<h2 id="anchors">源码锚点</h2>
+<table class="grid">
+  <thead><tr><th>内容</th><th>位置</th></tr></thead>
+  <tbody>
+    <tr><td>PHYSICAL 程序与物理改写组的定义</td><td><!--SNIPPET:a:stream-program-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:275-282</a>
+<!--/SNIPPET:a:stream-program-physical--> <!--SNIPPET:a:stream-program-physical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/optimize/program/FlinkStreamProgram.scala">FlinkStreamProgram.scala:284-319</a>
+<!--/SNIPPET:a:stream-program-physical-rewrite--></td></tr>
+    <tr><td>物理规则集合：PHYSICAL_OPT_RULES、WATERMARK_TRANSPOSE_RULES、MINI_BATCH_RULES、PHYSICAL_REWRITE</td><td><!--SNIPPET:a:rs-physical-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala">FlinkStreamRuleSets.scala:419-482</a>
+<!--/SNIPPET:a:rs-physical--> <!--SNIPPET:a:rs-physical-rewrite-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/FlinkStreamRuleSets.scala">FlinkStreamRuleSets.scala:484-506</a>
+<!--/SNIPPET:a:rs-physical-rewrite--></td></tr>
+    <tr><td>约定 <code>FlinkConventions</code></td><td><!--SNIPPET:a:conventions-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/FlinkConventions.scala">FlinkConventions.scala:27-54</a>
+<!--/SNIPPET:a:conventions--></td></tr>
+    <tr><td>Exchange 的创建与 <code>StreamPhysicalExchange</code></td><td><!--SNIPPET:a:expand-conversion-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:33-55</a>
+<!--/SNIPPET:a:expand-conversion-rule--> <!--SNIPPET:a:satisfy-distribution-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/FlinkExpandConversionRule.scala">FlinkExpandConversionRule.scala:106-146</a>
+<!--/SNIPPET:a:satisfy-distribution--> <!--SNIPPET:a:stream-exchange-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalExchange.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/nodes/physical/stream/StreamPhysicalExchange.scala">StreamPhysicalExchange.scala:29-54</a>
+<!--/SNIPPET:a:stream-exchange--></td></tr>
+    <tr><td>ChangelogNormalize 的创建</td><td><!--SNIPPET:a:scan-rule-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/StreamPhysicalTableSourceScanRule.scala">StreamPhysicalTableSourceScanRule.scala:67-91</a>
+<!--/SNIPPET:a:scan-rule--></td></tr>
+    <tr><td>物理改写组的规则与程序</td><td><!--SNIPPET:a:watermark-transpose-operands-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/rules/physical/stream/WatermarkAssignerChangelogNormalizeTransposeRule.java">WatermarkAssignerChangelogNormalizeTransposeRule.java:387-437</a>
+<!--/SNIPPET:a:watermark-transpose-operands--> <!--SNIPPET:a:minibatch-infer-onmatch-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/MiniBatchIntervalInferRule.scala">MiniBatchIntervalInferRule.scala:63-145</a>
+<!--/SNIPPET:a:minibatch-infer-onmatch--> <!--SNIPPET:a:two-stage-agg-onmatch-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/plan/rules/physical/stream/TwoStageOptimizedAggregateRule.scala">TwoStageOptimizedAggregateRule.scala:96-145</a>
+<!--/SNIPPET:a:two-stage-agg-onmatch--></td></tr>
+    <tr><td>交给 ExecNode 图</td><td><!--SNIPPET:a:to-exec-graph-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala" title="flink-table/flink-table-planner/src/main/scala/org/apache/flink/table/planner/delegation/PlannerBase.scala">PlannerBase.scala:337-358</a>
+<!--/SNIPPET:a:to-exec-graph--> <!--SNIPPET:a:exec-graph-generator-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/ExecNodeGraphGenerator.java" title="flink-table/flink-table-planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/ExecNodeGraphGenerator.java">ExecNodeGraphGenerator.java:51-82</a>
+<!--/SNIPPET:a:exec-graph-generator--></td></tr>
+  </tbody>
+</table>
+
+<h2 id="unverified">未验证的内容</h2>
+<ul>
+  <li><b>Calcite 的内部行为。</b><code>AbstractConverter</code> 何时被登记、Volcano 规划器何时对它应用规则，没有在 Calcite 源码中核对。</li>
+  <li><b>批模式。</b>没有运行；2.6 节全部来自阅读源码。</li>
+  <li><b>mini-batch 特征初始化子程序。</b>它只改变节点的特征，在任何打印的计划中都看不到；回放中它总是“不变”。</li>
+  <li><b>没有触发的规则。</b>物理改写组的另外三条规则（<code>IncrementalAggregateRule</code>、<code>TwoStageOptimizedWindowAggregateRule</code>、<code>PushCalcPastChangelogNormalizeRule</code>）与不带 Calc 的 <code>WatermarkAssignerChangelogNormalizeTransposeRule</code> 在探针中没有触发。</li>
+</ul>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

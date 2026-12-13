@@ -1,0 +1,43 @@
+@startuml
+title 一个 Hep 规则集程序的执行过程（以 default_rewrite 为例）
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "FlinkChainedProgram" as chain
+participant "FlinkHepRuleSetProgram" as hs <<default_rewrite>>
+participant "HepProgramBuilder" as hb <<Calcite>>
+participant "FlinkHepProgram" as hp
+participant "HepPlanner" as planner <<Calcite>>
+participant "FlinkRelMdNonCumulativeCost" as md <<object>>
+
+chain -> hs : optimize(input, context)
+activate hs
+hs -> hs : rules 为空时直接返回 input
+hs -> hb : new HepProgramBuilder()
+hs -> hb : addMatchOrder(matchOrder)\n（default_rewrite 设置为 BOTTOM_UP，默认值是 ARBITRARY）
+hs -> hb : addMatchLimit(matchLimit)\n（默认 Integer.MAX_VALUE）
+alt RULE_SEQUENCE（default_rewrite 采用）
+  hs -> hb : rules.foreach(builder.addRuleInstance)\n每条规则一个 RuleInstance，按列表顺序各执行一次
+else RULE_COLLECTION（project_rewrite 等采用）
+  hs -> hb : builder.addRuleCollection(rules)\n集合内的规则以任意顺序尝试
+end
+hs -> hp : FlinkHepProgram(builder.build(), requestedRootTraits)\n伴生对象的 apply：new FlinkHepProgram[OC]()，\nsetHepProgram(…)，按需 setRequestedRootTraits(…)
+activate hp
+hs -> hp : optimize(input, context)
+activate hp
+hp -> planner : new HepPlanner(hepProgram.get, context)\n每个程序新建一个规划器；context 即 StreamOptimizeContext
+hp -> md : THREAD_PLANNER.set(planner)
+hp -> planner : setRoot(root)
+opt requestedRootTraits 有定义，且与 root 的特征不同
+  hp -> planner : changeTraits(root, targetTraitSet.simplify)
+end
+hp -> planner : findBestExp()
+note right of planner : findBestExp 内部按匹配顺序反复应用规则，\n属于 Calcite，未核对源码
+planner --> hp : 改写后的根
+hp -> md : finally：THREAD_PLANNER.remove()
+hp --> hs : 新的计划
+deactivate hp
+deactivate hp
+hs --> chain : 新的计划
+deactivate hs
+@enduml
