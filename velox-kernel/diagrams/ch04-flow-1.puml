@@ -1,0 +1,41 @@
+@startuml
+autonumber
+participant "StreamExecCalc" as Calc
+participant "RexNodeConverter" as Rex
+participant "GlutenOneInputOperator" as Op
+participant "JniApi" as Jni
+participant "JniWrapper" as Wrap
+participant "SerialTask" as Serial
+participant "Query" as Query
+participant "QueryCtx" as Ctx
+participant "exec::Task" as Task
+
+== planner 侧 ==
+Calc -> Calc : new FilterNode/ProjectNode\n并包装进 StatefulPlanNode
+Rex -> Rex : toTypedExpr(RexNode)
+alt RexLiteral
+  Rex -> Rex : 转 ConstantTypedExpr
+else RexInputRef
+  Rex -> Rex : 转 FieldAccessTypedExpr
+else RexCall
+  Rex -> Rex : 交 RexCallConverterFactory
+end
+
+== 运行时与 JNI ==
+Op -> Op : VeloxQueryConfig.getConfig\n构造 Query
+Op -> Jni : queryOps().execute(query)
+Jni -> Wrap : Query 序列化为 JSON 传入 native
+
+== native 还原 ==
+Wrap -> Wrap : createQueryExecutor\nfolly::parseJson 解析
+Wrap -> Query : ISerializable::\ndeserialize<Query>
+Query -> Query : Query::create 内部\ndeserialize<core::PlanNode>\n还原计划
+
+== 建片段、上下文与 Task ==
+Serial -> Serial : 构造 PlanFragment{plan,\nkUngrouped, 1, {}}
+Serial -> Ctx : QueryCtx::create(nullptr,\nQueryConfig{...},\nconnectorConfig, cache, pool,\nnullptr, queryId)
+Serial -> Task : exec::Task::create(...,\nExecutionMode::kSerial)
+note over Task
+  不支持串行执行则失败
+end note
+@enduml

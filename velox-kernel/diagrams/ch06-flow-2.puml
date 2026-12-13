@@ -1,0 +1,21 @@
+@startuml
+participant "velox4j 启动" as Boot
+participant "initialize()" as Init
+participant "initForFlink()" as Flink
+participant "initForSpark()" as Spark
+participant "flinksql::registerFunctions()" as Reg
+participant "7 个族注册函数" as Fam
+participant "函数表" as Tbl
+
+Boot -> Boot : 1 读取 velox4j.init.preset
+Boot -> Init : 2 调用 initialize()，按 preset 分派
+Init -> Flink : 2 FLINK 走 initForFlink()
+Flink -> Spark : 3 先调用 initForSpark() 注册基线
+Spark -> Spark : 4 注册 sparksql/prestosql 基线
+Flink -> Reg : 5 registerFunctions()，prefix 为空串
+loop 依次 7 个族
+  Reg -> Fam : 6 调用族注册函数并透传 prefix
+end
+Fam -> Tbl : 7 拼接 prefix + 名字后注册入表
+Tbl -> Tbl : 8 按“名字+逻辑签名+物理签名”去重覆盖
+@enduml

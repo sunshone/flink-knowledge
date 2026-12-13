@@ -1,0 +1,98 @@
+@startuml
+!pragma layout smetana
+top to bottom direction
+class Connector {
+  +connectorId()
+  +createDataSource(outputType, tableHandle, columnHandles, ctx)
+  +createDataSink(inputType, insertHandle, ctx, commitStrategy)
+  +canAddDynamicFilter()
+  +supportsSplitPreload()
+}
+class DataSource {
+  +addSplit(split)
+  +next(size, future)
+  +addDynamicFilter(outputChannel, filter)
+  +getCompletedBytes()
+  +getCompletedRows()
+  +setFromDataSource(src)
+}
+class DataSink {
+  +appendData
+  +finish()
+  +close()
+  +abort()
+  +snapshot(id)
+  +commit(id)
+}
+class HiveConnector {
+  +createDataSource(...)
+  +createDataSink(...)
+  +canAddDynamicFilter()
+  +supportsSplitPreload()
+}
+class HiveDataSource {
+  -filters_
+  -remainingFilterExprSet_
+  -readerOutputType_
+  -scanSpec_
+  +addSplit(split)
+  +next(size, future)
+}
+class SplitReader {
+  +create()
+  +configureReaderOptions()
+  +prepareSplit()
+  +createReader()
+  +createRowReader()
+  +next(size, output)
+}
+class ReaderFactory {
+  +createReader(BufferedInput, ReaderOptions)
+}
+class Reader {
+  +numberOfRows()
+  +columnStatistics(index)
+  +rowType()
+  +typeWithId()
+  +createRowReader(options)
+}
+class RowReader {
+  +next(size, result, mutation)
+  +nextRowNumber()
+  +nextReadSize()
+  +updateRuntimeStats()
+  +resetFilterCaches()
+  +estimatedRowSize()
+}
+class VectorSerde {
+  +Kind: kPresto / kCompactRow / kUnsafeRow
+  +estimateSerializedSize
+  +createIterativeSerializer
+  +createBatchSerializer
+  +deserialize
+}
+Connector <|.. HiveConnector : 实现
+DataSource <|.. HiveDataSource : 实现
+Connector ..> DataSource : createDataSource
+Connector ..> DataSink : createDataSink
+HiveConnector ..> HiveDataSource : 直接构造
+HiveDataSource *-- SplitReader : splitReader_ 持有
+SplitReader ..> ReaderFactory : getReaderFactory(fileFormat)
+SplitReader ..> Reader : 经 ReaderFactory 创建
+ReaderFactory ..> Reader : createReader
+Reader ..> RowReader : createRowReader
+SplitReader ..> RowReader : next 委托
+note right of RowReader
+  next 返回扫描行数（含被过滤行）
+  0 表示读完
+end note
+note bottom of ReaderFactory
+  以 FileFormat 为键注册
+  每个格式只允许一个工厂
+end note
+note bottom of VectorSerde
+  实现类：PrestoVectorSerde
+  CompactRowVectorSerde
+  UnsafeRowVectorSerde
+end note
+@enduml

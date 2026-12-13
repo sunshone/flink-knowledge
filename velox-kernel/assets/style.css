@@ -61,7 +61,9 @@ table.changelog th { background: var(--soft); font-family: var(--sans); font-wei
 .note p:last-child, .warn p:last-child, .key p:last-child { margin-bottom: 0; }
 figure.diagram { margin: 18px 0; }
 figure.diagram .frame { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
-figure.diagram svg.diagram-svg { display: block; width: 100%; height: auto; }
+figure.diagram svg.diagram-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+figure.diagram.wide { width: 100vw; margin-left: calc(50% - 50vw); }
+figure.diagram.wide .frame { border-left: 0; border-right: 0; }
 figure.diagram figcaption { font-size: 13.5px; color: var(--muted); margin-top: 6px; }
 figure.diagram figcaption b { color: var(--ink); }
 a.zoom { font-size: 12.5px; }
@@ -127,3 +129,4 @@ dl.terms { margin: 10px 0 4px; }
 dl.terms dt { margin-top: 12px; font-weight: 600; }
 dl.terms dd { margin: 2px 0 0 0; }
 table.grid td code { overflow-wrap: anywhere; }
+body { overflow-x: hidden; }

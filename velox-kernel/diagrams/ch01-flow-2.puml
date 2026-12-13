@@ -1,0 +1,33 @@
+@startuml
+autonumber
+participant "Driver" as Driver
+participant "算子 Operator" as Op
+participant "Exchange" as Ex
+participant "HashJoinBridge" as HJB
+participant "BlockingState" as BS
+participant "ContinueFuture" as Fut
+participant "Task" as Task
+
+Driver -> Op : isBlocked(future)
+Op --> Driver : 暂时无数据：出参写入有效的 ContinueFuture，\n返回非 kNotBlocked 的原因
+
+== 生产者示例 ==
+Ex -> Ex : 数据与 split 都未就绪时，\n用 folly::collectAny(futures).unit() 合并两个 future
+HJB -> HJB : tableOrFuture：构建结果未就绪时\n往 promises_ 追加带上下文的 ContinuePromise，\n返回其 SemiFuture
+
+== Driver 阻塞与续接 ==
+Driver -> Driver : blockDriver：校验 future 有效
+Driver -> BS : 构造 BlockingState(driver, future, op, reason)
+activate BS
+BS -> BS : 构造时置 hasBlockingFuture，\n并增加全局阻塞计数
+Driver -> Driver : 返回 StopReason::kBlock
+BS -> Fut : setResume：切到 QueuedImmediateExecutor，挂 thenValue
+activate Fut
+BS -> Fut : 同一链条挂 thenError
+alt future 正常完成
+  Fut --> Driver : 清阻塞标志并重新入队 Driver
+else future 以异常完成
+  Fut -> Task : VELOX_FAIL，并把异常交给 task()->setError
+end
+Driver -> Driver : Driver 线程不等待，\n完成回调统一重新入队
+@enduml

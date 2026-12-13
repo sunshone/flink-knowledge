@@ -1,0 +1,33 @@
+@startuml
+participant "TaskManagerRunner\n(gluten-flink)" as TMR
+participant "initForFlink\n(velox4j)" as Init
+participant "RegistrationFunctions\n(velox flinksql)" as RegFn
+participant "StreamExecCalc\n(gluten-flink)" as Calc
+participant "LogicalTypeConverter\n(gluten-flink)" as LTC
+participant "RexNodeConverter\n(gluten-flink)" as RNC
+participant "RexCallConverterFactory\n(gluten-flink)" as Factory
+participant "DefaultRexCallConverter\n(gluten-flink)" as Conv
+participant "GlutenOneInputOperator\n(gluten-flink)" as Op
+participant "JniWrapper\n(velox4j)" as JNI
+participant "ExprCompiler\n(velox)" as Compiler
+participant "VectorFunctionMap\n(velox)" as VFM
+autonumber
+== 进程启动 ==
+TMR -> Init : preset 设为 FLINK 并初始化
+Init -> RegFn : initForSpark() 后 registerFunctions()
+== 规划期 ==
+Calc -> Calc : translateToPlanInternal 读取 RowType
+Calc -> LTC : toVLType 镜像 RowType
+Calc -> RNC : toTypedExpr 翻译每个 RexCall
+RNC -> Factory : getConverter 选转换器
+Factory -> Conv : 筛出唯一合适的转换器
+Conv --> Calc : CallTypedExpr(type, inputs, "replace")
+Calc -> Op : 包进 StatefulPlanNode 后交付
+== 运行期 ==
+Op -> JNI : 组装 Query，经 JNI 提交 JSON
+JNI -> JNI : deserialize<Query> 还原 core::PlanNode 树
+Compiler -> Compiler : 依次查 special form、向量函数表、简单函数表
+opt 向量函数
+  Compiler -> VFM : regexp_extract/replace/like 命中向量函数表
+end
+@enduml

@@ -1,0 +1,79 @@
+@startuml
+!pragma layout smetana
+
+class "VeloxException" as VeloxException {
+  -state_ : shared_ptr<const State>
+  +what()
+  +message()
+  +errorSource()
+  +errorCode()
+  +isUserError()
+}
+class "VeloxException::State" as State {
+  +make(...)
+  +finalize()
+  +exceptionType
+  +errorSource
+  +errorCode
+  +isRetriable
+}
+class "VeloxUserError" as VeloxUserError {
+  +VeloxUserError(检查宏用参数)
+  +VeloxUserError(包装 std::exception_ptr)
+}
+class "VeloxRuntimeError" as VeloxRuntimeError {
+  +VeloxRuntimeError(检查宏用参数)
+  +VeloxRuntimeError(包装 std::exception_ptr)
+}
+class "ExceptionContext" as ExceptionContext {
+  +messageFunc : string (*)(Type, void*)
+  +arg
+  +isEssential
+  +parent
+  +message()
+}
+class "Status" as Status {
+  -state_
+  +ok()
+  +isUserError()
+  +code()
+  +message()
+  +toString()
+}
+class "Expected<T>" as Expected
+class "ConfigBase" as ConfigBase {
+  -configs_ : unordered_map<string,string>
+  +ConfigBase(map, mutable)
+  +get<T>(entry)
+  +get<T>(key, default)
+  +set(entry, val)
+  +rawConfigs()
+}
+class "Entry<T>" as Entry {
+  +key
+  +defaultVal
+  +toStr
+  +toT
+}
+abstract class "FileSystem" as FileSystem {
+  -config_ : shared_ptr<const ConfigBase>
+  +{abstract} openFileForRead()
+  +{abstract} openFileForWrite()
+  +{abstract} remove()
+  +{abstract} rename()
+  +close()
+}
+
+VeloxException <|-- VeloxUserError : 强制来源 USER、类型 kUser
+VeloxException <|-- VeloxRuntimeError : 强制来源 RUNTIME、类型 kSystem
+VeloxException *-- State : state_ 持有全部状态
+VeloxException ..> ExceptionContext : 构造时取线程局部上下文
+ExceptionContext --> ExceptionContext : parent 指向上级上下文
+Expected ..> Status : 即 folly::Expected<T, Status>
+ConfigBase ..> Entry : 作为 get<T>(entry)/set(entry, val) 的参数
+FileSystem o-- ConfigBase : config_ 持有
+
+note right of VeloxException : 直接继承 std::exception
+note right of VeloxUserError : 包装构造错误码固定 INVALID_ARGUMENT
+note right of VeloxRuntimeError : final；包装构造不设错误码（空串）
+@enduml

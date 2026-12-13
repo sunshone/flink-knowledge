@@ -1,0 +1,27 @@
+@startuml
+participant "LogicalTypeConverter" as LTC
+participant "velox4j 类型对象" as JT
+participant "ISerializableRegistry" as Reg
+participant "Type" as T
+participant "JNI 入口" as JNI
+participant "ISerializable" as Ser
+
+== 初始化：两侧登记 ==
+Reg -> Reg : 登记工厂名 Type、键 type，\n另有三个单例类型的工厂
+T -> T : Type::registerSerDe()
+
+== 类型转换 ==
+LTC -> LTC : toVLType 按精确类查找转换器
+alt 类型未登记
+  LTC -> LTC : 抛 RuntimeException
+else 类型已登记
+  LTC -> JT : 产出 velox4j 的 Java 类型对象
+  JT -> JT : 由 Jackson 序列化为 JSON
+  JNI -> JNI : 把 JSON 解析为 folly::dynamic
+  JNI -> Ser : ISerializable::deserialize<Type>(obj)
+  Ser -> Ser : 读 obj["name"] 到注册表查构造函数
+  note right of Ser
+    之后进入 2.5.4 的流程
+  end note
+end
+@enduml

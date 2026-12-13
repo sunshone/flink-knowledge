@@ -1,6 +1,6 @@
 # velox 内核知识库总结
 
-velox 列式引擎内核知识库（十章）的网页版总结：每一章一页，外加一个总览页。页面是静态的，直接用浏览器打开 `index.html` 即可，不需要联网，也不需要启动服务。
+velox 列式引擎内核知识库（十章）的网页版总结：每一章一页，外加一个总览页。页面面向读者，先用图和表讲解原理，再给出文字详解。页面是静态的，直接用浏览器打开 `index.html` 即可，不需要联网，也不需要启动服务。
 
 ## 内容来源
 
@@ -19,17 +19,17 @@ velox 列式引擎内核知识库（十章）的网页版总结：每一章一�
 | `assets/` | 页面样式与脚本 |
 | `diagrams/*.svg` | 生成的图，可单独打开 |
 | `class-diagrams/` | 十章的交互式类图页和入口页 `velox-kernel-class-diagrams.html`；各章页面链接到这里，类图页中指向章节文档的链接指向 GitHub 上的 skills 仓库 |
-| `diagrams/gfv-query-path.puml` | 时序图的 PlantUML 源文件 |
+| `diagrams/*.puml` | PlantUML 源文件：每章一张类图（`chNN-class`）、两张行为图（`chNN-flow-1`、`chNN-flow-2`，时序图、活动图或状态图），总览页的时序图 `gfv-query-path`、组件图 `gfv-stack` 和章节导图 `chapter-map` |
 | `diagrams/flow-evidence.md` | 每张流程图的各步骤对应的原文依据 |
 | `tools/flows.json` | 各章流程图的步骤数据 |
 | `tools/build.py` | 生成图，并把生成块写回页面 |
 
 ## 构建与检查
 
-需要 Python 3；时序图还需要 Java 和 PlantUML（`bash <技能目录>/scripts/plantuml_setup.sh` 可安装）。
+需要 Python 3；UML 图需要 Java 和 PlantUML（`bash <技能目录>/scripts/plantuml_setup.sh` 可安装）。类图和组件图使用 PlantUML 内置的布局引擎（源文件里的 `!pragma layout smetana`），不需要安装 Graphviz。
 
 ```bash
-python3 tools/build.py                                        # 生成图，并重写页面里的生成块
+python3 tools/build.py                                        # 生成图，把生成块写回页面，并给宽图加上占满窗口宽度的样式
 python3 "$SKILL_SCRIPTS/preview.py" --root .                  # 流程图的 PNG 预览（不含中文字形）
 python3 "$SKILL_SCRIPTS/puml.py" diagrams/gfv-query-path.puml --png -o diagrams/preview   # 时序图的 PNG 预览
 python3 "$SKILL_SCRIPTS/check_html.py" .                      # 页面结构、链接与锚点检查

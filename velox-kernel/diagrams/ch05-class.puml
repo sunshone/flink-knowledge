@@ -1,0 +1,93 @@
+@startuml
+!pragma layout smetana
+
+abstract class Expr {
+  +eval(rows, context, result, parentExprSet)
+  +evalFlatNoNulls
+  +evalSpecialForm
+  -inputs_
+  -vectorFunction_
+  -specialForm_
+}
+
+class ExprSet {
+  +eval(begin, end, initialize, rows, ctx, result)
+  -exprs_
+  -distinctFields_
+  -multiplyReferencedFields_
+}
+
+class EvalCtx {
+  -row_
+  -errors_
+  -peeledFields_
+  -isFinalSelection_
+  +getField
+  +setError / setErrors
+}
+
+class PeeledEncoding {
+  +peel(vectors, rows, decoded, canPeelsHaveNulls, peeledVectors)
+  +isPeelable
+  +translateToInnerRows
+  +wrap
+}
+
+abstract class VectorFunction {
+  +apply(rows, args, outputType, context, result)
+  +supportsFlatNoNullsFastPath
+  +getCanonicalName
+}
+
+class SpecialForm {
+  +computePropagatesNulls
+}
+
+class CastExpr {
+  +evalSpecialForm
+  +apply
+  +applyPeeled
+  -nullOnFailure_
+  -hooks_
+}
+
+interface FunctionCallToSpecialForm {
+  +{abstract} resolveType(argTypes)
+  +{abstract} constructSpecialForm(type, children, trackCpuUsage, config)
+}
+
+class SpecialFormRegistry {
+  -registry_
+  +getSpecialForm(name)
+}
+
+class "SimpleFunctionAdapter<FUNC>" as SimpleFunctionAdapter {
+  -fn_
+  -initializeException_
+  +apply
+  +supportsFlatNoNullsFastPath
+}
+
+Expr <|-- SpecialForm : 继承
+SpecialForm <|-- CastExpr : 继承
+VectorFunction <|-- SimpleFunctionAdapter : 继承
+ExprSet *-- "1..*" Expr : exprs_ 顶层表达式
+Expr --> Expr : inputs_ 输入表达式
+Expr ..> EvalCtx : eval 的上下文参数
+Expr ..> PeeledEncoding : 剥离编码
+Expr --> VectorFunction : vectorFunction_
+ExprSet ..> SpecialFormRegistry : 编译期查表
+SpecialFormRegistry *-- "1..*" FunctionCallToSpecialForm : registry_
+
+note top of Expr
+  specialForm_ 为 true 时
+  vectorFunction_ 为空
+end note
+note right of VectorFunction
+  非最终选择集时
+  不得覆盖未选中的行
+end note
+note right of FunctionCallToSpecialForm
+  由 CastCallToSpecialForm 等构造器实现
+end note
+@enduml

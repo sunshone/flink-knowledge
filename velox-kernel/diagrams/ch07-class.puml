@@ -1,0 +1,109 @@
+@startuml
+!pragma layout smetana
+
+class Task {
+  -driverFactories_
+  -drivers_
+  -exchangeClients_
+  -taskStats_
+  +start()
+  +next()
+}
+
+class LocalPlanner {
+  +plan()
+}
+
+class DriverFactory {
+  -planNodes
+  -consumerSupplier
+  -maxDrivers
+  -numDrivers
+  +createDriver()
+}
+
+class Driver {
+  -ctx_
+  -operators_
+  +enqueue()
+  +runInternal()
+  +next()
+  +close()
+}
+
+class DriverCtx {
+  +driverId
+  +pipelineId
+  +task
+  +driver
+  +addOperatorPool()
+  +makeSpillConfig()
+}
+
+class OperatorCtx {
+  -driverCtx_
+  -planNodeId_
+  -operatorId_
+  -operatorType_
+  -pool_
+}
+
+abstract class Operator {
+  +needsInput()
+  +addInput()
+  +getOutput()
+  +isBlocked()
+  +isFinished()
+  +noMoreInput()
+}
+
+class SourceOperator {
+  +needsInput()
+}
+
+class FilterProject {
+  -hasFilter_
+  -exprs_
+  +isFilter()
+  +preservesOrder()
+  +isBlocked()
+}
+
+class BlockingState {
+  +setResume()
+}
+
+Operator <|-- SourceOperator : 直接派生
+Operator <|-- FilterProject : 直接派生
+Task *-- DriverFactory : driverFactories_
+Task *-- Driver : drivers_
+Task ..> LocalPlanner : start() 中调用 plan()
+LocalPlanner ..> DriverFactory : plan() 新建
+DriverFactory ..> Driver : createDriver() 创建
+DriverFactory ..> Operator : createDriver() 实例化
+Driver *-- DriverCtx : ctx_
+Driver *-- Operator : operators_
+DriverCtx o-- Task : 字段 task
+OperatorCtx --> DriverCtx : driverCtx_
+Operator ..> DriverCtx : 经 DriverCtx 访问 Task
+DriverCtx ..> Operator : addOperatorPool()
+BlockingState o-- Driver : blockDriver 创建，持有 shared_ptr
+BlockingState o-- Operator : 算子指针
+
+note right of SourceOperator
+  needsInput() 固定为 false
+  调用 addInput() 或 noMoreInput()
+  直接 VELOX_FAIL
+end note
+
+note bottom of BlockingState
+  保存 future 与算子指针
+  future 完成后重新入队 Driver
+end note
+
+note bottom of Task
+  Driver 经 DriverCtx 持有 Task 的 shared_ptr
+  Task 持有 Driver 的 shared_ptr
+  环在 Task 丢弃 Driver 引用时解除
+end note
+@enduml

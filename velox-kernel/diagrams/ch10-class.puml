@@ -1,0 +1,68 @@
+@startuml
+!pragma layout smetana
+top to bottom direction
+package "gluten-flink" {
+  class "StreamExecCalc" as StreamExecCalc {
+    +translateToPlanInternal()
+  }
+  class "RexNodeConverter" as RexNodeConverter {
+    +toTypedExpr()
+    +toType(relDataType)
+  }
+  class "RexCallConverterFactory" as RexCallConverterFactory {
+    +getConverter()
+  }
+  class "BaseRexCallConverter" as BaseRexCallConverter {
+    +isSuitable()
+  }
+}
+package "velox4j" {
+  class "CallTypedExpr" as CallTypedExpr {
+    -functionName
+    -returnType
+    -inputs
+  }
+  class "initForFlink" as initForFlink <<function>>
+}
+package "velox（上游）" {
+  class "SimpleFunctionRegistry" as SimpleFunctionRegistry {
+    -registeredFunctions_
+    +registerFunction()
+    +resolveFunction(name, argTypes)
+    +{static} simpleFunctions()
+    +{static} mutableSimpleFunctions()
+    +{static} registerSimpleFunction()
+  }
+  class "VectorFunctionMap" as VectorFunctionMap {
+    +{static} vectorFunctionFactories()
+  }
+  class "ExprCompiler" as ExprCompiler {
+    +compileRewrittenExpression()
+  }
+}
+package "velox（functions::flinksql）" {
+  class "RegistrationFunctions" as RegistrationFunctions {
+    +registerFunctions(prefix)
+    +register<族>Functions(prefix)
+  }
+}
+initForFlink ..> RegistrationFunctions : registerFunctions()
+RegistrationFunctions ..> SimpleFunctionRegistry : registerFunction
+RegistrationFunctions ..> VectorFunctionMap : registerStatefulVectorFunction
+StreamExecCalc ..> RexNodeConverter : 翻译表达式
+RexNodeConverter ..> RexCallConverterFactory : getConverter
+RexCallConverterFactory ..> BaseRexCallConverter : 筛出唯一转换器
+BaseRexCallConverter ..> CallTypedExpr : 装配 CallTypedExpr
+ExprCompiler ..> CallTypedExpr : 处理 CallTypedExpr
+ExprCompiler ..> VectorFunctionMap : 先查向量函数
+ExprCompiler ..> SimpleFunctionRegistry : 再查简单函数
+note bottom of initForFlink
+  FLINK preset：先 initForSpark()
+  注册 sparksql 基线，
+  再以 flinksql 同名覆盖
+end note
+note right of CallTypedExpr
+  继承 TypedExpr（extends ISerializable）
+  对应 velox core::CallTypedExpr
+end note
+@enduml

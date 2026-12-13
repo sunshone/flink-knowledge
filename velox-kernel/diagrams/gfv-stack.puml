@@ -1,0 +1,32 @@
+@startuml
+!pragma layout smetana
+title GFV 栈的组成
+skinparam componentStyle rectangle
+
+rectangle "Flink" as pkg_flink {
+  rectangle "TaskManager\n的算子线程" as flink
+}
+rectangle "gluten-flink" as pkg_gluten {
+  rectangle "planner\n规划器" as planner
+  rectangle "runtime\n运行时" as runtime
+}
+rectangle "velox4j" as pkg_v4j {
+  rectangle "Java 层" as v4jj
+  rectangle "C++ 层（JNI）" as v4jc
+}
+rectangle "velox" as pkg_velox {
+  rectangle "core\nPlanNode 的反序列化" as core
+  rectangle "functions::flinksql\nFlink 语义的函数" as funcs
+  rectangle "exec\nTask 与 Driver" as exec
+}
+
+planner -down-> v4jj : 构造 Java PlanNode
+v4jj -down-> v4jc : 以 JSON 传入
+v4jc -down-> core : 反序列化计划
+v4jc -down-> funcs : 注册 flinksql 函数
+v4jc -down-> exec : 创建 QueryCtx
+flink -down-> exec : 同步调用
+exec -up-> v4jc : 结果向量
+v4jc -left-> runtime : Arrow 接口
+runtime -left-> flink : Flink 行数据
+@enduml

@@ -1,0 +1,31 @@
+@startuml
+participant "gluten" as G
+participant "ExprCompiler" as EC
+participant "向量函数表" as VT
+participant "SignatureBinder" as SB
+participant "简单函数表" as ST
+participant "函数工厂" as F
+
+G -> EC : 1 生成 CallTypedExpr(名字, 返回类型)
+EC -> EC : 2 先查特殊形式表
+EC -> VT : 3 查向量函数表
+loop 逐个签名
+  VT -> SB : 4 tryBind
+end
+alt 向量路径绑定成功
+  VT --> EC : 4 首个成功者调用工厂并返回元数据
+else 向量路径失败
+  EC -> ST : 5 resolveFunction(name, 实参类型)
+  loop 逐个候选签名
+    ST -> SB : 6 tryBind
+  end
+  alt 找到匹配实现
+    ST --> EC : 6 按物理类型与最低优先级选实现并返回
+    EC -> EC : 7 校验返回类型等价，否则检查失败
+    EC -> F : 8 创建 SimpleFunctionAdapter
+    EC -> EC : 8 包装为 Expr 节点
+  else 简单路径也失败
+    EC -> EC : 9 汇总向量与简单两表签名后报错
+  end
+end
+@enduml

@@ -27,6 +27,7 @@
 
 <h1>第 9 章 连接器、文件格式与序列化</h1>
 <p class="lead">本章讲 velox 与外部数据的边界：连接器决定"数据从哪来、到哪去"，dwio 决定"文件怎么解析与写出"，serializers/row 决定"向量如何跨进程、跨行格式传输"。覆盖 <code>connectors/</code>、<code>dwio/</code>、<code>serializers/</code>、<code>row/</code> 四个目录，<code>common/caching/</code>（AsyncDataCache）只指路。在内核中的位置是执行引擎与外部数据之间的一层：连接器层只产出/消费 <code>RowVectorPtr</code>，算子只经 <code>DataSource</code>/<code>DataSink</code> 两个接口触达连接器。基线为 repos/velox 分支 gluten-20260829，代码根 <code>/root/gfv/repos/velox/velox/</code>，锚点路径相对该目录，GFV 跨仓库锚点带 <code>gluten:</code> / <code>velox4j:</code> 前缀。</p>
+<p class="meta">本页的图：<a href="#fig-flow-ch09">图 9-1 读取主流程（split → RowVector）</a>、<a href="#fig-ch09-class">图 9-2 本章关键类及其关系（类图）</a>、<a href="#fig-ch09-flow-1">图 9-3 读取主流程：从 split 到 RowVector（时序图）</a>、<a href="#fig-ch09-flow-2">图 9-4 HiveDataSource 的列裁剪与下推过滤（活动图）</a>。</p>
 
 <h2 id="s1">9.1 定位与范围</h2>
 <ul class="points">
@@ -71,23 +72,156 @@
 </table>
 
 <h2 id="s3">9.3 核心概念</h2>
-<dl class="terms">
-  <dt><code>Connector</code></dt><dd>按 connectorId 注册的对象，只负责创建 DataSource/DataSink，不持有数据（<code>connectors/Connector.h:569</code>、<code>connectors/Connector.h:739</code>）。</dd>
-  <dt><code>ConnectorFactory</code></dt><dd>按名字注册、按配置创建 Connector；<code>getConnectorFactory</code> 对未注册名字抛错（<code>connectors/Connector.h:696</code>、<code>connectors/Connector.h:733</code>）。</dd>
-  <dt><code>ConnectorSplit</code></dt><dd>一个待处理数据分片的描述，含 connectorId、权重、可缓存标记与可选的预加载 DataSource（<code>connectors/Connector.h:60</code>、<code>connectors/Connector.h:65</code>）。</dd>
-  <dt><code>ColumnHandle</code></dt><dd>输出列到物理列的映射，基类只暴露 <code>name()</code>（<code>connectors/Connector.h:91</code>、<code>connectors/Connector.h:95</code>）。</dd>
-  <dt><code>ConnectorTableHandle</code></dt><dd>表级读取请求；<code>supportsIndexLookup()</code> 默认 false（<code>connectors/Connector.h:107</code>、<code>connectors/Connector.h:130</code>）。</dd>
-  <dt><code>ConnectorInsertTableHandle</code></dt><dd>写入请求；声明是否多线程写、是否消费 <code>$row_kind</code> changelog 列（<code>connectors/Connector.h:146</code>、<code>connectors/Connector.h:152</code>、<code>connectors/Connector.h:161</code>）。</dd>
-  <dt><code>DataSource</code></dt><dd>split 驱动的批式读取接口，<code>addSplit</code> 后反复 <code>next</code>（<code>connectors/Connector.h:260</code>、<code>connectors/Connector.h:269</code>、<code>connectors/Connector.h:276</code>）。</dd>
-  <dt><code>DataSink</code></dt><dd>写入接口，<code>appendData</code> → <code>finish</code> → <code>close</code>，另有 <code>abort</code> 与 checkpoint 钩子（<code>connectors/Connector.h:196</code>、<code>connectors/Connector.h:217</code>、<code>connectors/Connector.h:224</code>、<code>connectors/Connector.h:229</code>）。</dd>
-  <dt><code>SubfieldFilters</code></dt><dd><code>Subfield -&gt; unique_ptr&lt;Filter&gt;</code> 映射，Hive 表句柄携带的下推过滤形式（<code>type/Filter.h:65</code>、<code>connectors/hive/TableHandle.h:158</code>）。</dd>
-  <dt><code>ScanSpec</code></dt><dd>列级扫描计划树，node 带 channel、投影标记、过滤与常量值（<code>dwio/common/ScanSpec.h:42</code>、<code>dwio/common/ScanSpec.h:160</code>、<code>dwio/common/ScanSpec.h:286</code>）。</dd>
-  <dt><code>Reader</code> / <code>RowReader</code></dt><dd>文件级（行数、统计、schema）与行级（按批读向量）两层读取抽象（<code>dwio/common/Reader.h:172</code>、<code>dwio/common/Reader.h:43</code>）。</dd>
-  <dt><code>VectorSerde</code></dt><dd>向量序列化 SPI，Kind 分 kPresto / kCompactRow / kUnsafeRow（<code>vector/VectorStream.h:201</code>、<code>vector/VectorStream.h:203</code>）。</dd>
-  <dt><code>AsyncDataCache</code></dt><dd>扫描缓存；<code>Connector::getTracker</code> 为其提供按 scanId 的 ScanTracker（<code>common/caching/AsyncDataCache.h:697</code>、<code>connectors/Connector.h:678</code>）。</dd>
-</dl>
+<table class="grid"><thead><tr><th>概念</th><th>说明</th></tr></thead><tbody><tr><td><code>Connector</code></td><td>按 connectorId 注册的对象，只负责创建 DataSource/DataSink，不持有数据（<code>connectors/Connector.h:569</code>、<code>connectors/Connector.h:739</code>）。</td></tr><tr><td><code>ConnectorFactory</code></td><td>按名字注册、按配置创建 Connector；<code>getConnectorFactory</code> 对未注册名字抛错（<code>connectors/Connector.h:696</code>、<code>connectors/Connector.h:733</code>）。</td></tr><tr><td><code>ConnectorSplit</code></td><td>一个待处理数据分片的描述，含 connectorId、权重、可缓存标记与可选的预加载 DataSource（<code>connectors/Connector.h:60</code>、<code>connectors/Connector.h:65</code>）。</td></tr><tr><td><code>ColumnHandle</code></td><td>输出列到物理列的映射，基类只暴露 <code>name()</code>（<code>connectors/Connector.h:91</code>、<code>connectors/Connector.h:95</code>）。</td></tr><tr><td><code>ConnectorTableHandle</code></td><td>表级读取请求；<code>supportsIndexLookup()</code> 默认 false（<code>connectors/Connector.h:107</code>、<code>connectors/Connector.h:130</code>）。</td></tr><tr><td><code>ConnectorInsertTableHandle</code></td><td>写入请求；声明是否多线程写、是否消费 <code>$row_kind</code> changelog 列（<code>connectors/Connector.h:146</code>、<code>connectors/Connector.h:152</code>、<code>connectors/Connector.h:161</code>）。</td></tr><tr><td><code>DataSource</code></td><td>split 驱动的批式读取接口，<code>addSplit</code> 后反复 <code>next</code>（<code>connectors/Connector.h:260</code>、<code>connectors/Connector.h:269</code>、<code>connectors/Connector.h:276</code>）。</td></tr><tr><td><code>DataSink</code></td><td>写入接口，<code>appendData</code> → <code>finish</code> → <code>close</code>，另有 <code>abort</code> 与 checkpoint 钩子（<code>connectors/Connector.h:196</code>、<code>connectors/Connector.h:217</code>、<code>connectors/Connector.h:224</code>、<code>connectors/Connector.h:229</code>）。</td></tr><tr><td><code>SubfieldFilters</code></td><td><code>Subfield -&gt; unique_ptr&lt;Filter&gt;</code> 映射，Hive 表句柄携带的下推过滤形式（<code>type/Filter.h:65</code>、<code>connectors/hive/TableHandle.h:158</code>）。</td></tr><tr><td><code>ScanSpec</code></td><td>列级扫描计划树，node 带 channel、投影标记、过滤与常量值（<code>dwio/common/ScanSpec.h:42</code>、<code>dwio/common/ScanSpec.h:160</code>、<code>dwio/common/ScanSpec.h:286</code>）。</td></tr><tr><td><code>Reader</code> / <code>RowReader</code></td><td>文件级（行数、统计、schema）与行级（按批读向量）两层读取抽象（<code>dwio/common/Reader.h:172</code>、<code>dwio/common/Reader.h:43</code>）。</td></tr><tr><td><code>VectorSerde</code></td><td>向量序列化 SPI，Kind 分 kPresto / kCompactRow / kUnsafeRow（<code>vector/VectorStream.h:201</code>、<code>vector/VectorStream.h:203</code>）。</td></tr><tr><td><code>AsyncDataCache</code></td><td>扫描缓存；<code>Connector::getTracker</code> 为其提供按 scanId 的 ScanTracker（<code>common/caching/AsyncDataCache.h:697</code>、<code>connectors/Connector.h:678</code>）。</td></tr></tbody></table>
 
 <h2 id="s4">9.4 关键类详解</h2>
+<figure class="diagram" id="fig-ch09-class">
+<div class="frame">
+<!--DIAGRAM:ch09-class-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="CLASS" viewBox="0 0 990 1264" style="background:#FFFFFF" id="svg-ch09-class" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><!--class Connector--><g class="entity" data-qualified-name="Connector" id="ch09-class-ent0001" data-source-line="5"><rect x="142.5" y="12" width="482.935" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="343.613" cy="28" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M346.582,33.641 Q346.004,33.938 345.363,34.078 Q344.723,34.234 344.02,34.234 Q341.52,34.234 340.191,32.594 Q338.879,30.938 338.879,27.813 Q338.879,24.688 340.191,23.031 Q341.52,21.375 344.02,21.375 Q344.723,21.375 345.363,21.531 Q346.02,21.688 346.582,21.984 L346.582,24.703 Q345.957,24.125 345.363,23.859 Q344.77,23.578 344.145,23.578 Q342.801,23.578 342.113,24.656 Q341.426,25.719 341.426,27.813 Q341.426,29.906 342.113,30.984 Q342.801,32.047 344.145,32.047 Q344.77,32.047 345.363,31.781 Q345.957,31.5 346.582,30.922 L346.582,33.641 Z " fill="#000"/><text x="364.113" y="32.847" fill="#000" font-size="14" textLength="72.208">Connector</text><line x1="143.5" y1="44" x2="624.435" y2="44" style="stroke:#181818;stroke-width:0.5;"/><line x1="143.5" y1="52" x2="624.435" y2="52" style="stroke:#181818;stroke-width:0.5;"/><text x="148.5" y="68.995" fill="#000" font-size="14" textLength="105.8">+connectorId()</text><text x="148.5" y="85.292" fill="#000" font-size="14" textLength="470.935">+createDataSource(outputType, tableHandle, columnHandles, ctx)</text><text x="148.5" y="101.589" fill="#000" font-size="14" textLength="451.295">+createDataSink(inputType, insertHandle, ctx, commitStrategy)</text><text x="148.5" y="117.886" fill="#000" font-size="14" textLength="172.587">+canAddDynamicFilter()</text><text x="148.5" y="134.183" fill="#000" font-size="14" textLength="167.474">+supportsSplitPreload()</text></g><!--class DataSource--><g class="entity" data-qualified-name="DataSource" id="ch09-class-ent0002" data-source-line="12"><rect x="6" y="196" width="303.56" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="112.62" cy="212" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M115.589,217.641 Q115.011,217.938 114.37,218.078 Q113.729,218.234 113.026,218.234 Q110.526,218.234 109.198,216.594 Q107.886,214.938 107.886,211.813 Q107.886,208.688 109.198,207.031 Q110.526,205.375 113.026,205.375 Q113.729,205.375 114.37,205.531 Q115.026,205.688 115.589,205.984 L115.589,208.703 Q114.964,208.125 114.37,207.859 Q113.776,207.578 113.151,207.578 Q111.808,207.578 111.12,208.656 Q110.433,209.719 110.433,211.813 Q110.433,213.906 111.12,214.984 Q111.808,216.047 113.151,216.047 Q113.776,216.047 114.37,215.781 Q114.964,215.5 115.589,214.922 L115.589,217.641 Z " fill="#000"/><text x="133.12" y="216.847" fill="#000" font-size="14" textLength="81.819">DataSource</text><line x1="7" y1="228" x2="308.56" y2="228" style="stroke:#181818;stroke-width:0.5;"/><line x1="7" y1="236" x2="308.56" y2="236" style="stroke:#181818;stroke-width:0.5;"/><text x="12" y="252.995" fill="#000" font-size="14" textLength="109.498">+addSplit(split)</text><text x="12" y="269.292" fill="#000" font-size="14" textLength="132.494">+next(size, future)</text><text x="12" y="285.589" fill="#000" font-size="14" textLength="291.56">+addDynamicFilter(outputChannel, filter)</text><text x="12" y="301.886" fill="#000" font-size="14" textLength="161.287">+getCompletedBytes()</text><text x="12" y="318.183" fill="#000" font-size="14" textLength="159.038">+getCompletedRows()</text><text x="12" y="334.479" fill="#000" font-size="14" textLength="182.629">+setFromDataSource(src)</text></g><!--class DataSink--><g class="entity" data-qualified-name="DataSink" id="ch09-class-ent0003" data-source-line="20"><rect x="328.5" y="196" width="111.285" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="350.745" cy="212" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M353.714,217.641 Q353.136,217.938 352.495,218.078 Q351.855,218.234 351.152,218.234 Q348.652,218.234 347.323,216.594 Q346.011,214.938 346.011,211.813 Q346.011,208.688 347.323,207.031 Q348.652,205.375 351.152,205.375 Q351.855,205.375 352.495,205.531 Q353.152,205.688 353.714,205.984 L353.714,208.703 Q353.089,208.125 352.495,207.859 Q351.902,207.578 351.277,207.578 Q349.933,207.578 349.245,208.656 Q348.558,209.719 348.558,211.813 Q348.558,213.906 349.245,214.984 Q349.933,216.047 351.277,216.047 Q351.902,216.047 352.495,215.781 Q353.089,215.5 353.714,214.922 L353.714,217.641 Z " fill="#000"/><text x="366.355" y="216.847" fill="#000" font-size="14" textLength="63.185">DataSink</text><line x1="329.5" y1="228" x2="438.785" y2="228" style="stroke:#181818;stroke-width:0.5;"/><text x="334.5" y="244.995" fill="#000" font-size="14" textLength="97.884">+appendData</text><line x1="329.5" y1="252.297" x2="438.785" y2="252.297" style="stroke:#181818;stroke-width:0.5;"/><text x="334.5" y="269.292" fill="#000" font-size="14" textLength="60.402">+finish()</text><text x="334.5" y="285.589" fill="#000" font-size="14" textLength="58.714">+close()</text><text x="334.5" y="301.886" fill="#000" font-size="14" textLength="59.931">+abort()</text><text x="334.5" y="318.183" fill="#000" font-size="14" textLength="99.285">+snapshot(id)</text><text x="334.5" y="334.479" fill="#000" font-size="14" textLength="88.348">+commit(id)</text></g><!--class HiveConnector--><g class="entity" data-qualified-name="HiveConnector" id="ch09-class-ent0004" data-source-line="28"><rect x="457.5" y="212.5" width="184.587" height="113.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="494.579" cy="228.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M497.547,234.141 Q496.969,234.438 496.329,234.578 Q495.688,234.734 494.985,234.734 Q492.485,234.734 491.157,233.094 Q489.844,231.438 489.844,228.313 Q489.844,225.188 491.157,223.531 Q492.485,221.875 494.985,221.875 Q495.688,221.875 496.329,222.031 Q496.985,222.188 497.547,222.484 L497.547,225.203 Q496.922,224.625 496.329,224.359 Q495.735,224.078 495.11,224.078 Q493.766,224.078 493.079,225.156 Q492.391,226.219 492.391,228.313 Q492.391,230.406 493.079,231.484 Q493.766,232.547 495.11,232.547 Q495.735,232.547 496.329,232.281 Q496.922,232 497.547,231.422 L497.547,234.141 Z " fill="#000"/><text x="513.485" y="233.347" fill="#000" font-size="14" textLength="103.523">HiveConnector</text><line x1="458.5" y1="244.5" x2="641.087" y2="244.5" style="stroke:#181818;stroke-width:0.5;"/><line x1="458.5" y1="252.5" x2="641.087" y2="252.5" style="stroke:#181818;stroke-width:0.5;"/><text x="463.5" y="269.495" fill="#000" font-size="14" textLength="162.572">+createDataSource(...)</text><text x="463.5" y="285.792" fill="#000" font-size="14" textLength="143.938">+createDataSink(...)</text><text x="463.5" y="302.089" fill="#000" font-size="14" textLength="172.587">+canAddDynamicFilter()</text><text x="463.5" y="318.386" fill="#000" font-size="14" textLength="167.474">+supportsSplitPreload()</text></g><!--class HiveDataSource--><g class="entity" data-qualified-name="HiveDataSource" id="ch09-class-ent0005" data-source-line="34"><rect x="303" y="397" width="185.503" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="336.166" cy="413" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M339.134,418.641 Q338.556,418.938 337.916,419.078 Q337.275,419.234 336.572,419.234 Q334.072,419.234 332.744,417.594 Q331.431,415.938 331.431,412.813 Q331.431,409.688 332.744,408.031 Q334.072,406.375 336.572,406.375 Q337.275,406.375 337.916,406.531 Q338.572,406.688 339.134,406.984 L339.134,409.703 Q338.509,409.125 337.916,408.859 Q337.322,408.578 336.697,408.578 Q335.353,408.578 334.666,409.656 Q333.978,410.719 333.978,412.813 Q333.978,414.906 334.666,415.984 Q335.353,417.047 336.697,417.047 Q337.322,417.047 337.916,416.781 Q338.509,416.5 339.134,415.922 L339.134,418.641 Z " fill="#000"/><text x="354.202" y="417.847" fill="#000" font-size="14" textLength="113.135">HiveDataSource</text><line x1="304" y1="429" x2="487.503" y2="429" style="stroke:#181818;stroke-width:0.5;"/><text x="309" y="445.995" fill="#000" font-size="14" textLength="51.912">-filters_</text><text x="309" y="462.292" fill="#000" font-size="14" textLength="173.503">-remainingFilterExprSet_</text><text x="309" y="478.589" fill="#000" font-size="14" textLength="141.224">-readerOutputType_</text><text x="309" y="494.886" fill="#000" font-size="14" textLength="78.579">-scanSpec_</text><line x1="304" y1="502.188" x2="487.503" y2="502.188" style="stroke:#181818;stroke-width:0.5;"/><text x="309" y="519.183" fill="#000" font-size="14" textLength="109.498">+addSplit(split)</text><text x="309" y="535.479" fill="#000" font-size="14" textLength="132.494">+next(size, future)</text></g><!--class SplitReader--><g class="entity" data-qualified-name="SplitReader" id="ch09-class-ent0006" data-source-line="42"><rect x="293.5" y="598" width="204.931" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="351.106" cy="614" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M354.075,619.641 Q353.497,619.938 352.856,620.078 Q352.216,620.234 351.513,620.234 Q349.013,620.234 347.685,618.594 Q346.372,616.938 346.372,613.813 Q346.372,610.688 347.685,609.031 Q349.013,607.375 351.513,607.375 Q352.216,607.375 352.856,607.531 Q353.513,607.688 354.075,607.984 L354.075,610.703 Q353.45,610.125 352.856,609.859 Q352.263,609.578 351.638,609.578 Q350.294,609.578 349.606,610.656 Q348.919,611.719 348.919,613.813 Q348.919,615.906 349.606,616.984 Q350.294,618.047 351.638,618.047 Q352.263,618.047 352.856,617.781 Q353.45,617.5 354.075,616.922 L354.075,619.641 Z " fill="#000"/><text x="371.606" y="618.847" fill="#000" font-size="14" textLength="81.218">SplitReader</text><line x1="294.5" y1="630" x2="497.431" y2="630" style="stroke:#181818;stroke-width:0.5;"/><line x1="294.5" y1="638" x2="497.431" y2="638" style="stroke:#181818;stroke-width:0.5;"/><text x="299.5" y="654.995" fill="#000" font-size="14" textLength="67.402">+create()</text><text x="299.5" y="671.292" fill="#000" font-size="14" textLength="192.931">+configureReaderOptions()</text><text x="299.5" y="687.589" fill="#000" font-size="14" textLength="108.787">+prepareSplit()</text><text x="299.5" y="703.886" fill="#000" font-size="14" textLength="117.578">+createReader()</text><text x="299.5" y="720.183" fill="#000" font-size="14" textLength="147.321">+createRowReader()</text><text x="299.5" y="736.479" fill="#000" font-size="14" textLength="136.138">+next(size, output)</text></g><!--class ReaderFactory--><g class="entity" data-qualified-name="ReaderFactory" id="ch09-class-ent0007" data-source-line="50"><rect x="17.5" y="799" width="339.127" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="131.513" cy="815" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M134.482,820.641 Q133.904,820.938 133.263,821.078 Q132.623,821.234 131.919,821.234 Q129.419,821.234 128.091,819.594 Q126.779,817.938 126.779,814.813 Q126.779,811.688 128.091,810.031 Q129.419,808.375 131.919,808.375 Q132.623,808.375 133.263,808.531 Q133.919,808.688 134.482,808.984 L134.482,811.703 Q133.857,811.125 133.263,810.859 Q132.669,810.578 132.044,810.578 Q130.701,810.578 130.013,811.656 Q129.326,812.719 129.326,814.813 Q129.326,816.906 130.013,817.984 Q130.701,819.047 132.044,819.047 Q132.669,819.047 133.263,818.781 Q133.857,818.5 134.482,817.922 L134.482,820.641 Z " fill="#000"/><text x="152.013" y="819.847" fill="#000" font-size="14" textLength="102.601">ReaderFactory</text><line x1="18.5" y1="831" x2="355.627" y2="831" style="stroke:#181818;stroke-width:0.5;"/><line x1="18.5" y1="839" x2="355.627" y2="839" style="stroke:#181818;stroke-width:0.5;"/><text x="23.5" y="855.995" fill="#000" font-size="14" textLength="327.127">+createReader(BufferedInput, ReaderOptions)</text></g><!--class Reader--><g class="entity" data-qualified-name="Reader" id="ch09-class-ent0008" data-source-line="53"><rect x="290.5" y="918" width="210.885" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="366.604" cy="934" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M369.573,939.641 Q368.995,939.938 368.354,940.078 Q367.714,940.234 367.011,940.234 Q364.511,940.234 363.183,938.594 Q361.87,936.938 361.87,933.813 Q361.87,930.688 363.183,929.031 Q364.511,927.375 367.011,927.375 Q367.714,927.375 368.354,927.531 Q369.011,927.688 369.573,927.984 L369.573,930.703 Q368.948,930.125 368.354,929.859 Q367.761,929.578 367.136,929.578 Q365.792,929.578 365.104,930.656 Q364.417,931.719 364.417,933.813 Q364.417,935.906 365.104,936.984 Q365.792,938.047 367.136,938.047 Q367.761,938.047 368.354,937.781 Q368.948,937.5 369.573,936.922 L369.573,939.641 Z " fill="#000"/><text x="387.104" y="938.847" fill="#000" font-size="14" textLength="50.176">Reader</text><line x1="291.5" y1="950" x2="500.385" y2="950" style="stroke:#181818;stroke-width:0.5;"/><line x1="291.5" y1="958" x2="500.385" y2="958" style="stroke:#181818;stroke-width:0.5;"/><text x="296.5" y="974.995" fill="#000" font-size="14" textLength="130.279">+numberOfRows()</text><text x="296.5" y="991.292" fill="#000" font-size="14" textLength="176.736">+columnStatistics(index)</text><text x="296.5" y="1007.589" fill="#000" font-size="14" textLength="82.763">+rowType()</text><text x="296.5" y="1023.886" fill="#000" font-size="14" textLength="99.039">+typeWithId()</text><text x="296.5" y="1040.183" fill="#000" font-size="14" textLength="198.885">+createRowReader(options)</text></g><!--class RowReader--><g class="entity" data-qualified-name="RowReader" id="ch09-class-ent0009" data-source-line="60"><rect x="386" y="1102" width="214.173" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="448.877" cy="1118" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M451.846,1123.641 Q451.268,1123.938 450.627,1124.078 Q449.986,1124.234 449.283,1124.234 Q446.783,1124.234 445.455,1122.594 Q444.143,1120.938 444.143,1117.813 Q444.143,1114.688 445.455,1113.031 Q446.783,1111.375 449.283,1111.375 Q449.986,1111.375 450.627,1111.531 Q451.283,1111.688 451.846,1111.984 L451.846,1114.703 Q451.221,1114.125 450.627,1113.859 Q450.033,1113.578 449.408,1113.578 Q448.064,1113.578 447.377,1114.656 Q446.689,1115.719 446.689,1117.813 Q446.689,1119.906 447.377,1120.984 Q448.064,1122.047 449.408,1122.047 Q450.033,1122.047 450.627,1121.781 Q451.221,1121.5 451.846,1120.922 L451.846,1123.641 Z " fill="#000"/><text x="469.377" y="1122.847" fill="#000" font-size="14" textLength="79.919">RowReader</text><line x1="387" y1="1134" x2="599.173" y2="1134" style="stroke:#181818;stroke-width:0.5;"/><line x1="387" y1="1142" x2="599.173" y2="1142" style="stroke:#181818;stroke-width:0.5;"/><text x="392" y="1158.995" fill="#000" font-size="14" textLength="202.173">+next(size, result, mutation)</text><text x="392" y="1175.292" fill="#000" font-size="14" textLength="139.897">+nextRowNumber()</text><text x="392" y="1191.589" fill="#000" font-size="14" textLength="118.46">+nextReadSize()</text><text x="392" y="1207.886" fill="#000" font-size="14" textLength="166.824">+updateRuntimeStats()</text><text x="392" y="1224.183" fill="#000" font-size="14" textLength="144.942">+resetFilterCaches()</text><text x="392" y="1240.479" fill="#000" font-size="14" textLength="151.628">+estimatedRowSize()</text></g><!--class VectorSerde--><g class="entity" data-qualified-name="VectorSerde" id="ch09-class-ent0010" data-source-line="68"><rect x="644" y="12" width="330.097" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="761.571" cy="28" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M764.54,33.641 Q763.962,33.938 763.321,34.078 Q762.681,34.234 761.978,34.234 Q759.478,34.234 758.149,32.594 Q756.837,30.938 756.837,27.813 Q756.837,24.688 758.149,23.031 Q759.478,21.375 761.978,21.375 Q762.681,21.375 763.321,21.531 Q763.978,21.688 764.54,21.984 L764.54,24.703 Q763.915,24.125 763.321,23.859 Q762.728,23.578 762.103,23.578 Q760.759,23.578 760.071,24.656 Q759.384,25.719 759.384,27.813 Q759.384,29.906 760.071,30.984 Q760.759,32.047 762.103,32.047 Q762.728,32.047 763.321,31.781 Q763.915,31.5 764.54,30.922 L764.54,33.641 Z " fill="#000"/><text x="782.071" y="32.847" fill="#000" font-size="14" textLength="86.454">VectorSerde</text><line x1="645" y1="44" x2="973.097" y2="44" style="stroke:#181818;stroke-width:0.5;"/><text x="650" y="60.995" fill="#000" font-size="14" textLength="318.097">+Kind: kPresto / kCompactRow / kUnsafeRow</text><text x="650" y="77.292" fill="#000" font-size="14" textLength="170.427">+estimateSerializedSize</text><text x="650" y="93.589" fill="#000" font-size="14" textLength="180.544">+createIterativeSerializer</text><text x="650" y="109.886" fill="#000" font-size="14" textLength="161.943">+createBatchSerializer</text><text x="650" y="126.183" fill="#000" font-size="14" textLength="87.104">+deserialize</text><line x1="645" y1="133.484" x2="973.097" y2="133.484" style="stroke:#181818;stroke-width:0.5;"/></g><g class="entity" data-qualified-name="GMN22" id="ch09-class-ent0023" data-source-line="87"><path d="M618.5,1155 L618.5,1171 L600.391,1175 L618.5,1179 L618.5,1195.266 A0,0 0 0 0 618.5,1195.266 L841.66,1195.266 A0,0 0 0 0 841.66,1195.266 L841.66,1165 L831.66,1155 L618.5,1155 A0,0 0 0 0 618.5,1155" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M831.66,1155 L831.66,1165 L841.66,1165 L831.66,1155" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="624.5" y="1172.067" fill="#000" font-size="13" textLength="202.16">next 返回扫描行数（含被过滤行）</text><text x="624.5" y="1187.2" fill="#000" font-size="13" textLength="64.403">0 表示读完</text></g><g class="entity" data-qualified-name="GMN25" id="ch09-class-ent0026" data-source-line="91"><path d="M105,962.5 L105,1002.766 A0,0 0 0 0 105,1002.766 L269,1002.766 A0,0 0 0 0 269,1002.766 L269,972.5 L259,962.5 L191,962.5 L187,863.34 L183,962.5 L105,962.5 A0,0 0 0 0 105,962.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M259,962.5 L259,972.5 L269,972.5 L259,962.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="111" y="979.567" fill="#000" font-size="13" textLength="142.467">以 FileFormat 为键注册</text><text x="111" y="994.7" fill="#000" font-size="13" textLength="143">每个格式只允许一个工厂</text></g><g class="entity" data-qualified-name="GMN28" id="ch09-class-ent0029" data-source-line="95"><path d="M712,241.5 L712,296.898 A0,0 0 0 0 712,296.898 L906.285,296.898 A0,0 0 0 0 906.285,296.898 L906.285,251.5 L896.285,241.5 L813,241.5 L809,141.199 L805,241.5 L712,241.5 A0,0 0 0 0 712,241.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M896.285,241.5 L896.285,251.5 L906.285,251.5 L896.285,241.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="718" y="258.567" fill="#000" font-size="13" textLength="173.285">实现类：PrestoVectorSerde</text><text x="718" y="273.7" fill="#000" font-size="13" textLength="166.055">CompactRowVectorSerde</text><text x="718" y="288.833" fill="#000" font-size="13" textLength="152.966">UnsafeRowVectorSerde</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0004" id="ch09-class-lnk11" data-link-type="extension"><polygon points="474.827,141.116,483.835,157.815,492.053,149.07,474.827,141.116" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M487.944,153.443 C494.05,159.181 486.738,152.837 492,159 C505.501,174.813 517.098,194.292 526.295,212.389" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="509" y="173.067" fill="#000" font-size="13" textLength="26">实现</text></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0005" id="ch09-class-lnk12" data-link-type="extension"><polygon points="244.26,342.125,254.22,358.274,261.918,349.068,244.26,342.125" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M258.069,353.671 C279.354,371.468 288.345,378.986 309.635,396.787" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="287" y="374.067" fill="#000" font-size="13" textLength="26">实现</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0002" id="ch09-class-lnk13" data-link-type="dependency"><polygon points="219.985,195.999,229.106,192.283,223.45,192.394,223.339,186.738,219.985,195.999" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M281.841,141.057 C273.937,146.889 266.228,152.904 259,159 C245.688,170.227 235.839,179.507 223.45,192.394" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="261" y="173.067" fill="#000" font-size="13" textLength="117.527">createDataSource</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0003" id="ch09-class-lnk14" data-link-type="dependency"><polygon points="384,195.814,388,186.814,384,190.814,380,186.814,384,195.814" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M384,141.199 C384,158.721 384,172.85 384,190.814" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="386" y="173.067" fill="#000" font-size="13" textLength="100.223">createDataSink</text></g><g class="link" data-entity-1="ent0004" data-entity-2="ent0005" id="ch09-class-lnk15" data-link-type="dependency"><polygon points="451.788,396.91,460.46,392.241,454.848,392.956,454.133,387.345,451.788,396.91" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M506.898,325.697 C489.813,347.774 473.007,369.491 454.848,392.956" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="480" y="374.067" fill="#000" font-size="13" textLength="52">直接构造</text></g><g class="link" data-entity-1="ent0005" data-entity-2="ent0006" id="ch09-class-lnk16" data-link-type="composition"><polygon points="396,543.125,392,549.125,396,555.125,400,549.125,396,543.125" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M396,555.125 C396,572.922 396,579.986 396,597.787" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="398" y="575.067" fill="#000" font-size="13" textLength="110.57">splitReader_ 持有</text></g><g class="link" data-entity-1="ent0006" data-entity-2="ent0007" id="ch09-class-lnk17" data-link-type="dependency"><polygon points="178.718,798.767,181.611,789.353,178.119,793.803,173.668,790.311,178.718,798.767" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M293.333,690.326 C252.465,703.199 209.421,725.033 185,762 C177.969,772.643 176.627,781.444 178.119,793.803" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="187" y="776.067" fill="#000" font-size="13" textLength="193.064">getReaderFactory(fileFormat)</text></g><g class="link" data-entity-1="ent0006" data-entity-2="ent0008" id="ch09-class-lnk18" data-link-type="dependency"><polygon points="396,917.882,400,908.882,396,912.882,392,908.882,396,917.882" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M396,744.173 C396,796.778 396,862.386 396,912.882" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="398" y="835.567" fill="#000" font-size="13" textLength="142.537">经 ReaderFactory 创建</text></g><g class="link" data-entity-1="ent0007" data-entity-2="ent0008" id="ch09-class-lnk19" data-link-type="dependency"><polygon points="306.832,917.717,301.839,909.228,302.765,914.808,297.185,915.734,306.832,917.717" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M230.559,863.158 C252.691,878.989 276.362,895.922 302.765,914.808" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="281" y="895.067" fill="#000" font-size="13" textLength="88.144">createReader</text></g><g class="link" data-entity-1="ent0008" data-entity-2="ent0009" id="ch09-class-lnk20" data-link-type="dependency"><polygon points="446.684,1101.912,445.721,1092.111,444.216,1097.564,438.763,1096.059,446.684,1101.912" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M420.095,1047.228 C425.303,1059.597 431.046,1072.335 437,1084 C440.012,1089.901 440.816,1091.573 444.216,1097.564" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="439" y="1079.067" fill="#000" font-size="13" textLength="115.762">createRowReader</text></g><g class="link" data-entity-1="ent0006" data-entity-2="ent0009" id="ch09-class-lnk21" data-link-type="dependency"><polygon points="548.822,1101.766,556.362,1095.43,551.014,1097.272,549.172,1091.923,548.822,1101.766" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M498.509,738.524 C517.523,755.833 534.876,776.142 546,799 C601.461,912.966 594.104,963.119 556,1084 C554.108,1090.003 553.848,1091.46 551.014,1097.272" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="585" y="895.067" fill="#000" font-size="13" textLength="59.16">next 委托</text></g></g></svg>
+<a class="zoom" href="diagrams/ch09-class.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch09-class-->
+</div>
+<figcaption><b>图 9-2</b> 本章关键类及其关系（类图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>类</th><th>职责</th><th>关键成员或要点</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>Connector</code></td>
+      <td>连接器实例的根接口，<code>connectorId()</code> 标识其来源；只负责创建 DataSource/DataSink，不持有数据。</td>
+      <td>纯虚接口只有两个：<code>createDataSource(outputType, tableHandle, columnHandles, ctx)</code> 与 <code>createDataSink(inputType, insertHandle, ctx, commitStrategy)</code>；<code>canAddDynamicFilter()</code> 默认 false，Hive 连接器覆写为 true；<code>supportsSplitPreload()</code> 默认 false，为 true 时 TableScan 可在 Driver 线程外预开文件；<code>createIndexSource</code> 与 <code>metadata()</code> 默认 <code>VELOX_UNSUPPORTED</code>；按 id 全局注册，重复 id 抛错。</td>
+      <td><code>connectors/Connector.h:575</code>、<code>connectors/Connector.h:596</code>、<code>connectors/Connector.h:668</code>、<code>connectors/Connector.h:586</code>、<code>connectors/Connector.h:604</code>、<code>connectors/Connector.h:608</code>、<code>connectors/Connector.h:736</code></td>
+    </tr>
+    <tr>
+      <td><code>DataSource</code></td>
+      <td>split 驱动的批式读取接口，把一个 split 转成若干 <code>RowVectorPtr</code> 批次。</td>
+      <td><code>addSplit</code> 要求上一个 split 已被 <code>next</code> 处理完；<code>next(size, future)</code> 返回 nullptr 表示 split 耗尽，返回 <code>nullopt</code> 并设置 future 表示需等待异步 IO；<code>addDynamicFilter(outputChannel, filter)</code> 的 channel 指向 <code>createDataSource</code> 传入的 outputType；纯虚统计接口 <code>getCompletedBytes()</code>、<code>getCompletedRows()</code>、<code>runtimeStats()</code>；<code>setFromDataSource(src)</code> 用于把预加载数据源移入当前实例；<code>cancel()</code> 由 TableScan 关闭时调用。</td>
+      <td><code>connectors/Connector.h:58</code>、<code>connectors/Connector.h:265</code>、<code>connectors/Connector.h:271</code>、<code>connectors/Connector.h:276</code>、<code>connectors/Connector.h:284</code>、<code>connectors/Connector.h:289</code>、<code>connectors/Connector.h:316</code>、<code>connectors/Connector.h:344</code></td>
+    </tr>
+    <tr>
+      <td><code>DataSink</code></td>
+      <td>写入接口，按表布局把 TableWriter 送来的向量写到目标。</td>
+      <td><code>appendData</code> 为阻塞调用；<code>finish</code> 返回 false 表示中途让出，需再次调用；<code>close()</code> 返回写入元数据的字符串列表，<code>abort()</code> 之后不再有 <code>appendData</code>；<code>Stats</code> 字段含 <code>numWrittenBytes</code>、<code>numWrittenFiles</code>、<code>writeIOTimeUs</code>、<code>numCompressedBytes</code>、<code>recodeTimeNs</code>、<code>compressionTimeNs</code>、<code>spillStats</code>；checkpoint 钩子：<code>snapshot(id)</code> 密封写入，<code>commit(id)</code> 返回可提交路径，<code>restoreState</code> 恢复。</td>
+      <td><code>connectors/Connector.h:193</code>、<code>connectors/Connector.h:215</code>、<code>connectors/Connector.h:219</code>、<code>connectors/Connector.h:224</code>、<code>connectors/Connector.h:226</code>、<code>connectors/Connector.h:229</code>、<code>connectors/Connector.h:198</code>、<code>connectors/Connector.h:238</code></td>
+    </tr>
+    <tr>
+      <td><code>HiveConnector</code></td>
+      <td>Hive 连接器，Hive 侧对连接器 SPI 的实现。</td>
+      <td><code>createDataSource</code> 直接构造 <code>HiveDataSource</code>；<code>createDataSink</code> 要求句柄为 <code>HiveInsertTableHandle</code>，否则 <code>VELOX_CHECK_NOT_NULL</code> 失败；<code>supportsSplitPreload()</code> 返回 true；<code>canAddDynamicFilter()</code> 覆写为 true。</td>
+      <td><code>connectors/hive/HiveConnector.h:30</code>、<code>connectors/hive/HiveConnector.cpp:73</code>、<code>connectors/hive/HiveConnector.cpp:97</code>、<code>connectors/hive/HiveConnector.cpp:99</code>、<code>connectors/hive/HiveConnector.h:59</code>、<code>connectors/hive/HiveConnector.h:42</code></td>
+    </tr>
+    <tr>
+      <td><code>HiveDataSource</code></td>
+      <td>Hive 读取的连接器侧实现，一个实例服务一个 driver 的 TableScan。</td>
+      <td>构造期把 <code>subfieldFilters()</code> 克隆进 <code>filters_</code>，调用 <code>extractFiltersFromRemainingFilter</code> 抽取可下推过滤，并把剩余表达式编译为 <code>remainingFilterExprSet_</code>；<code>readerOutputType_</code> 含仅用于过滤的列，<code>outputType_</code> 不含；<code>scanSpec_</code> 由 <code>makeScanSpec</code> 生成；<code>addSplit</code> 的顺序是建 SplitReader、<code>configureReaderOptions</code>、<code>prepareSplit</code>；<code>next</code> 委托 <code>splitReader_-&gt;next(size, output_)</code>，再评估 remainingFilter 并对通过行 <code>wrapChild</code>；<code>addDynamicFilter</code> 向 <code>scanSpec_</code> 对应节点 <code>addFilter</code>。</td>
+      <td><code>connectors/hive/HiveDataSource.h:36</code>、<code>connectors/hive/HiveDataSource.h:116</code>、<code>connectors/hive/HiveDataSource.h:154</code>、<code>connectors/hive/HiveDataSource.cpp:131</code>、<code>connectors/hive/HiveDataSource.cpp:146</code>、<code>connectors/hive/HiveDataSource.cpp:189</code>、<code>connectors/hive/HiveDataSource.cpp:322</code>、<code>connectors/hive/HiveDataSource.cpp:392</code>、<code>connectors/hive/HiveDataSource.cpp:467</code></td>
+    </tr>
+    <tr>
+      <td><code>SplitReader</code></td>
+      <td>管理一个 split 的 reader 生命周期：开文件、建 Reader、统计级跳过、建 RowReader。</td>
+      <td><code>create()</code> 按 <code>customSplitInfo["table_format"] == "hive-iceberg"</code> 分派 IcebergSplitReader；<code>configureReaderOptions</code> 设置 ScanSpec 与 fileFormat；<code>prepareSplit</code> 的顺序是 <code>createReader</code>、<code>getAdaptedRowType</code>、<code>checkIfSplitIsEmpty</code>、<code>createRowReader</code>；文件不存在且 <code>ignoreMissingFiles</code> 为 true 时标记 <code>emptySplit_</code>；<code>next</code> 委托 <code>baseRowReader_-&gt;next(size, output)</code>。</td>
+      <td><code>connectors/hive/SplitReader.h:55</code>、<code>connectors/hive/SplitReader.cpp:78</code>、<code>connectors/hive/SplitReader.cpp:92</code>、<code>connectors/hive/SplitReader.cpp:159</code>、<code>connectors/hive/SplitReader.cpp:163</code>、<code>connectors/hive/SplitReader.cpp:257</code>、<code>connectors/hive/SplitReader.cpp:260</code>、<code>connectors/hive/SplitReader.cpp:180</code></td>
+    </tr>
+    <tr>
+      <td><code>ReaderFactory</code></td>
+      <td>按格式创建 reader 的工厂，以 FileFormat 为键注册。</td>
+      <td><code>createReader(BufferedInput, ReaderOptions)</code> 为纯虚；每个格式只允许一个工厂；注册与查找函数为 <code>registerReaderFactory</code>、<code>getReaderFactory</code>。</td>
+      <td><code>dwio/common/ReaderFactory.h:36</code>、<code>dwio/common/ReaderFactory.h:59</code>、<code>dwio/common/ReaderFactory.h:68</code>、<code>dwio/common/ReaderFactory.cpp:33</code>、<code>dwio/common/ReaderFactory.cpp:51</code></td>
+    </tr>
+    <tr>
+      <td><code>Reader</code></td>
+      <td>文件级读取抽象，提供行数、统计与 schema。</td>
+      <td>纯虚接口 <code>numberOfRows()</code>、<code>columnStatistics(index)</code>、<code>rowType()</code>、<code>typeWithId()</code>、<code>createRowReader(options)</code>。</td>
+      <td><code>dwio/common/Reader.h:172</code>、<code>dwio/common/Reader.h:180</code>、<code>dwio/common/Reader.h:187</code>、<code>dwio/common/Reader.h:194</code>、<code>dwio/common/Reader.h:200</code>、<code>dwio/common/Reader.h:207</code></td>
+    </tr>
+    <tr>
+      <td><code>RowReader</code></td>
+      <td>行级读取抽象，按批读向量。</td>
+      <td><code>next(size, result, mutation)</code> 返回文件中扫描的行数（含被过滤/删除的行），0 表示读完；其他接口 <code>nextRowNumber</code>、<code>nextReadSize</code>、<code>updateRuntimeStats</code>、<code>resetFilterCaches</code>、<code>estimatedRowSize</code>、<code>allPrefetchIssued</code>。</td>
+      <td><code>dwio/common/Reader.h:43</code>、<code>dwio/common/Reader.h:50</code>、<code>dwio/common/Reader.h:55</code>、<code>dwio/common/Reader.h:58</code>、<code>dwio/common/Reader.h:73</code></td>
+    </tr>
+    <tr>
+      <td><code>VectorSerde</code></td>
+      <td>向量序列化 SPI。</td>
+      <td><code>Kind</code> 三值：kPresto、kCompactRow、kUnsafeRow；接口 <code>estimateSerializedSize</code>、<code>createIterativeSerializer</code>、<code>createBatchSerializer</code>、<code>deserialize</code>；三个实现 PrestoVectorSerde、CompactRowVectorSerde、UnsafeRowVectorSerde。</td>
+      <td><code>vector/VectorStream.h:201</code>、<code>vector/VectorStream.h:203</code>、<code>vector/VectorStream.h:240</code>、<code>vector/VectorStream.h:286</code>、<code>vector/VectorStream.h:297</code>、<code>vector/VectorStream.h:301</code></td>
+    </tr>
+  </tbody>
+</table>
+<table class="grid">
+  <thead><tr><th>关系</th><th>类型</th><th>含义</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>Connector</code> 到 <code>HiveConnector</code></td>
+      <td>实现</td>
+      <td>Hive 侧对连接器 SPI 的实现，文档称空心三角继承边。</td>
+      <td><code>connectors/hive/HiveConnector.h:30</code></td>
+    </tr>
+    <tr>
+      <td><code>DataSource</code> 到 <code>HiveDataSource</code></td>
+      <td>实现</td>
+      <td>Hive 侧对连接器 SPI 的实现，文档称空心三角继承边。</td>
+      <td><code>connectors/hive/HiveDataSource.h:36</code></td>
+    </tr>
+    <tr>
+      <td><code>Connector</code> 到 <code>DataSource</code></td>
+      <td>依赖</td>
+      <td>Connector 经纯虚接口 <code>createDataSource(outputType, tableHandle, columnHandles, ctx)</code> 创建 DataSource。</td>
+      <td><code>connectors/Connector.h:596</code></td>
+    </tr>
+    <tr>
+      <td><code>Connector</code> 到 <code>DataSink</code></td>
+      <td>依赖</td>
+      <td>Connector 经纯虚接口 <code>createDataSink(inputType, insertHandle, ctx, commitStrategy)</code> 创建 DataSink。</td>
+      <td><code>connectors/Connector.h:668</code></td>
+    </tr>
+    <tr>
+      <td><code>HiveConnector</code> 到 <code>HiveDataSource</code></td>
+      <td>依赖</td>
+      <td><code>HiveConnector::createDataSource</code> 直接构造 <code>HiveDataSource</code>。</td>
+      <td><code>connectors/hive/HiveConnector.cpp:73</code></td>
+    </tr>
+    <tr>
+      <td><code>HiveDataSource</code> 到 <code>SplitReader</code></td>
+      <td>组合</td>
+      <td>成员 <code>splitReader_</code> 持有 SplitReader，文档称菱形表示的持有关联；<code>addSplit</code> 时创建 SplitReader 并 <code>prepareSplit</code>。</td>
+      <td><code>connectors/hive/HiveDataSource.h:114</code>、<code>connectors/hive/HiveDataSource.cpp:322</code>、<code>connectors/hive/HiveDataSource.cpp:326</code></td>
+    </tr>
+    <tr>
+      <td><code>SplitReader</code> 到 <code>ReaderFactory</code></td>
+      <td>依赖</td>
+      <td><code>createReader</code> 中按 split 的 fileFormat 调 <code>getReaderFactory(fileFormat)</code> 取得工厂。</td>
+      <td><code>connectors/hive/SplitReader.cpp:281</code></td>
+    </tr>
+    <tr>
+      <td><code>SplitReader</code> 到 <code>Reader</code></td>
+      <td>依赖</td>
+      <td>SplitReader 经 ReaderFactory 创建 Reader，即 <code>getReaderFactory(fileFormat)-&gt;createReader</code>。</td>
+      <td><code>connectors/hive/SplitReader.cpp:281</code></td>
+    </tr>
+    <tr>
+      <td><code>ReaderFactory</code> 到 <code>Reader</code></td>
+      <td>依赖</td>
+      <td>ReaderFactory 创建 Reader，<code>createReader(BufferedInput, ReaderOptions)</code> 为纯虚。</td>
+      <td><code>dwio/common/ReaderFactory.h:59</code></td>
+    </tr>
+    <tr>
+      <td><code>Reader</code> 到 <code>RowReader</code></td>
+      <td>依赖</td>
+      <td>Reader 创建 RowReader，即 <code>createRowReader(options)</code>。</td>
+      <td><code>dwio/common/Reader.h:207</code></td>
+    </tr>
+    <tr>
+      <td><code>SplitReader</code> 到 <code>RowReader</code></td>
+      <td>依赖</td>
+      <td><code>SplitReader::next</code> 委托 <code>baseRowReader_-&gt;next(size, output)</code>。</td>
+      <td><code>connectors/hive/SplitReader.cpp:180</code>、<code>connectors/hive/SplitReader.cpp:182</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>上面的图和两张表是概览，下面逐个类展开说明。</p>
+
 <h3>Connector</h3>
 <p>职责：连接器实例的根接口，<code>connectorId()</code> 标识其来源（<code>connectors/Connector.h:575</code>）。纯虚接口只有两个：<code>createDataSource(outputType, tableHandle, columnHandles, ctx)</code> 与 <code>createDataSink(inputType, insertHandle, ctx, commitStrategy)</code>（<code>connectors/Connector.h:596</code>、<code>connectors/Connector.h:668</code>）。</p>
 <p><code>canAddDynamicFilter()</code> 默认 false；Hive 连接器覆写为 true（<code>connectors/Connector.h:586</code>、<code>connectors/hive/HiveConnector.h:42</code>）。<code>supportsSplitPreload()</code> 默认 false；为 true 时 <code>TableScan</code> 可在 Driver 线程外预开文件（<code>connectors/Connector.h:604</code>、<code>connectors/Connector.h:608</code>）。<code>createIndexSource</code> 与 <code>metadata()</code> 默认 <code>VELOX_UNSUPPORTED</code>（<code>connectors/Connector.h:653</code>、<code>connectors/Connector.h:592</code>）。</p>
@@ -150,6 +284,128 @@
 </div>
 <figcaption><b>图 9-1</b> 读取主流程（split → RowVector）</figcaption>
 </figure>
+<figure class="diagram" id="fig-ch09-flow-1">
+<div class="frame">
+<!--DIAGRAM:ch09-flow-1-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="SEQUENCE" viewBox="0 0 1441 984" style="background:#FFFFFF" id="svg-ch09-flow-1" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><rect x="37.278" y="82.43" width="402.948" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><rect x="37.278" y="156.695" width="402.948" height="161.469" fill="none" style="stroke:#000;stroke-width:1.5;"/><rect x="37.278" y="630.492" width="1318.631" height="230.063" fill="none" style="stroke:#000;stroke-width:1.5;"/><g class="participant-lifeline" data-qualified-name="TableScan" data-entity-uid="part1" id="ch09-flow-1-part1-lifeline" data-source-line="4"><g><title>TableScan</title><rect x="49.778" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="53.278" y1="41.297" x2="53.278" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="HiveConnector" data-entity-uid="part2" id="ch09-flow-1-part2-lifeline" data-source-line="5"><g><title>HiveConnector</title><rect x="288.397" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="291.897" y1="41.297" x2="291.897" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="HiveDataSource" data-entity-uid="part3" id="ch09-flow-1-part3-lifeline" data-source-line="6"><g><title>HiveDataSource</title><rect x="420.727" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="424.227" y1="41.297" x2="424.227" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="SplitReader" data-entity-uid="part4" id="ch09-flow-1-part4-lifeline" data-source-line="7"><g><title>SplitReader</title><rect x="708.255" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="711.755" y1="41.297" x2="711.755" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="ReaderFactory" data-entity-uid="part5" id="ch09-flow-1-part5-lifeline" data-source-line="8"><g><title>ReaderFactory</title><rect x="938.364" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="941.864" y1="41.297" x2="941.864" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Reader" data-entity-uid="part6" id="ch09-flow-1-part6-lifeline" data-source-line="9"><g><title>Reader</title><rect x="1038.752" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="1042.252" y1="41.297" x2="1042.252" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="RowReader" data-entity-uid="part7" id="ch09-flow-1-part7-lifeline" data-source-line="10"><g><title>RowReader</title><rect x="1127.799" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="1131.299" y1="41.297" x2="1131.299" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="SelectiveColumnReader" data-entity-uid="part8" id="ch09-flow-1-part8-lifeline" data-source-line="11"><g><title>SelectiveColumnReader</title><rect x="1336.409" y="41.297" width="8" height="900.523" fill="#000" fill-opacity="0"/><line x1="1339.909" y1="41.297" x2="1339.909" y2="941.82" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant participant-head" data-qualified-name="TableScan" data-entity-uid="part1" id="ch09-flow-1-part1-head" data-source-line="4"><rect x="10" y="10" width="86.557" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="17" y="29.995" fill="#000" font-size="14" textLength="72.557">TableScan</text></g><g class="participant participant-head" data-qualified-name="HiveConnector" data-entity-uid="part2" id="ch09-flow-1-part2-head" data-source-line="5"><rect x="233.136" y="10" width="117.523" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="240.136" y="29.995" fill="#000" font-size="14" textLength="103.523">HiveConnector</text></g><g class="participant participant-head" data-qualified-name="HiveDataSource" data-entity-uid="part3" id="ch09-flow-1-part3-head" data-source-line="6"><rect x="360.659" y="10" width="127.135" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="367.659" y="29.995" fill="#000" font-size="14" textLength="113.135">HiveDataSource</text></g><g class="participant participant-head" data-qualified-name="SplitReader" data-entity-uid="part4" id="ch09-flow-1-part4-head" data-source-line="7"><rect x="664.146" y="10" width="95.218" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="671.146" y="29.995" fill="#000" font-size="14" textLength="81.218">SplitReader</text></g><g class="participant participant-head" data-qualified-name="ReaderFactory" data-entity-uid="part5" id="ch09-flow-1-part5-head" data-source-line="8"><rect x="883.564" y="10" width="116.601" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="890.564" y="29.995" fill="#000" font-size="14" textLength="102.601">ReaderFactory</text></g><g class="participant participant-head" data-qualified-name="Reader" data-entity-uid="part6" id="ch09-flow-1-part6-head" data-source-line="9"><rect x="1010.164" y="10" width="64.176" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1017.164" y="29.995" fill="#000" font-size="14" textLength="50.176">Reader</text></g><g class="participant participant-head" data-qualified-name="RowReader" data-entity-uid="part7" id="ch09-flow-1-part7-head" data-source-line="10"><rect x="1084.34" y="10" width="93.919" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1091.34" y="29.995" fill="#000" font-size="14" textLength="79.919">RowReader</text></g><g class="participant participant-head" data-qualified-name="SelectiveColumnReader" data-entity-uid="part8" id="ch09-flow-1-part8-head" data-source-line="11"><rect x="1249.026" y="10" width="181.768" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1256.026" y="29.995" fill="#000" font-size="14" textLength="167.768">SelectiveColumnReader</text></g><g class="participant participant-tail" data-qualified-name="TableScan" data-entity-uid="part1" id="ch09-flow-1-part1-tail" data-source-line="4"><rect x="10" y="941.82" width="86.557" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="17" y="961.815" fill="#000" font-size="14" textLength="72.557">TableScan</text></g><g class="participant participant-tail" data-qualified-name="HiveConnector" data-entity-uid="part2" id="ch09-flow-1-part2-tail" data-source-line="5"><rect x="233.136" y="941.82" width="117.523" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="240.136" y="961.815" fill="#000" font-size="14" textLength="103.523">HiveConnector</text></g><g class="participant participant-tail" data-qualified-name="HiveDataSource" data-entity-uid="part3" id="ch09-flow-1-part3-tail" data-source-line="6"><rect x="360.659" y="941.82" width="127.135" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="367.659" y="961.815" fill="#000" font-size="14" textLength="113.135">HiveDataSource</text></g><g class="participant participant-tail" data-qualified-name="SplitReader" data-entity-uid="part4" id="ch09-flow-1-part4-tail" data-source-line="7"><rect x="664.146" y="941.82" width="95.218" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="671.146" y="961.815" fill="#000" font-size="14" textLength="81.218">SplitReader</text></g><g class="participant participant-tail" data-qualified-name="ReaderFactory" data-entity-uid="part5" id="ch09-flow-1-part5-tail" data-source-line="8"><rect x="883.564" y="941.82" width="116.601" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="890.564" y="961.815" fill="#000" font-size="14" textLength="102.601">ReaderFactory</text></g><g class="participant participant-tail" data-qualified-name="Reader" data-entity-uid="part6" id="ch09-flow-1-part6-tail" data-source-line="9"><rect x="1010.164" y="941.82" width="64.176" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1017.164" y="961.815" fill="#000" font-size="14" textLength="50.176">Reader</text></g><g class="participant participant-tail" data-qualified-name="RowReader" data-entity-uid="part7" id="ch09-flow-1-part7-tail" data-source-line="10"><rect x="1084.34" y="941.82" width="93.919" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1091.34" y="961.815" fill="#000" font-size="14" textLength="79.919">RowReader</text></g><g class="participant participant-tail" data-qualified-name="SelectiveColumnReader" data-entity-uid="part8" id="ch09-flow-1-part8-tail" data-source-line="11"><rect x="1249.026" y="941.82" width="181.768" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1256.026" y="961.815" fill="#000" font-size="14" textLength="167.768">SelectiveColumnReader</text></g><g class="message" data-entity-1="part1" data-entity-2="part2" id="ch09-flow-1-msg1" data-source-line="13"><polygon points="279.897,66.43,289.897,70.43,279.897,74.43,283.897,70.43" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="53.278" y1="70.43" x2="285.897" y2="70.43" style="stroke:#181818;stroke-width:1;"/><text x="60.278" y="65.364" fill="#000" font-size="13" font-weight="700">1</text><text x="73.324" y="65.364" fill="#000" font-size="13" textLength="140.067">createDataSource(...)</text></g><path d="M37.278,82.43 L113.902,82.43 L113.902,89.563 L103.902,99.563 L37.278,99.563 L37.278,82.43" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="37.278" y="82.43" width="402.948" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="52.278" y="95.497" fill="#000" font-size="13" textLength="31.624" font-weight="700">loop</text><text x="128.902" y="94.64" fill="#000" font-size="11" textLength="98.054" font-weight="700">[已收集的动态过滤]</text><g class="message" data-entity-1="part1" data-entity-2="part3" id="ch09-flow-1-msg2" data-source-line="15"><polygon points="412.227,126.695,422.227,130.695,412.227,134.695,416.227,130.695" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="53.278" y1="130.695" x2="418.227" y2="130.695" style="stroke:#181818;stroke-width:1;"/><text x="60.278" y="125.629" fill="#000" font-size="13" font-weight="700">2</text><text x="73.324" y="125.629" fill="#000" font-size="13" textLength="155.327">addDynamicFilter(filter)</text></g><path d="M37.278,156.695 L101.721,156.695 L101.721,163.828 L91.721,173.828 L37.278,173.828 L37.278,156.695" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="37.278" y="156.695" width="402.948" height="161.469" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="52.278" y="169.762" fill="#000" font-size="13" textLength="19.443" font-weight="700">alt</text><text x="116.721" y="168.906" fill="#000" font-size="11" textLength="113.48" font-weight="700">[普通 addSplit 路径]</text><g class="message" data-entity-1="part1" data-entity-2="part3" id="ch09-flow-1-msg3" data-source-line="18"><polygon points="412.227,200.961,422.227,204.961,412.227,208.961,416.227,204.961" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="53.278" y1="204.961" x2="418.227" y2="204.961" style="stroke:#181818;stroke-width:1;"/><text x="60.278" y="199.895" fill="#000" font-size="13" font-weight="700">3</text><text x="73.324" y="199.895" fill="#000" font-size="13" textLength="90.784">addSplit(split)</text></g><line x1="37.278" y1="213.961" x2="440.227" y2="213.961" style="stroke:#000;stroke-width:1;stroke-dasharray:2,2;"/><text x="42.278" y="226.171" fill="#000" font-size="11" textLength="65.054" font-weight="700">[预加载路径]</text><g class="message" data-entity-1="part1" data-entity-2="part1" id="ch09-flow-1-msg4" data-source-line="20"><line x1="53.278" y1="268.031" x2="95.278" y2="268.031" style="stroke:#181818;stroke-width:1;"/><line x1="95.278" y1="268.031" x2="95.278" y2="281.031" style="stroke:#181818;stroke-width:1;"/><line x1="54.278" y1="281.031" x2="95.278" y2="281.031" style="stroke:#181818;stroke-width:1;"/><polygon points="64.278,277.031,54.278,281.031,64.278,285.031,60.278,281.031" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="60.278" y="255.399" fill="#000" font-size="13" font-weight="700">4</text><text x="73.324" y="247.833" fill="#000" font-size="13" textLength="115.121">preload 在 split 中</text><text x="73.324" y="262.965" fill="#000" font-size="13" textLength="211.574">放置 AsyncSource&lt;DataSource></text></g><g class="message" data-entity-1="part1" data-entity-2="part3" id="ch09-flow-1-msg5" data-source-line="21"><polygon points="412.227,306.164,422.227,310.164,412.227,314.164,416.227,310.164" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="53.278" y1="310.164" x2="418.227" y2="310.164" style="stroke:#181818;stroke-width:1;"/><text x="60.278" y="305.098" fill="#000" font-size="13" font-weight="700">5</text><text x="73.324" y="305.098" fill="#000" font-size="13" textLength="188.824">setFromDataSource(src) 移入</text></g><g class="message" data-entity-1="part3" data-entity-2="part4" id="ch09-flow-1-msg6" data-source-line="23"><polygon points="699.755,349.297,709.755,353.297,699.755,357.297,703.755,353.297" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="424.227" y1="353.297" x2="705.755" y2="353.297" style="stroke:#181818;stroke-width:1;"/><text x="431.227" y="348.231" fill="#000" font-size="13" font-weight="700">6</text><text x="444.272" y="348.231" fill="#000" font-size="13" textLength="162.976">addSplit 创建 SplitReader</text></g><g class="message" data-entity-1="part4" data-entity-2="part4" id="ch09-flow-1-msg7" data-source-line="24"><line x1="711.755" y1="382.43" x2="753.755" y2="382.43" style="stroke:#181818;stroke-width:1;"/><line x1="753.755" y1="382.43" x2="753.755" y2="395.43" style="stroke:#181818;stroke-width:1;"/><line x1="712.755" y1="395.43" x2="753.755" y2="395.43" style="stroke:#181818;stroke-width:1;"/><polygon points="722.755,391.43,712.755,395.43,722.755,399.43,718.755,395.43" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="718.755" y="377.364" fill="#000" font-size="13" font-weight="700">7</text><text x="731.8" y="377.364" fill="#000" font-size="13" textLength="166.144">createReader：取文件句柄</text></g><g class="message" data-entity-1="part4" data-entity-2="part4" id="ch09-flow-1-msg8" data-source-line="25"><line x1="711.755" y1="424.563" x2="753.755" y2="424.563" style="stroke:#181818;stroke-width:1;"/><line x1="753.755" y1="424.563" x2="753.755" y2="437.563" style="stroke:#181818;stroke-width:1;"/><line x1="712.755" y1="437.563" x2="753.755" y2="437.563" style="stroke:#181818;stroke-width:1;"/><polygon points="722.755,433.563,712.755,437.563,722.755,441.563,718.755,437.563" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="718.755" y="419.497" fill="#000" font-size="13" font-weight="700">8</text><text x="731.8" y="419.497" fill="#000" font-size="13" textLength="131.117">createBufferedInput</text></g><path d="M716.755,450.563 L716.755,490.563 L965.755,490.563 L965.755,460.563 L955.755,450.563 L716.755,450.563" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M955.755,450.563 L955.755,460.563 L965.755,460.563 L955.755,450.563" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="722.755" y="467.629" fill="#000" font-size="13" textLength="228.141">有 cache 时建 CachedBufferedInput</text><text x="722.755" y="482.762" fill="#000" font-size="13" textLength="171.907">否则建 DirectBufferedInput</text><g class="message" data-entity-1="part4" data-entity-2="part5" id="ch09-flow-1-msg9" data-source-line="30"><polygon points="929.864,528.094,939.864,532.094,929.864,536.094,933.864,532.094" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="711.755" y1="532.094" x2="935.864" y2="532.094" style="stroke:#181818;stroke-width:1;"/><text x="718.755" y="519.461" fill="#000" font-size="13" font-weight="700">9</text><text x="731.8" y="511.895" fill="#000" font-size="13" textLength="193.064">getReaderFactory(fileFormat)</text><text x="731.8" y="527.028" fill="#000" font-size="13" textLength="103.727">->createReader</text></g><g class="message" data-entity-1="part4" data-entity-2="part4" id="ch09-flow-1-msg10" data-source-line="31"><line x1="711.755" y1="576.359" x2="753.755" y2="576.359" style="stroke:#181818;stroke-width:1;"/><line x1="753.755" y1="576.359" x2="753.755" y2="589.359" style="stroke:#181818;stroke-width:1;"/><line x1="712.755" y1="589.359" x2="753.755" y2="589.359" style="stroke:#181818;stroke-width:1;"/><polygon points="722.755,585.359,712.755,589.359,722.755,593.359,718.755,589.359" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="718.755" y="563.727" fill="#000" font-size="13" textLength="18.091" font-weight="700">10</text><text x="740.845" y="556.161" fill="#000" font-size="13" textLength="79.98">prepareSplit</text><text x="740.845" y="571.293" fill="#000" font-size="13" textLength="187.478">用文件统计与分区值判断空 split</text></g><g class="message" data-entity-1="part4" data-entity-2="part6" id="ch09-flow-1-msg11" data-source-line="32"><polygon points="1030.252,614.492,1040.252,618.492,1030.252,622.492,1034.252,618.492" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="711.755" y1="618.492" x2="1036.252" y2="618.492" style="stroke:#181818;stroke-width:1;"/><text x="718.755" y="613.426" fill="#000" font-size="13" textLength="18.091" font-weight="700">11</text><text x="740.845" y="613.426" fill="#000" font-size="13" textLength="115.762">createRowReader</text></g><path d="M37.278,630.492 L113.902,630.492 L113.902,637.625 L103.902,647.625 L37.278,647.625 L37.278,630.492" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="37.278" y="630.492" width="1318.631" height="230.063" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="52.278" y="643.559" fill="#000" font-size="13" textLength="31.624" font-weight="700">loop</text><text x="128.902" y="642.703" fill="#000" font-size="11" textLength="143.934" font-weight="700">[每个批次，直到 split 耗尽]</text><g class="message" data-entity-1="part1" data-entity-2="part3" id="ch09-flow-1-msg12" data-source-line="34"><polygon points="412.227,674.758,422.227,678.758,412.227,682.758,416.227,678.758" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="53.278" y1="678.758" x2="418.227" y2="678.758" style="stroke:#181818;stroke-width:1;"/><text x="60.278" y="673.692" fill="#000" font-size="13" textLength="18.091" font-weight="700">12</text><text x="82.369" y="673.692" fill="#000" font-size="13" textLength="244.543">next(readBatchSize, blockingFuture_)</text></g><g class="message" data-entity-1="part3" data-entity-2="part4" id="ch09-flow-1-msg13" data-source-line="35"><polygon points="699.755,703.891,709.755,707.891,699.755,711.891,703.755,707.891" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="424.227" y1="707.891" x2="705.755" y2="707.891" style="stroke:#181818;stroke-width:1;"/><text x="431.227" y="702.825" fill="#000" font-size="13" textLength="18.091" font-weight="700">13</text><text x="453.317" y="702.825" fill="#000" font-size="13" textLength="122.021">next(size, output_)</text></g><g class="message" data-entity-1="part4" data-entity-2="part7" id="ch09-flow-1-msg14" data-source-line="36"><polygon points="1119.299,733.023,1129.299,737.023,1119.299,741.023,1123.299,737.023" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="711.755" y1="737.023" x2="1125.299" y2="737.023" style="stroke:#181818;stroke-width:1;"/><text x="718.755" y="731.958" fill="#000" font-size="13" textLength="18.091" font-weight="700">14</text><text x="740.845" y="731.958" fill="#000" font-size="13" textLength="115.521">next(size, output)</text></g><g class="message" data-entity-1="part7" data-entity-2="part8" id="ch09-flow-1-msg15" data-source-line="37"><polygon points="1327.909,762.156,1337.909,766.156,1327.909,770.156,1331.909,766.156" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="1131.299" y1="766.156" x2="1333.909" y2="766.156" style="stroke:#181818;stroke-width:1;"/><text x="1138.299" y="761.09" fill="#000" font-size="13" textLength="18.091" font-weight="700">15</text><text x="1160.39" y="761.09" fill="#000" font-size="13" textLength="162.519">按 ScanSpec 读列并过滤行</text></g><g class="message" data-entity-1="part3" data-entity-2="part3" id="ch09-flow-1-msg16" data-source-line="38"><line x1="424.227" y1="810.422" x2="466.227" y2="810.422" style="stroke:#181818;stroke-width:1;"/><line x1="466.227" y1="810.422" x2="466.227" y2="823.422" style="stroke:#181818;stroke-width:1;"/><line x1="425.227" y1="823.422" x2="466.227" y2="823.422" style="stroke:#181818;stroke-width:1;"/><polygon points="435.227,819.422,425.227,823.422,435.227,827.422,431.227,823.422" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="431.227" y="797.79" fill="#000" font-size="13" textLength="18.091" font-weight="700">16</text><text x="453.317" y="790.223" fill="#000" font-size="13" textLength="129.2">评估 remainingFilter</text><text x="453.317" y="805.356" fill="#000" font-size="13" textLength="251.437">对通过行 wrapChild 组装输出 RowVector</text></g><g class="message" data-entity-1="part3" data-entity-2="part1" id="ch09-flow-1-msg17" data-source-line="39"><polygon points="64.278,848.555,54.278,852.555,64.278,856.555,60.278,852.555" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="58.278" y1="852.555" x2="423.227" y2="852.555" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="70.278" y="847.489" fill="#000" font-size="13" textLength="18.091" font-weight="700">17</text><text x="92.369" y="847.489" fill="#000" font-size="13" textLength="156.317">返回输出 RowVector 批次</text></g><g class="message" data-entity-1="part3" data-entity-2="part3" id="ch09-flow-1-msg18" data-source-line="41"><line x1="424.227" y1="910.82" x2="466.227" y2="910.82" style="stroke:#181818;stroke-width:1;"/><line x1="466.227" y1="910.82" x2="466.227" y2="923.82" style="stroke:#181818;stroke-width:1;"/><line x1="425.227" y1="923.82" x2="466.227" y2="923.82" style="stroke:#181818;stroke-width:1;"/><polygon points="435.227,919.82,425.227,923.82,435.227,927.82,431.227,923.82" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="431.227" y="898.188" fill="#000" font-size="13" textLength="18.091" font-weight="700">18</text><text x="453.317" y="890.622" fill="#000" font-size="13" textLength="132.514">split 耗尽：resetSplit</text><text x="453.317" y="905.754" fill="#000" font-size="13" textLength="181.169">保留 reader 以复用自适应信息</text></g></g></svg>
+<a class="zoom" href="diagrams/ch09-flow-1.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch09-flow-1-->
+</div>
+<figcaption><b>图 9-3</b> 读取主流程：从 split 到 RowVector（时序图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>步骤</th><th>动作</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td><code>createDataSource(...)</code></td>
+      <td>TableScan 调 <code>connector_-&gt;createDataSource(...)</code>，得到数据源。</td>
+      <td><code>exec/TableScan.cpp:316</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><code>addDynamicFilter(filter)</code></td>
+      <td>TableScan 把已收集的动态过滤逐个传给数据源，图中用 loop 表示逐个添加。</td>
+      <td><code>exec/TableScan.cpp:322</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><code>addSplit(split)</code></td>
+      <td>普通 addSplit 路径：TableScan 直接调 <code>dataSource_-&gt;addSplit(split)</code>。</td>
+      <td><code>exec/TableScan.cpp:355</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>preload 在 split 中放置 <code>AsyncSource&lt;DataSource&gt;</code></td>
+      <td>预加载路径：<code>TableScan::preload</code> 在 split 中放置 <code>AsyncSource&lt;DataSource&gt;</code>。</td>
+      <td><code>exec/TableScan.cpp:388</code>、<code>exec/TableScan.cpp:395</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><code>setFromDataSource(src)</code> 移入</td>
+      <td>预加载路径：后续经 <code>setFromDataSource</code> 把预加载数据源移入当前实例。</td>
+      <td><code>exec/TableScan.cpp:350</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>addSplit 创建 SplitReader</td>
+      <td><code>HiveDataSource::addSplit</code> 创建 SplitReader，随后进入 <code>prepareSplit</code>。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:322</code>、<code>connectors/hive/HiveDataSource.cpp:326</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>createReader：取文件句柄</td>
+      <td><code>SplitReader::createReader</code> 先取文件句柄。</td>
+      <td><code>connectors/hive/SplitReader.cpp:251</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td><code>createBufferedInput</code></td>
+      <td>有 cache 时建 CachedBufferedInput，否则建 DirectBufferedInput。</td>
+      <td><code>connectors/hive/SplitReader.cpp:273</code>、<code>connectors/hive/HiveConnectorUtil.cpp:756</code>、<code>connectors/hive/HiveConnectorUtil.cpp:757</code>、<code>connectors/hive/HiveConnectorUtil.cpp:770</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td><code>getReaderFactory(fileFormat)-&gt;createReader</code></td>
+      <td>按 split 的 fileFormat 取 ReaderFactory，由它创建 Reader。</td>
+      <td><code>connectors/hive/SplitReader.cpp:281</code></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td>prepareSplit：用文件统计与分区值判断空 split</td>
+      <td><code>SplitReader::prepareSplit</code> 先判断 split 是否为空。</td>
+      <td><code>connectors/hive/SplitReader.cpp:172</code></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td>createRowReader</td>
+      <td>判断之后再建 RowReader。</td>
+      <td><code>connectors/hive/SplitReader.cpp:177</code></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td><code>next(readBatchSize, blockingFuture_)</code></td>
+      <td>每个批次：TableScan 调 <code>dataSource_-&gt;next(readBatchSize, blockingFuture_)</code>；循环持续到 split 耗尽。</td>
+      <td><code>exec/TableScan.cpp:154</code></td>
+    </tr>
+    <tr>
+      <td>13</td>
+      <td><code>next(size, output_)</code></td>
+      <td><code>HiveDataSource::next</code> 委托 <code>splitReader_-&gt;next(size, output_)</code>。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:392</code></td>
+    </tr>
+    <tr>
+      <td>14</td>
+      <td><code>next(size, output)</code></td>
+      <td>SplitReader 再调 <code>baseRowReader_-&gt;next</code>。</td>
+      <td><code>connectors/hive/SplitReader.cpp:182</code></td>
+    </tr>
+    <tr>
+      <td>15</td>
+      <td>按 ScanSpec 读列并过滤行</td>
+      <td>格式 RowReader 内部由 SelectiveColumnReader 按 ScanSpec 读列并过滤行。</td>
+      <td><code>dwio/common/SelectiveColumnReader.h:170</code></td>
+    </tr>
+    <tr>
+      <td>16</td>
+      <td>评估 remainingFilter，对通过行 <code>wrapChild</code> 组装输出 RowVector</td>
+      <td><code>HiveDataSource::next</code> 评估 remainingFilter，对通过行 <code>wrapChild</code> 组装输出 RowVector。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:430</code>、<code>connectors/hive/HiveDataSource.cpp:457</code>、<code>connectors/hive/HiveDataSource.cpp:460</code></td>
+    </tr>
+    <tr>
+      <td>17</td>
+      <td>返回输出 RowVector 批次</td>
+      <td>组装好的输出 RowVector 作为本批结果返回给 TableScan。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:460</code></td>
+    </tr>
+    <tr>
+      <td>18</td>
+      <td>split 耗尽：resetSplit 保留 reader 以复用自适应信息</td>
+      <td>split 耗尽后 <code>resetSplit</code> 保留 reader，以复用自适应信息。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:587</code></td>
+    </tr>
+  </tbody>
+</table>
 <ol class="steps">
   <li><code>TableScan</code> 调 <code>connector_-&gt;createDataSource(...)</code>，再把已收集的动态过滤逐个 <code>addDynamicFilter</code>（<code>exec/TableScan.cpp:316</code>、<code>exec/TableScan.cpp:322</code>）。</li>
   <li>普通 <code>addSplit</code> 路径直接 <code>dataSource_-&gt;addSplit(split)</code>（<code>exec/TableScan.cpp:355</code>）。</li>
@@ -165,6 +421,74 @@
   <li>split 耗尽后 <code>resetSplit</code> 保留 reader 以复用自适应信息（<code>connectors/hive/HiveDataSource.cpp:587</code>）。</li>
 </ol>
 <h3>列裁剪与下推过滤</h3>
+<figure class="diagram" id="fig-ch09-flow-2">
+<div class="frame">
+<!--DIAGRAM:ch09-flow-2-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="ACTIVITY" viewBox="0 0 373 835" style="background:#FFFFFF" id="svg-ch09-flow-2" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><ellipse cx="184.799" cy="25" rx="10" ry="10" fill="#222" style="stroke:#222;stroke-width:1;"/><rect x="24.396" y="45" width="320.805" height="622.293" fill="none" style="stroke:#000;stroke-width:1.5;"/><path d="M76.396,45 L76.396,54.297 L66.396,64.297 L24.396,64.297" style="stroke:#000;stroke-width:1.5;" fill="none"/><text x="27.396" y="58.995" fill="#000" font-size="14" textLength="42">构造期</text><rect x="34.396" y="81.297" width="300.805" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="44.396" y="102.436" fill="#000" font-size="12" textLength="280.805">输出列的 HiveColumnHandle::requiredSubfields</text><text x="44.396" y="116.404" fill="#000" font-size="12" textLength="87.434">收进 subfields_</text><rect x="86.114" y="149.234" width="197.369" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="96.114" y="170.373" fill="#000" font-size="12" textLength="177.369">subfieldFilters() 克隆进 filters_</text><rect x="72.128" y="203.203" width="225.342" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="82.128" y="224.342" fill="#000" font-size="12" textLength="205.342">extractFiltersFromRemainingFilter</text><text x="82.128" y="238.311" fill="#000" font-size="12" textLength="204.002">抽取可下推叶子过滤，返回剩余表达式</text><rect x="100.42" y="319.543" width="168.758" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="110.42" y="340.682" fill="#000" font-size="12" textLength="148.758">创建 RandomSkipTracker</text><polygon points="82.346,271.141,287.252,271.141,299.252,283.141,287.252,295.141,82.346,295.141,70.346,283.141,82.346,271.141" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="188.799" y="305.351" fill="#000" font-size="11">是</text><text x="82.346" y="286.949" fill="#000" font-size="11" textLength="204.907">抽取时识别出采样率 sampleRate != 1 ?</text><text x="299.252" y="280.546" fill="#000" font-size="11">否</text><polygon points="184.799,373.512,196.799,385.512,184.799,397.512,172.799,385.512,184.799,373.512" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><rect x="47.844" y="417.512" width="273.911" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="57.844" y="438.65" fill="#000" font-size="12" textLength="253.911">剩余表达式经 ExpressionEvaluator::compile</text><text x="57.844" y="452.619" fill="#000" font-size="12" textLength="184.201">编译为 remainingFilterExprSet_</text><rect x="126.799" y="485.449" width="116.001" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="136.799" y="506.588" fill="#000" font-size="12" textLength="96.001">剩余过滤独占的列</text><text x="136.799" y="520.557" fill="#000" font-size="12" textLength="96.001">追加到读取列集合</text><rect x="49.009" y="553.387" width="271.579" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="59.009" y="574.525" fill="#000" font-size="12" textLength="251.579">makeScanSpec 依据读取列、子字段、过滤、</text><text x="59.009" y="588.494" fill="#000" font-size="12" textLength="176.339">分区键与 info 列生成 ScanSpec</text><rect x="57.183" y="621.324" width="255.232" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="67.183" y="642.463" fill="#000" font-size="12" textLength="235.232">据此构造 MetadataFilter，承担行组级过滤</text><rect x="16" y="677.293" width="337.598" height="96.234" fill="none" style="stroke:#000;stroke-width:1.5;"/><path d="M68,677.293 L68,686.59 L58,696.59 L16,696.59" style="stroke:#000;stroke-width:1.5;" fill="none"/><text x="19" y="691.288" fill="#000" font-size="14" textLength="42">运行期</text><rect x="26" y="713.59" width="317.598" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="36" y="734.729" fill="#000" font-size="12" textLength="60">动态过滤经</text><text x="36" y="748.697" fill="#000" font-size="12" textLength="297.598">scanSpec_->getChildByChannel(...).addFilter 注入</text><ellipse cx="184.799" cy="804.527" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="184.799" cy="804.527" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><line x1="184.799" y1="129.234" x2="184.799" y2="149.234" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,139.234,184.799,149.234,188.799,139.234,184.799,143.234" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="183.203" x2="184.799" y2="203.203" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,193.203,184.799,203.203,188.799,193.203,184.799,197.203" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="295.141" x2="184.799" y2="319.543" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,309.543,184.799,319.543,188.799,309.543,184.799,313.543" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="299.252" y1="283.141" x2="311.252" y2="283.141" style="stroke:#181818;stroke-width:1;"/><polygon points="307.252,326.527,311.252,336.527,315.252,326.527,311.252,330.527" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="311.252" y1="283.141" x2="311.252" y2="385.512" style="stroke:#181818;stroke-width:1;"/><line x1="311.252" y1="385.512" x2="196.799" y2="385.512" style="stroke:#181818;stroke-width:1;"/><polygon points="206.799,381.512,196.799,385.512,206.799,389.512,202.799,385.512" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="353.512" x2="184.799" y2="373.512" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,363.512,184.799,373.512,188.799,363.512,184.799,367.512" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="251.141" x2="184.799" y2="271.141" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,261.141,184.799,271.141,188.799,261.141,184.799,265.141" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="397.512" x2="184.799" y2="417.512" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,407.512,184.799,417.512,188.799,407.512,184.799,411.512" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="465.449" x2="184.799" y2="485.449" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,475.449,184.799,485.449,188.799,475.449,184.799,479.449" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="533.387" x2="184.799" y2="553.387" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,543.387,184.799,553.387,188.799,543.387,184.799,547.387" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="601.324" x2="184.799" y2="621.324" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,611.324,184.799,621.324,188.799,611.324,184.799,615.324" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="35" x2="184.799" y2="81.297" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,71.297,184.799,81.297,188.799,71.297,184.799,75.297" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="655.293" x2="184.799" y2="713.59" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,703.59,184.799,713.59,188.799,703.59,184.799,707.59" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="184.799" y1="761.527" x2="184.799" y2="793.527" style="stroke:#181818;stroke-width:1;"/><polygon points="180.799,783.527,184.799,793.527,188.799,783.527,184.799,787.527" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/></g></svg>
+<a class="zoom" href="diagrams/ch09-flow-2.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch09-flow-2-->
+</div>
+<figcaption><b>图 9-4</b> HiveDataSource 的列裁剪与下推过滤（活动图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>步骤</th><th>动作</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>输出列的 <code>HiveColumnHandle::requiredSubfields</code> 收进 <code>subfields_</code></td>
+      <td>HiveDataSource 构造期执行。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:112</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><code>subfieldFilters()</code> 克隆进 <code>filters_</code></td>
+      <td>HiveDataSource 构造期执行。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:131</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><code>extractFiltersFromRemainingFilter</code> 抽取可下推叶子过滤，返回剩余表达式</td>
+      <td>HiveDataSource 构造期执行：再抽取可下推的叶子过滤，返回剩余表达式。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:135</code>、<code>connectors/hive/HiveConnectorUtil.cpp:852</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>创建 <code>RandomSkipTracker</code></td>
+      <td>分支：抽取时若识别出采样率（<code>sampleRate != 1</code>）则创建，否则跳过。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:141</code>、<code>connectors/hive/HiveDataSource.cpp:142</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>剩余表达式经 <code>ExpressionEvaluator::compile</code> 编译为 <code>remainingFilterExprSet_</code></td>
+      <td>HiveDataSource 构造期执行。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:146</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>剩余过滤独占的列追加到读取列集合</td>
+      <td>HiveDataSource 构造期执行。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:163</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td><code>makeScanSpec</code> 依据读取列、子字段、过滤、分区键与 info 列生成 ScanSpec</td>
+      <td>HiveDataSource 构造期执行。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:189</code>、<code>connectors/hive/HiveConnectorUtil.cpp:348</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>据此构造 <code>MetadataFilter</code>，承担行组级过滤</td>
+      <td>HiveDataSource 构造期执行；行组级过滤由 MetadataFilter 承担。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:201</code>、<code>dwio/common/MetadataFilter.h:29</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td>动态过滤经 <code>scanSpec_-&gt;getChildByChannel(...).addFilter</code> 注入</td>
+      <td>运行期：动态过滤注入 ScanSpec 的对应节点。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:467</code>、<code>connectors/hive/HiveDataSource.cpp:468</code></td>
+    </tr>
+  </tbody>
+</table>
 <ol class="steps">
   <li>输出列对应的 <code>HiveColumnHandle::requiredSubfields</code> 被收进 <code>subfields_</code>（<code>connectors/hive/HiveDataSource.cpp:112</code>）。</li>
   <li><code>subfieldFilters()</code> 被克隆进 <code>filters_</code>（<code>connectors/hive/HiveDataSource.cpp:131</code>）。</li>
@@ -229,60 +553,254 @@
 </ul>
 
 <h2 id="s7">9.7 与相邻章节的接口</h2>
-<ul class="points">
-  <li><strong>2 类型系统</strong>：<code>Reader</code> 按 <code>ReaderOptions::fileSchema</code> 与表 schema 做列映射；<code>HiveColumnHandle</code> 携带 dataType/hiveType。方向：第9章依赖第2章。</li>
-  <li><strong>3 向量与编码</strong>：<code>DataSource</code> / <code>RowReader</code> 产出 <code>RowVectorPtr</code>；<code>DataSink</code> 消费 RowVector。方向：第9章产出给第3章。</li>
-  <li><strong>4 Plan 表示与接入</strong>：TableScanNode / TableWriteNode 持有表句柄；句柄与 split 经 <code>ISerializable</code> 序列化。方向：第4章传入第9章。</li>
-  <li><strong>5 表达式编译与求值</strong>：<code>ExpressionEvaluator::compile/evaluate</code> 评估 remainingFilter；<code>Filter</code> 经表达式抽取为 SubfieldFilters。方向：第9章依赖第5章。</li>
-  <li><strong>7 执行引擎</strong>：<code>TableScan</code> / <code>TableWriter</code> 驱动 <code>DataSource</code> / <code>DataSink</code>；<code>PartitionedOutput</code> / <code>Exchange</code> 使用 <code>VectorSerde</code>。方向：第7章驱动第9章。</li>
-  <li><strong>8 内存管理与溢写/仲裁</strong>：<code>ConnectorQueryCtx</code> 提供内存池与 cache；溢写文件用具名 Presto serde。方向：第9章与第8章双向。</li>
-  <li><strong>10 上游基线与 GFV 增项边界</strong>：external-stream / value-stream 连接器、Arrow 桥接、PrestoFrame 均为 GFV 增项。方向：第10章扩展第9章。</li>
-  <li><code>ConnectorQueryCtx</code> 是每个 <code>DataSource</code> / <code>DataSink</code> 一份的上下文集合，可在多线程间传递但方法须串行调用（<code>connectors/Connector.h:425</code>、<code>connectors/Connector.h:429</code>）。</li>
-  <li>TableScanNode 与 TableWriteNode 的定义见 <code>core/PlanNode.h:875</code>、<code>core/PlanNode.h:1311</code>。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>方向</th><th>相邻章节</th><th>接口内容</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>第9章依赖第2章</td>
+      <td>2 类型系统</td>
+      <td>Reader 按 <code>ReaderOptions::fileSchema</code> 与表 schema 做列映射；<code>HiveColumnHandle</code> 携带 dataType/hiveType。</td>
+      <td><code>dwio/common/Options.h:459</code>、<code>dwio/common/Options.h:468</code>、<code>dwio/common/Options.h:507</code>、<code>connectors/hive/TableHandle.h:50</code>、<code>connectors/hive/TableHandle.h:63</code></td>
+    </tr>
+    <tr>
+      <td>第9章产出给第3章</td>
+      <td>3 向量与编码</td>
+      <td>DataSource / RowReader 产出 <code>RowVectorPtr</code>；DataSink 消费 RowVector。</td>
+      <td><code>connectors/Connector.h:58</code>、<code>dwio/common/Reader.h:50</code>、<code>connectors/Connector.h:193</code></td>
+    </tr>
+    <tr>
+      <td>第4章传入第9章</td>
+      <td>4 Plan 表示与接入</td>
+      <td>TableScanNode / TableWriteNode 持有表句柄；句柄与 split 经 <code>ISerializable</code> 序列化。TableScanNode 与 TableWriteNode 的定义见 <code>core/PlanNode.h:875</code>、<code>core/PlanNode.h:1311</code>。</td>
+      <td><code>core/PlanNode.h:875</code>、<code>core/PlanNode.h:1311</code>、<code>connectors/Connector.h:91</code>、<code>connectors/Connector.h:99</code>、<code>connectors/Connector.h:134</code></td>
+    </tr>
+    <tr>
+      <td>第9章依赖第5章</td>
+      <td>5 表达式编译与求值</td>
+      <td><code>ExpressionEvaluator::compile/evaluate</code> 评估 remainingFilter；<code>Filter</code> 经表达式抽取为 SubfieldFilters。</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:146</code>、<code>connectors/hive/HiveDataSource.cpp:565</code>、<code>connectors/hive/HiveDataSource.cpp:567</code>、<code>connectors/hive/HiveDataSource.cpp:579</code>、<code>type/Filter.h:65</code>、<code>connectors/hive/TableHandle.h:158</code></td>
+    </tr>
+    <tr>
+      <td>第7章驱动第9章</td>
+      <td>7 执行引擎</td>
+      <td>TableScan / TableWriter 驱动 DataSource / DataSink；PartitionedOutput / Exchange 使用 VectorSerde。</td>
+      <td><code>exec/TableScan.cpp:316</code>、<code>exec/TableWriter.cpp:104</code>、<code>exec/PartitionedOutput.cpp:98</code>、<code>exec/Exchange.cpp:189</code></td>
+    </tr>
+    <tr>
+      <td>第9章与第8章双向</td>
+      <td>8 内存管理与溢写/仲裁</td>
+      <td><code>ConnectorQueryCtx</code> 提供内存池与 cache；溢写文件用具名 Presto serde。<code>ConnectorQueryCtx</code> 是每个 DataSource / DataSink 一份的上下文集合，可在多线程间传递但方法须串行调用。</td>
+      <td><code>connectors/Connector.h:425</code>、<code>connectors/Connector.h:429</code>、<code>exec/SpillFile.cpp:97</code></td>
+    </tr>
+    <tr>
+      <td>第10章扩展第9章</td>
+      <td>10 上游基线与 GFV 增项边界</td>
+      <td>external-stream / value-stream 连接器、Arrow 桥接、PrestoFrame 均为 GFV 增项。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:136</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:174</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:37</code>、<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:36</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s8">9.8 GFV 关注点</h2>
-<ul class="points">
-  <li><strong>连接器注册</strong>：velox4j 初始化时把 <code>ExternalStreamConnector</code> 注册为 <code>connector-external-stream</code>，同时注册 Hive、FileSystem、Print、FromElements 等连接器（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:142</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:108</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:133</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:157</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:166</code>）。</li>
-  <li><strong>格式工厂注册</strong>：velox4j 注册 DWRF 读写、ORC 写、Parquet 读写、TEXT 写工厂（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:183</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:185</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:186</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:188</code>）。</li>
-  <li><strong>external-stream 连接器</strong>：<code>createDataSource</code> 返回 <code>ExternalStreamDataSource</code>，<code>createDataSink</code> 为 <code>VELOX_NYI</code>（<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:142</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:159</code>）。</li>
-  <li><code>ExternalStreamDataSource</code> 持有 <code>streams_</code> 队列与 <code>current_</code>，<code>next</code> 从当前流读取（<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:132</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:133</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.cc:113</code>）。</li>
-  <li><code>ExternalStreamDataSource::addDynamicFilter</code> 为 <code>VELOX_NYI</code>，即该连接器不接受动态过滤（<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:109</code>）。</li>
-  <li>Java 侧 <code>ExternalStreams.BlockingQueue.put(RowVector)</code> 是 Flink 算子向 velox 推送数据的入口（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/connector/ExternalStreams.java:52</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/connector/ExternalStreams.java:64</code>）。</li>
-  <li><strong>Flink 算子输入桥接</strong>：<code>GlutenOneInputOperator</code> 为输入造一个 mock <code>TableScanNode</code>（绑定 <code>ExternalStreamTableHandle("connector-external-stream")</code>），挂在 gluten 计划之前（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:131</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:137</code>）。</li>
-  <li>同一算子用 <code>task.addSplit(id, ExternalStreamConnectorSplit(..., inputQueue.id()))</code> 把队列绑到 TableScan（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:150</code>）。</li>
-  <li><code>processElement</code> 经 <code>inputBridge.convertToStatefulRecord</code> 转换后 <code>inputQueue.put(rowVector)</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:170</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:173</code>）。</li>
-  <li><code>VectorInputBridge</code> 对 RowData 输入用 <code>RowDataInputBridge</code>，对 StatefulRecord 输入直接透传（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:33</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:58</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:81</code>）。</li>
-  <li><strong>RowData → RowVector</strong>：<code>FlinkRowToVLVectorConvertor.fromRowData</code> 用 <code>ArrowVectorWriter</code> 写 Arrow 表，再 <code>session.arrowOps().fromArrowTable</code> 导入 velox；反向为 <code>toRowData</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:48</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:66</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:69</code>）。</li>
-  <li>Arrow 与 velox 向量的底层互转在 velox4j <code>Arrow.cc</code>，调用 velox 的 <code>exportToArrow</code> / <code>importFromArrowAsOwner</code>（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:37</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:46</code>）。</li>
-  <li><strong>JNI 向量帧</strong>：velox4j 以 <code>[typeJsonLen][typeJson][payloadLen][presto payload]</code> 的 PrestoFrame 跨 JNI 传向量，payload 由 <code>PrestoVectorSerde</code> 的批序列化器写出（<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:30</code>、<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:36</code>、<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:42</code>）。</li>
-  <li>velox4j 重注册 ValuesNode / ConstantTypedExpr 的反序列化器，使计划 JSON 内嵌向量按 PrestoFrame 读取（<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:53</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:221</code>）。</li>
-  <li><strong>value-stream 连接器（gluten）</strong>：连接器名 <code>value-stream</code>，<code>createDataSink</code> 不支持，<code>canAddDynamicFilter</code> 受配置控制（<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:174</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:209</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:199</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:182</code>）。</li>
-  <li><code>ValueStreamDataSource::next</code> 产出批并 <code>applyDynamicFilters</code> 施加动态过滤（<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.cc:141</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.cc:190</code>）。</li>
-  <li><code>IteratorConnectorSplit</code> 把 <code>ResultIterator</code> 直接挂在 split 上，由 <code>WholeStageResultIterator</code> 创建（<code>gluten:cpp/velox/operators/plannodes/IteratorSplit.h:30</code>、<code>gluten:cpp/velox/compute/WholeStageResultIterator.cc:426</code>）。</li>
-  <li>gluten 初始化时注册 Parquet reader、ORC reader，并把 <code>PrestoVectorSerde</code> 注册为默认 serde（溢写）与具名 serde（RSS shuffle）（<code>gluten:cpp/velox/compute/VeloxBackend.cc:279</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:281</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:290</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:294</code>）。</li>
-  <li><strong>FromElements 源</strong>：planner 的 <code>FromElementsSourceFactory</code> 只匹配 Flink <code>FromElementsFunction</code>，把数据物化为字符串列表交给 <code>FromElementsTableHandle</code>，split 固定为 <code>connector-from-elements</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:45</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:90</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:101</code>）。</li>
-  <li>velox 侧 <code>FromElementsSource</code> 在构造期用 <code>createFormatter</code> 逐行 <code>fromString</code> 解析成 RowVector，<code>next</code> 只返回这一个向量（<code>connectors/from_elements/FromElementsSource.cpp:29</code>、<code>connectors/from_elements/FromElementsSource.cpp:37</code>、<code>connectors/from_elements/FromElementsSource.cpp:42</code>）。</li>
-  <li><code>FromElementsConnector::createDataSink</code> 为 <code>VELOX_NYI</code>，该连接器只读（<code>connectors/from_elements/FromElementsConnector.h:46</code>、<code>connectors/from_elements/FromElementsConnector.h:51</code>）。</li>
-  <li>源算子侧 <code>GlutenSourceFunction</code> 持有一个 <code>ConnectorSplit</code>，由 velox 计划执行并把结果转回 RowData 发往下游（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:58</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:65</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:189</code>）。</li>
-  <li>GFV 是否实际使用 filesystem / print 连接器做落盘输出（待核实）：velox4j 仅完成了注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:133</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:157</code>）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>关注点</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>连接器注册</strong></td>
+      <td>velox4j 初始化时把 <code>ExternalStreamConnector</code> 注册为 <code>connector-external-stream</code>，同时注册 Hive、FileSystem、Print、FromElements 等连接器</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:142</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:108</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:133</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:157</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:166</code></td>
+    </tr>
+    <tr>
+      <td><strong>格式工厂注册</strong></td>
+      <td>velox4j 注册 DWRF 读写、ORC 写、Parquet 读写、TEXT 写工厂</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:183</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:185</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:186</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:188</code></td>
+    </tr>
+    <tr>
+      <td><strong>external-stream 连接器</strong></td>
+      <td><code>createDataSource</code> 返回 <code>ExternalStreamDataSource</code>，<code>createDataSink</code> 为 <code>VELOX_NYI</code></td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:142</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:159</code></td>
+    </tr>
+    <tr>
+      <td>ExternalStreamDataSource</td>
+      <td><code>ExternalStreamDataSource</code> 持有 <code>streams_</code> 队列与 <code>current_</code>，<code>next</code> 从当前流读取</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:132</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:133</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.cc:113</code></td>
+    </tr>
+    <tr>
+      <td>ExternalStreamDataSource::addDynamicFilter</td>
+      <td><code>ExternalStreamDataSource::addDynamicFilter</code> 为 <code>VELOX_NYI</code>，即该连接器不接受动态过滤</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:109</code></td>
+    </tr>
+    <tr>
+      <td>ExternalStreams.BlockingQueue.put</td>
+      <td>Java 侧 <code>ExternalStreams.BlockingQueue.put(RowVector)</code> 是 Flink 算子向 velox 推送数据的入口</td>
+      <td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/connector/ExternalStreams.java:52</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/connector/ExternalStreams.java:64</code></td>
+    </tr>
+    <tr>
+      <td><strong>Flink 算子输入桥接</strong></td>
+      <td><code>GlutenOneInputOperator</code> 为输入造一个 mock <code>TableScanNode</code>（绑定 <code>ExternalStreamTableHandle("connector-external-stream")</code>），挂在 gluten 计划之前</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:131</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:137</code></td>
+    </tr>
+    <tr>
+      <td>task.addSplit</td>
+      <td>同一算子用 <code>task.addSplit(id, ExternalStreamConnectorSplit(..., inputQueue.id()))</code> 把队列绑到 TableScan</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:150</code></td>
+    </tr>
+    <tr>
+      <td>processElement</td>
+      <td><code>processElement</code> 经 <code>inputBridge.convertToStatefulRecord</code> 转换后 <code>inputQueue.put(rowVector)</code></td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:170</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:173</code></td>
+    </tr>
+    <tr>
+      <td>VectorInputBridge</td>
+      <td><code>VectorInputBridge</code> 对 RowData 输入用 <code>RowDataInputBridge</code>，对 StatefulRecord 输入直接透传</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:33</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:58</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/VectorInputBridge.java:81</code></td>
+    </tr>
+    <tr>
+      <td><strong>RowData → RowVector</strong></td>
+      <td><code>FlinkRowToVLVectorConvertor.fromRowData</code> 用 ArrowVectorWriter 写 Arrow 表，再 <code>session.arrowOps().fromArrowTable</code> 导入 velox；反向为 <code>toRowData</code></td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:48</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:66</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:69</code></td>
+    </tr>
+    <tr>
+      <td>Arrow 与 velox 向量互转</td>
+      <td>Arrow 与 velox 向量的底层互转在 velox4j <code>Arrow.cc</code>，调用 velox 的 <code>exportToArrow</code> / <code>importFromArrowAsOwner</code></td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:37</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:46</code></td>
+    </tr>
+    <tr>
+      <td><strong>JNI 向量帧</strong></td>
+      <td>velox4j 以 <code>[typeJsonLen][typeJson][payloadLen][presto payload]</code> 的 PrestoFrame 跨 JNI 传向量，payload 由 PrestoVectorSerde 的批序列化器写出</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:30</code>、<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:36</code>、<code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:42</code></td>
+    </tr>
+    <tr>
+      <td>ValuesNode / ConstantTypedExpr 反序列化器</td>
+      <td>velox4j 重注册 ValuesNode / ConstantTypedExpr 的反序列化器，使计划 JSON 内嵌向量按 PrestoFrame 读取</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/serde/PrestoFrame.h:53</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:221</code></td>
+    </tr>
+    <tr>
+      <td><strong>value-stream 连接器（gluten）</strong></td>
+      <td>连接器名 <code>value-stream</code>，<code>createDataSink</code> 不支持，<code>canAddDynamicFilter</code> 受配置控制</td>
+      <td><code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:174</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:209</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:199</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.h:182</code></td>
+    </tr>
+    <tr>
+      <td>ValueStreamDataSource::next</td>
+      <td><code>ValueStreamDataSource::next</code> 产出批并 <code>applyDynamicFilters</code> 施加动态过滤</td>
+      <td><code>gluten:cpp/velox/operators/plannodes/RowVectorStream.cc:141</code>、<code>gluten:cpp/velox/operators/plannodes/RowVectorStream.cc:190</code></td>
+    </tr>
+    <tr>
+      <td>IteratorConnectorSplit</td>
+      <td><code>IteratorConnectorSplit</code> 把 <code>ResultIterator</code> 直接挂在 split 上，由 WholeStageResultIterator 创建</td>
+      <td><code>gluten:cpp/velox/operators/plannodes/IteratorSplit.h:30</code>、<code>gluten:cpp/velox/compute/WholeStageResultIterator.cc:426</code></td>
+    </tr>
+    <tr>
+      <td>gluten 初始化时的注册</td>
+      <td>gluten 初始化时注册 Parquet reader、ORC reader，并把 PrestoVectorSerde 注册为默认 serde（溢写）与具名 serde（RSS shuffle）</td>
+      <td><code>gluten:cpp/velox/compute/VeloxBackend.cc:279</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:281</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:290</code>、<code>gluten:cpp/velox/compute/VeloxBackend.cc:294</code></td>
+    </tr>
+    <tr>
+      <td><strong>FromElements 源</strong></td>
+      <td>planner 的 <code>FromElementsSourceFactory</code> 只匹配 Flink <code>FromElementsFunction</code>，把数据物化为字符串列表交给 <code>FromElementsTableHandle</code>，split 固定为 <code>connector-from-elements</code></td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:45</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:90</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/velox/FromElementsSourceFactory.java:101</code></td>
+    </tr>
+    <tr>
+      <td>FromElementsSource</td>
+      <td>velox 侧 <code>FromElementsSource</code> 在构造期用 <code>createFormatter</code> 逐行 <code>fromString</code> 解析成 RowVector，<code>next</code> 只返回这一个向量</td>
+      <td><code>connectors/from_elements/FromElementsSource.cpp:29</code>、<code>connectors/from_elements/FromElementsSource.cpp:37</code>、<code>connectors/from_elements/FromElementsSource.cpp:42</code></td>
+    </tr>
+    <tr>
+      <td>FromElementsConnector::createDataSink</td>
+      <td><code>FromElementsConnector::createDataSink</code> 为 <code>VELOX_NYI</code>，该连接器只读</td>
+      <td><code>connectors/from_elements/FromElementsConnector.h:46</code>、<code>connectors/from_elements/FromElementsConnector.h:51</code></td>
+    </tr>
+    <tr>
+      <td>GlutenSourceFunction</td>
+      <td>源算子侧 <code>GlutenSourceFunction</code> 持有一个 <code>ConnectorSplit</code>，由 velox 计划执行并把结果转回 RowData 发往下游</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:58</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:65</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSourceFunction.java:189</code></td>
+    </tr>
+    <tr>
+      <td>filesystem / print 连接器</td>
+      <td>GFV 是否实际使用 filesystem / print 连接器做落盘输出（待核实）：velox4j 仅完成了注册</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:133</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:157</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s9">9.9 常见陷阱</h2>
-<ol class="steps">
-  <li>陷阱：把 <code>next</code> 返回的 nullptr 当成"暂时无数据"。正确：nullptr 表示当前 split 已耗尽，需要 <code>addSplit</code> 下一个；<code>nullopt</code> 才是异步等待（<code>connectors/Connector.h:265</code>、<code>connectors/Connector.h:271</code>）。</li>
-  <li>陷阱：在 <code>outputType_</code> 之外找过滤列。正确：仅用于 remainingFilter 的列只存在于 <code>readerOutputType_</code>，<code>next</code> 返回前已被裁掉（<code>connectors/hive/HiveDataSource.h:116</code>、<code>connectors/hive/HiveDataSource.cpp:449</code>）。</li>
-  <li>陷阱：认为 remainingFilter 全部下推到了 reader。正确：只有能转成叶子过滤的部分被抽取，其余在 <code>HiveDataSource::next</code> 中用 ExprSet 评估（<code>connectors/hive/HiveDataSource.cpp:135</code>、<code>connectors/hive/HiveDataSource.cpp:577</code>）。</li>
-  <li>陷阱：对非 Hive 连接器调用 <code>addDynamicFilter</code>。正确：先看 <code>Connector::canAddDynamicFilter()</code>；external-stream 连接器的实现是 <code>VELOX_NYI</code>（<code>connectors/Connector.h:586</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:109</code>）。</li>
-  <li>陷阱：<code>addSplit</code> 时上一个 split 尚未读完。正确：必须先 <code>next</code> 到返回 nullptr，否则 <code>VELOX_CHECK_NULL(split_)</code> 失败（<code>connectors/hive/HiveDataSource.cpp:301</code>）。</li>
-  <li>陷阱：忽略 <code>RowReader::next</code> 的返回值语义。正确：返回值是扫描行数（含被过滤行），不等于输出向量长度（<code>dwio/common/Reader.h:55</code>）。</li>
-  <li>陷阱：以为 <code>ConnectorSplit</code> 可直接序列化。正确：基类 <code>serialize()</code> 是 <code>VELOX_UNSUPPORTED</code>，须使用具体 split 的 <code>registerSerDe</code>/<code>create</code>（<code>connectors/Connector.h:75</code>、<code>connectors/hive/HiveConnectorSplit.h:120</code>）。</li>
-  <li>陷阱：把向量 serde 与计划序列化混为一谈。正确：句柄/计划走 <code>ISerializable</code> 的 folly::dynamic；向量页走 <code>VectorSerde</code>（<code>connectors/Connector.h:134</code>、<code>vector/VectorStream.h:201</code>）。</li>
-  <li>陷阱：<code>finish()</code> 之后忘记 <code>close()</code>，或在 <code>close()</code> 之后调 <code>finish()</code>。正确：<code>finish</code> 必须先于 <code>close</code>（<code>dwio/common/Writer.h:70</code>）。</li>
-  <li>陷阱：认为 TEXT 格式可读。正确：本分支 <code>dwio/text</code> 只有 writer，<code>FileFormat::TEXT</code> 无 reader 注册（<code>dwio/text/RegisterTextWriter.cpp:21</code>）。</li>
-  <li>陷阱：在同一进程重复注册同一格式的 ReaderFactory。正确：每个格式只允许一个工厂，重复注册会失败（<code>dwio/common/ReaderFactory.h:68</code>）。</li>
-  <li>陷阱：顶层 RowVector 带 null。正确：Hive 实现断言顶层不能有 null，null 只能出现在子列（<code>connectors/hive/HiveDataSource.cpp:400</code>）。</li>
-</ol>
+<table class="grid">
+  <thead><tr><th>序号</th><th>陷阱</th><th>成因与规避</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>把 <code>next</code> 返回的 nullptr 当成"暂时无数据"</td>
+      <td>nullptr 表示当前 split 已耗尽，需要 <code>addSplit</code> 下一个；<code>nullopt</code> 才是异步等待</td>
+      <td><code>connectors/Connector.h:265</code>、<code>connectors/Connector.h:271</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>在 <code>outputType_</code> 之外找过滤列</td>
+      <td>仅用于 remainingFilter 的列只存在于 <code>readerOutputType_</code>，<code>next</code> 返回前已被裁掉</td>
+      <td><code>connectors/hive/HiveDataSource.h:116</code>、<code>connectors/hive/HiveDataSource.cpp:449</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>认为 remainingFilter 全部下推到了 reader</td>
+      <td>只有能转成叶子过滤的部分被抽取，其余在 <code>HiveDataSource::next</code> 中用 ExprSet 评估</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:135</code>、<code>connectors/hive/HiveDataSource.cpp:577</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>对非 Hive 连接器调用 <code>addDynamicFilter</code></td>
+      <td>先看 <code>Connector::canAddDynamicFilter()</code>；external-stream 连接器的实现是 <code>VELOX_NYI</code></td>
+      <td><code>connectors/Connector.h:586</code>、<code>velox4j:src/main/cpp/main/velox4j/connector/ExternalStream.h:109</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><code>addSplit</code> 时上一个 split 尚未读完</td>
+      <td>必须先 <code>next</code> 到返回 nullptr，否则 <code>VELOX_CHECK_NULL(split_)</code> 失败</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:301</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>忽略 <code>RowReader::next</code> 的返回值语义</td>
+      <td>返回值是扫描行数（含被过滤行），不等于输出向量长度</td>
+      <td><code>dwio/common/Reader.h:55</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>以为 <code>ConnectorSplit</code> 可直接序列化</td>
+      <td>基类 <code>serialize()</code> 是 <code>VELOX_UNSUPPORTED</code>，须使用具体 split 的 <code>registerSerDe</code>/<code>create</code></td>
+      <td><code>connectors/Connector.h:75</code>、<code>connectors/hive/HiveConnectorSplit.h:120</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>把向量 serde 与计划序列化混为一谈</td>
+      <td>句柄/计划走 <code>ISerializable</code> 的 folly::dynamic；向量页走 VectorSerde</td>
+      <td><code>connectors/Connector.h:134</code>、<code>vector/VectorStream.h:201</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td><code>finish()</code> 之后忘记 <code>close()</code>，或在 <code>close()</code> 之后调 <code>finish()</code></td>
+      <td><code>finish</code> 必须先于 <code>close</code></td>
+      <td><code>dwio/common/Writer.h:70</code></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td>认为 TEXT 格式可读</td>
+      <td>本分支 <code>dwio/text</code> 只有 writer，<code>FileFormat::TEXT</code> 无 reader 注册</td>
+      <td><code>dwio/text/RegisterTextWriter.cpp:21</code></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td>在同一进程重复注册同一格式的 ReaderFactory</td>
+      <td>每个格式只允许一个工厂，重复注册会失败</td>
+      <td><code>dwio/common/ReaderFactory.h:68</code></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td>顶层 RowVector 带 null</td>
+      <td>Hive 实现断言顶层不能有 null，null 只能出现在子列</td>
+      <td><code>connectors/hive/HiveDataSource.cpp:400</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s10">9.10 类图导读与来源</h2>
 <p>类图页：<a href="class-diagrams/velox-kernel-ch09-connectors-formats-serde.html">第 9 章类图（交互式查看页）</a>。</p>

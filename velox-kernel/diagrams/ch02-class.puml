@@ -1,0 +1,78 @@
+@startuml
+!pragma layout smetana
+class ISerializable {
+  +deserialize<Type>(obj)
+}
+class "Tree<const TypePtr> " as TreeOfTypes
+abstract class Type {
+  -TypeKind kind_
+  -bool providesCustomComparison_
+  +kind()
+  +as<KIND>()
+  +parameters()
+  +serialize()
+}
+class "TypeBase<KIND> " as TypeBase {
+  +name()
+  +kindName()
+  +isPrimitiveType()
+  +isFixedWidth()
+  +isOrderable()
+  +isComparable()
+}
+class "ScalarType<KIND> " as ScalarType {
+  +create()
+  +size()
+  +childAt()
+  +isOrderable()
+  +isComparable()
+}
+class "DecimalType<KIND> " as DecimalType {
+  -parameters_
+  +equivalent()
+  +serialize()
+}
+class RowType {
+  -names_
+  -children_
+  +findChild()
+  +unionWith()
+  +parameters()
+  +serialize()
+}
+struct TypeParameter {
+  +kind
+  +type
+  +longLiteral
+}
+class "TypeTraits<KIND> " as TypeTraits {
+  +ImplType
+  +NativeType
+  +DeepCopiedType
+  +typeKind
+  +name
+  +isFixedWidth
+}
+class "TypeFactory<KIND> " as TypeFactory {
+  +create()
+}
+ISerializable <|-- Type : 可随计划跨进程传递
+TreeOfTypes <|-- Type : 统一迭代子类型
+Type <|-- TypeBase : 所有具体类型的直接基类
+TypeBase <|-- ScalarType : 所有标量的统一模板
+TypeBase <|-- RowType : 复合类型
+ScalarType <|-- DecimalType : kind 即底层整数类型的 kind
+RowType o-- Type : children_ 持有子类型
+TypeParameter o-- Type : kType 时携带 TypePtr
+Type ..> TypeParameter : parameters() 的返回元素
+Type ..> TypeTraits : as<KIND>() 转到 ImplType
+TypeBase ..> TypeTraits : name() 等取自 TypeTraits
+TypeFactory ..> TypeTraits : 依赖 ImplType
+note bottom of ScalarType
+  IntervalDayTimeType 等三个
+  单例逻辑类型也挂在它之下
+end note
+note bottom of DecimalType
+  DECIMAL 没有独立 kind
+end note
+@enduml

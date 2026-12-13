@@ -1,0 +1,33 @@
+@startuml
+autonumber
+participant "调用方" as Caller
+participant "FilterNode" as Filter
+participant "PlanNode" as Plan
+participant "ITypedExpr" as Expr
+participant "ISerializable" as Ser
+participant "注册表单例" as Reg
+
+== 序列化 ==
+Caller -> Filter : serialize()
+Filter -> Plan : 基类 serialize()
+Plan -> Plan : 递归 serialize sources
+Filter -> Filter : 追加 obj["filter"]
+Expr -> Expr : serializeBase 写\nname、type、inputs
+
+== 注册 ==
+Caller -> Plan : registerSerDe()
+Plan -> Reg : 登记各节点 create
+
+== 反序列化 ==
+Caller -> Ser : deserialize<PlanNode>\n(obj, context)
+Ser -> Ser : 读 obj["name"]
+Ser -> Ser : 先试 deserializeAsUniquePtr<T>
+Ser -> Reg : 再查带 context 注册表
+Ser -> Reg : 最后查无 context 注册表
+alt 查到 create
+  Reg -> Filter : create(obj, context)
+  Filter -> Plan : deserializeSingleSource\n(obj, context)
+else 均无
+  Ser --> Caller : 抛"未注册"用户错误
+end
+@enduml

@@ -1,0 +1,38 @@
+@startuml
+autonumber
+participant "仲裁器" as Arb
+participant "参与者\nArbitrationParticipant" as Part
+participant "根池\nMemoryPoolImpl" as Root
+participant "查询池回收器\nQueryCtx::MemoryReclaimer" as Q
+participant "任务池回收器\nTask::MemoryReclaimer" as T
+participant "节点池回收器\nParallelMemoryReclaimer" as N
+participant "算子池回收器\nOperator::MemoryReclaimer" as O
+participant "算子\nOperator" as Op
+
+== 回收路径 ==
+Arb -> Part : reclaim()
+Part -> Root : reclaim(target, maxWaitMs, stats)
+Root -> Q : reclaimer_->reclaim()
+note over Q : 先标记查询处于仲裁，再调用默认实现
+Q -> T : 按优先级与可回收量排序，依次调子池 reclaim()
+T -> T : requestPause().wait(maxWaitMs) 等待任务暂停
+note right of T : 暂停失败则抛错
+T -> N : 暂停后走默认回收，调子池 reclaim()
+N -> O : 并行回收各算子池
+O -> O : 检查 driver 不在运行或已挂起、任务已请求暂停
+note right of O : 否则断言失败
+alt 算子处于不可回收区
+  O --> N : 返回 0，计入 numNonReclaimableAttempts
+else 算子可回收
+  O -> Op : op_->reclaim(targetBytes, stats)
+  note over O, Op : 以预留差值作为实际释放量
+  Op -> Op : OrderBy：sortBuffer_->spill() 后 pool()->release()
+  Op -> Op : HashAggregation：无更多输入且已溢写则拒绝回收
+  note right of Op : 否则按目标溢写分组集
+end
+
+== 中止路径 ==
+Root -> Q : abort() 设置中止错误，调 reclaimer_->abort()
+...
+O -> Op : op_->close() 释放内存
+@enduml

@@ -1,0 +1,99 @@
+@startuml
+!pragma layout smetana
+
+interface ISerializable {
+  +{abstract} serialize() : folly::dynamic
+  +{static} serialize(value)
+  +{static} deserialize(obj, context)
+}
+
+abstract class PlanNode {
+  - id_ : const PlanNodeId
+  +{abstract} name()
+  +{abstract} outputType()
+  +{abstract} sources()
+  + accept(visitor, context)
+  + serialize() : folly::dynamic
+}
+
+class FilterNode {
+  - filter_ : TypedExprPtr
+  + serialize() : folly::dynamic
+}
+
+class StatefulPlanNode {
+  - node_ : PlanNode
+  - targets_
+  + outputType()
+  + name()
+  + requiresSplits()
+}
+
+interface PlanNodeVisitor {
+  +{abstract} visit(const XNode&, ctx)
+  + visit(const PlanNode&, ctx)
+  + visitSources(node, ctx)
+}
+
+class PlanFragment {
+  - planNode : PlanNode
+  - executionStrategy : ExecutionStrategy
+  - numSplitGroups
+  - groupedExecutionLeafNodeIds
+  + isGroupedExecution()
+  + canSpill()
+}
+
+abstract class ITypedExpr {
+  - type_
+  - inputs_
+  + type()
+  + inputs()
+  +{abstract} accept(visitor, ctx)
+  +{abstract} rewriteInputNames(mapping)
+}
+
+class QueryCtx {
+  +{static} create(executor, QueryConfig&&, connectorConfigs, cache, pool, spillExecutor, queryId)
+  + pool()
+  + queryConfig()
+  + connectorSessionProperties(connectorId)
+  + updateSpilledBytesAndCheckLimit()
+  - underArbitration_
+}
+
+class QueryConfig {
+  + QueryConfig(map)
+  - validateConfig()
+  + get(key, default)
+  + joinSpillEnabled()
+  + maxSpillBytes()
+  + testingOverrideConfigUnsafe()
+}
+
+class ExecCtx {
+  + ExecCtx(pool, queryCtx)
+  - pool_ : const
+  - queryCtx_ : const
+  - optimizationParams_ : const
+}
+
+ISerializable <|.. PlanNode : 继承
+ISerializable <|.. ITypedExpr : 继承
+PlanNode <|-- FilterNode : 继承
+StatefulPlanNode --> PlanNode : node_ 包装任意 PlanNode
+PlanNode <|-- StatefulPlanNode : 继承
+PlanNode ..> PlanNodeVisitor : accept(visitor, context)
+PlanNode --> PlanNode : sources 源节点列表
+FilterNode o-- ITypedExpr : filter_ 成员（TypedExprPtr）
+PlanFragment *-- PlanNode : planNode 成员
+QueryCtx *-- QueryConfig : 值成员
+ExecCtx o-- QueryCtx : queryCtx_ 指针成员
+
+note right of PlanFragment
+  不是 ISerializable，没有 serialize
+end note
+note right of StatefulPlanNode
+  GFV 增项，定义在 core/ 之外
+end note
+@enduml

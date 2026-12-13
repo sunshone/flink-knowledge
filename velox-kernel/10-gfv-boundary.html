@@ -27,6 +27,7 @@
 
 <h1>第 10 章 上游基线与 GFV 增项边界</h1>
 <p class="lead">本章讲上游基线与 GFV 增项边界：velox、velox4j、gluten 三个仓库各自的基线在哪、GFV 在每个仓库新增或修改了什么、一条 Flink 标量表达式如何从 Flink 计划跨仓库落到 velox 函数，以及哪些上游能力 GFV 没有接入。覆盖 velox 的 <code>functions/flinksql/</code>、<code>experimental/stateful/</code>、<code>connectors/</code> 增项目录与被 GFV 修改的上游文件，velox4j 的 C++ 初始化、JNI 入口、Java 计划与表达式镜像及 SerDe，以及 gluten 的 <code>gluten-flink/</code> planner 与 runtime。它是知识库的收尾章，在内核中的位置是跨仓库的边界与接线层：只写跨仓库的边界与接线，第 6 章的函数注册机制内部、第 5 章的表达式编译细节、第 7 章的执行引擎由各自章节负责。基线：velox 与 velox4j 均在分支 <code>gluten-20260829</code>，gluten 在分支 <code>main</code>（本地 = upstream/main + 1 个本地提交 − 8 个上游提交）；velox 内部锚点相对 <code>repos/velox/velox/</code>，其他仓库带 <code>gluten:</code> / <code>velox4j:</code> 前缀，git 事实给提交号前 7 位 + 命令。</p>
+<p class="meta">本页的图：<a href="#fig-flow-ch10">图 10-1 一个 Flink 标量表达式从 Flink 计划到 velox 函数</a>、<a href="#fig-ch10-class">图 10-2 本章关键类及其关系（类图）</a>、<a href="#fig-ch10-flow-1">图 10-3 一个 Flink 标量表达式从 Flink 计划到 velox 函数（时序图）</a>、<a href="#fig-ch10-flow-2">图 10-4 运行期按函数名解析 velox 函数（活动图）</a>。</p>
 
 <h2 id="s1">10.1 定位与范围</h2>
 <ul class="points">
@@ -73,19 +74,150 @@
 </table>
 
 <h2 id="s3">10.3 核心概念</h2>
-<dl class="terms">
-  <dt>fork 基线</dt><dd>GFV 三仓库都是上游的 fork；velox 的上游基线停在 2025-05-07（#13257），velox4j 停在 2025-05-11（#193），gluten 与 apache/gluten main 持续同步。</dd>
-  <dt>增项</dt><dd>GFV 仓库相对上游新增或修改的文件；本章用 git 作者集 + <code>--diff-filter=A</code> 区分“新增文件”与“修改既有文件”。</dd>
-  <dt>flinksql 命名空间</dt><dd><code>facebook::velox::functions::flinksql</code>，以空 prefix 注册、覆盖同名同签名的 sparksql 条目（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>）。</dd>
-  <dt>注册覆盖</dt><dd><code>registerFunction</code> 模板默认 <code>overwrite = true</code>（<code>functions/Registerer.h:46</code>），同名同签名后注册者替换先注册者。</dd>
-  <dt>FLINK preset</dt><dd>velox4j 的初始化预设之一（<code>velox4j:src/main/cpp/main/velox4j/init/Config.h:23</code>），当前实现为 sparksql 基线 + flinksql 覆盖（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>）。</dd>
-  <dt>RexCall 转换器</dt><dd>gluten-flink 中把一个 Flink RexCall 翻译成 velox4j <code>CallTypedExpr</code> 的策略对象（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverter.java:26</code>）。</dd>
-  <dt>TypedExpr JSON 桥接</dt><dd>gluten 在 Java 侧构造 velox4j 表达式/计划对象，经 Jackson 序列化，velox4j C++ 侧用 <code>ISerializable::deserialize</code> 还原（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code>）。</dd>
-  <dt>RecordClock</dt><dd>flinksql 时间函数共享的每线程记录级时钟（<code>functions/flinksql/RecordClock.h:38</code>）。</dd>
-  <dt>三级引用链</dt><dd>gluten → velox4j → velox 的提交钉子，见 10.1。</dd>
-</dl>
+<table class="grid"><thead><tr><th>概念</th><th>说明</th></tr></thead><tbody><tr><td>fork 基线</td><td>GFV 三仓库都是上游的 fork；velox 的上游基线停在 2025-05-07（#13257），velox4j 停在 2025-05-11（#193），gluten 与 apache/gluten main 持续同步。</td></tr><tr><td>增项</td><td>GFV 仓库相对上游新增或修改的文件；本章用 git 作者集 + <code>--diff-filter=A</code> 区分“新增文件”与“修改既有文件”。</td></tr><tr><td>flinksql 命名空间</td><td><code>facebook::velox::functions::flinksql</code>，以空 prefix 注册、覆盖同名同签名的 sparksql 条目（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>）。</td></tr><tr><td>注册覆盖</td><td><code>registerFunction</code> 模板默认 <code>overwrite = true</code>（<code>functions/Registerer.h:46</code>），同名同签名后注册者替换先注册者。</td></tr><tr><td>FLINK preset</td><td>velox4j 的初始化预设之一（<code>velox4j:src/main/cpp/main/velox4j/init/Config.h:23</code>），当前实现为 sparksql 基线 + flinksql 覆盖（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>）。</td></tr><tr><td>RexCall 转换器</td><td>gluten-flink 中把一个 Flink RexCall 翻译成 velox4j <code>CallTypedExpr</code> 的策略对象（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverter.java:26</code>）。</td></tr><tr><td>TypedExpr JSON 桥接</td><td>gluten 在 Java 侧构造 velox4j 表达式/计划对象，经 Jackson 序列化，velox4j C++ 侧用 <code>ISerializable::deserialize</code> 还原（<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code>）。</td></tr><tr><td>RecordClock</td><td>flinksql 时间函数共享的每线程记录级时钟（<code>functions/flinksql/RecordClock.h:38</code>）。</td></tr><tr><td>三级引用链</td><td>gluten → velox4j → velox 的提交钉子，见 10.1。</td></tr></tbody></table>
 
 <h2 id="s4">10.4 关键类详解</h2>
+<figure class="diagram" id="fig-ch10-class">
+<div class="frame">
+<!--DIAGRAM:ch10-class-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="CLASS" viewBox="0 0 1454 872" style="background:#FFFFFF" id="svg-ch10-class" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><!--cluster gluten-flink--><g class="cluster" data-qualified-name="gluten-flink" id="ch10-class-ent0001" data-source-line="5"><path d="M16.5,12 L109.218,12 A3.75,3.75 0 0 1 111.718,14.5 L118.718,34.297 L251.5,34.297 A2.5,2.5 0 0 1 254,36.797 L254,548 A2.5,2.5 0 0 1 251.5,550.5 L16.5,550.5 A2.5,2.5 0 0 1 14,548 L14,14.5 A2.5,2.5 0 0 1 16.5,12" style="stroke:#000;stroke-width:1.5;" fill="none"/><line x1="14" y1="34.297" x2="118.718" y2="34.297" style="stroke:#000;stroke-width:1.5;"/><text x="18" y="26.995" fill="#000" font-size="14" textLength="91.718" font-weight="700">gluten-flink</text></g><!--cluster velox4j--><g class="cluster" data-qualified-name="velox4j" id="ch10-class-ent0006" data-source-line="20"><path d="M196.5,594 L254.108,594 A3.75,3.75 0 0 1 256.608,596.5 L263.608,616.297 L484.5,616.297 A2.5,2.5 0 0 1 487,618.797 L487,747.5 A2.5,2.5 0 0 1 484.5,750 L196.5,750 A2.5,2.5 0 0 1 194,747.5 L194,596.5 A2.5,2.5 0 0 1 196.5,594" style="stroke:#000;stroke-width:1.5;" fill="none"/><line x1="194" y1="616.297" x2="263.608" y2="616.297" style="stroke:#000;stroke-width:1.5;"/><text x="198" y="608.995" fill="#000" font-size="14" textLength="56.608" font-weight="700">velox4j</text></g><!--cluster velox（上游）--><g class="cluster" data-qualified-name="velox...." id="ch10-class-ent0009" data-source-line="28"><path d="M637.5,427.5 L736.568,427.5 A3.75,3.75 0 0 1 739.068,430 L746.068,449.797 L1145.5,449.797 A2.5,2.5 0 0 1 1148,452.297 L1148,772 A2.5,2.5 0 0 1 1145.5,774.5 L637.5,774.5 A2.5,2.5 0 0 1 635,772 L635,430 A2.5,2.5 0 0 1 637.5,427.5" style="stroke:#000;stroke-width:1.5;" fill="none"/><line x1="635" y1="449.797" x2="746.068" y2="449.797" style="stroke:#000;stroke-width:1.5;"/><text x="639" y="442.495" fill="#000" font-size="14" textLength="98.068" font-weight="700">velox（上游）</text></g><!--cluster velox（functions::flinksql）--><g class="cluster" data-qualified-name="velox.functions..flinksql." id="ch10-class-ent0013" data-source-line="44"><path d="M304.5,419 L518.617,419 A3.75,3.75 0 0 1 521.117,421.5 L528.117,441.297 L565.5,441.297 A2.5,2.5 0 0 1 568,443.797 L568,556.5 A2.5,2.5 0 0 1 565.5,559 L304.5,559 A2.5,2.5 0 0 1 302,556.5 L302,421.5 A2.5,2.5 0 0 1 304.5,419" style="stroke:#000;stroke-width:1.5;" fill="none"/><line x1="302" y1="441.297" x2="528.117" y2="441.297" style="stroke:#000;stroke-width:1.5;"/><text x="306" y="433.995" fill="#000" font-size="14" textLength="213.117" font-weight="700">velox（functions::flinksql）</text></g><g class="entity" data-qualified-name="GMN25" id="ch10-class-ent0026" data-source-line="61"><path d="M305,801.5 L305,856.898 A0,0 0 0 0 305,856.898 L527.354,856.898 A0,0 0 0 0 527.354,856.898 L527.354,811.5 L517.354,801.5 L420,801.5 L416,713.783 L412,801.5 L305,801.5 A0,0 0 0 0 305,801.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M517.354,801.5 L517.354,811.5 L527.354,811.5 L517.354,801.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="311" y="818.567" fill="#000" font-size="13" textLength="201.354">FLINK preset：先 initForSpark()</text><text x="311" y="833.7" fill="#000" font-size="13" textLength="127.766">注册 sparksql 基线，</text><text x="311" y="848.833" fill="#000" font-size="13" textLength="132.469">再以 flinksql 同名覆盖</text></g><g class="entity" data-qualified-name="GMN28" id="ch10-class-ent0029" data-source-line="66"><path d="M1164,665.5 L1164,705.766 A0,0 0 0 0 1164,705.766 L1445.838,705.766 A0,0 0 0 0 1445.838,705.766 L1445.838,675.5 L1435.838,665.5 L1288.145,665.5 L300.975,636.894 L1280.145,665.5 L1164,665.5 A0,0 0 0 0 1164,665.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M1435.838,665.5 L1435.838,675.5 L1445.838,675.5 L1435.838,665.5" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="1170" y="682.567" fill="#000" font-size="13" textLength="260.838">继承 TypedExpr（extends ISerializable）</text><text x="1170" y="697.7" fill="#000" font-size="13" textLength="200.326">对应 velox core::CallTypedExpr</text></g><!--class StreamExecCalc--><g class="entity" data-qualified-name="gluten-flink.StreamExecCalc" id="ch10-class-ent0002" data-source-line="6"><rect x="35" y="55" width="198.32" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="73.389" cy="71" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M76.358,76.641 Q75.78,76.938 75.139,77.078 Q74.498,77.234 73.795,77.234 Q71.295,77.234 69.967,75.594 Q68.655,73.938 68.655,70.813 Q68.655,67.688 69.967,66.031 Q71.295,64.375 73.795,64.375 Q74.498,64.375 75.139,64.531 Q75.795,64.688 76.358,64.984 L76.358,67.703 Q75.733,67.125 75.139,66.859 Q74.545,66.578 73.92,66.578 Q72.577,66.578 71.889,67.656 Q71.202,68.719 71.202,70.813 Q71.202,72.906 71.889,73.984 Q72.577,75.047 73.92,75.047 Q74.545,75.047 75.139,74.781 Q75.733,74.5 76.358,73.922 L76.358,76.641 Z " fill="#000"/><text x="92.587" y="75.847" fill="#000" font-size="14" textLength="114.345">StreamExecCalc</text><line x1="36" y1="87" x2="232.32" y2="87" style="stroke:#181818;stroke-width:0.5;"/><line x1="36" y1="95" x2="232.32" y2="95" style="stroke:#181818;stroke-width:0.5;"/><text x="41" y="111.995" fill="#000" font-size="14" textLength="186.32">+translateToPlanInternal()</text></g><!--class RexNodeConverter--><g class="entity" data-qualified-name="gluten-flink.RexNodeConverter" id="ch10-class-ent0003" data-source-line="9"><rect x="49.5" y="174" width="169.069" height="80.594" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="66.38" cy="190" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M69.349,195.641 Q68.771,195.938 68.13,196.078 Q67.49,196.234 66.787,196.234 Q64.287,196.234 62.959,194.594 Q61.646,192.938 61.646,189.813 Q61.646,186.688 62.959,185.031 Q64.287,183.375 66.787,183.375 Q67.49,183.375 68.13,183.531 Q68.787,183.688 69.349,183.984 L69.349,186.703 Q68.724,186.125 68.13,185.859 Q67.537,185.578 66.912,185.578 Q65.568,185.578 64.88,186.656 Q64.193,187.719 64.193,189.813 Q64.193,191.906 64.88,192.984 Q65.568,194.047 66.912,194.047 Q67.537,194.047 68.13,193.781 Q68.724,193.5 69.349,192.922 L69.349,195.641 Z " fill="#000"/><text x="80.798" y="194.847" fill="#000" font-size="14" textLength="132.891">RexNodeConverter</text><line x1="50.5" y1="206" x2="217.569" y2="206" style="stroke:#181818;stroke-width:0.5;"/><line x1="50.5" y1="214" x2="217.569" y2="214" style="stroke:#181818;stroke-width:0.5;"/><text x="55.5" y="230.995" fill="#000" font-size="14" textLength="111.706">+toTypedExpr()</text><text x="55.5" y="247.292" fill="#000" font-size="14" textLength="157.069">+toType(relDataType)</text></g><!--class RexCallConverterFactory--><g class="entity" data-qualified-name="gluten-flink.RexCallConverterFactory" id="ch10-class-ent0004" data-source-line="13"><rect x="30.5" y="310" width="206.911" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="45.5" cy="326" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M48.469,331.641 Q47.891,331.938 47.25,332.078 Q46.609,332.234 45.906,332.234 Q43.406,332.234 42.078,330.594 Q40.766,328.938 40.766,325.813 Q40.766,322.688 42.078,321.031 Q43.406,319.375 45.906,319.375 Q46.609,319.375 47.25,319.531 Q47.906,319.688 48.469,319.984 L48.469,322.703 Q47.844,322.125 47.25,321.859 Q46.656,321.578 46.031,321.578 Q44.688,321.578 44,322.656 Q43.313,323.719 43.313,325.813 Q43.313,327.906 44,328.984 Q44.688,330.047 46.031,330.047 Q46.656,330.047 47.25,329.781 Q47.844,329.5 48.469,328.922 L48.469,331.641 Z " fill="#000"/><text x="59.5" y="330.847" fill="#000" font-size="14" textLength="174.911">RexCallConverterFactory</text><line x1="31.5" y1="342" x2="236.411" y2="342" style="stroke:#181818;stroke-width:0.5;"/><line x1="31.5" y1="350" x2="236.411" y2="350" style="stroke:#181818;stroke-width:0.5;"/><text x="36.5" y="366.995" fill="#000" font-size="14" textLength="115.37">+getConverter()</text></g><!--class BaseRexCallConverter--><g class="entity" data-qualified-name="gluten-flink.BaseRexCallConverter" id="ch10-class-ent0005" data-source-line="16"><rect x="39.5" y="470.5" width="188.577" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="54.5" cy="486.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M57.469,492.141 Q56.891,492.438 56.25,492.578 Q55.609,492.734 54.906,492.734 Q52.406,492.734 51.078,491.094 Q49.766,489.438 49.766,486.313 Q49.766,483.188 51.078,481.531 Q52.406,479.875 54.906,479.875 Q55.609,479.875 56.25,480.031 Q56.906,480.188 57.469,480.484 L57.469,483.203 Q56.844,482.625 56.25,482.359 Q55.656,482.078 55.031,482.078 Q53.688,482.078 53,483.156 Q52.313,484.219 52.313,486.313 Q52.313,488.406 53,489.484 Q53.688,490.547 55.031,490.547 Q55.656,490.547 56.25,490.281 Q56.844,490 57.469,489.422 L57.469,492.141 Z " fill="#000"/><text x="68.5" y="491.347" fill="#000" font-size="14" textLength="156.577">BaseRexCallConverter</text><line x1="40.5" y1="502.5" x2="227.077" y2="502.5" style="stroke:#181818;stroke-width:0.5;"/><line x1="40.5" y1="510.5" x2="227.077" y2="510.5" style="stroke:#181818;stroke-width:0.5;"/><text x="45.5" y="527.495" fill="#000" font-size="14" textLength="90.945">+isSuitable()</text></g><!--class CallTypedExpr--><g class="entity" data-qualified-name="velox4j.CallTypedExpr" id="ch10-class-ent0007" data-source-line="21"><rect x="210.5" y="637" width="133.131" height="96.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="225.5" cy="653" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M228.469,658.641 Q227.891,658.938 227.25,659.078 Q226.609,659.234 225.906,659.234 Q223.406,659.234 222.078,657.594 Q220.766,655.938 220.766,652.813 Q220.766,649.688 222.078,648.031 Q223.406,646.375 225.906,646.375 Q226.609,646.375 227.25,646.531 Q227.906,646.688 228.469,646.984 L228.469,649.703 Q227.844,649.125 227.25,648.859 Q226.656,648.578 226.031,648.578 Q224.688,648.578 224,649.656 Q223.313,650.719 223.313,652.813 Q223.313,654.906 224,655.984 Q224.688,657.047 226.031,657.047 Q226.656,657.047 227.25,656.781 Q227.844,656.5 228.469,655.922 L228.469,658.641 Z " fill="#000"/><text x="239.5" y="657.847" fill="#000" font-size="14" textLength="101.131">CallTypedExpr</text><line x1="211.5" y1="669" x2="342.631" y2="669" style="stroke:#181818;stroke-width:0.5;"/><text x="216.5" y="685.995" fill="#000" font-size="14" textLength="103.544">-functionName</text><text x="216.5" y="702.292" fill="#000" font-size="14" textLength="82.749">-returnType</text><text x="216.5" y="718.589" fill="#000" font-size="14" textLength="48.357">-inputs</text><line x1="211.5" y1="725.891" x2="342.631" y2="725.891" style="stroke:#181818;stroke-width:0.5;"/></g><!--class initForFlink--><g class="entity" data-qualified-name="velox4j.initForFlink" id="ch10-class-ent0008" data-source-line="26"><rect x="361.5" y="657.5" width="109.328" height="56.266" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="376.5" cy="677.633" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M379.469,683.273 Q378.891,683.57 378.25,683.711 Q377.609,683.867 376.906,683.867 Q374.406,683.867 373.078,682.227 Q371.766,680.57 371.766,677.445 Q371.766,674.32 373.078,672.664 Q374.406,671.008 376.906,671.008 Q377.609,671.008 378.25,671.164 Q378.906,671.32 379.469,671.617 L379.469,674.336 Q378.844,673.758 378.25,673.492 Q377.656,673.211 377.031,673.211 Q375.688,673.211 375,674.289 Q374.313,675.352 374.313,677.445 Q374.313,679.539 375,680.617 Q375.688,681.68 377.031,681.68 Q377.656,681.68 378.25,681.414 Q378.844,681.133 379.469,680.555 L379.469,683.273 Z " fill="#000"/><text x="397.248" y="673.639" fill="#000" font-size="12" textLength="63.832" font-style="italic">«function»</text><text x="390.5" y="689.464" fill="#000" font-size="14" textLength="77.328">initForFlink</text><line x1="362.5" y1="697.766" x2="469.828" y2="697.766" style="stroke:#181818;stroke-width:0.5;"/><line x1="362.5" y1="705.766" x2="469.828" y2="705.766" style="stroke:#181818;stroke-width:0.5;"/></g><!--class SimpleFunctionRegistry--><g class="entity" data-qualified-name="velox.....SimpleFunctionRegistry" id="ch10-class-ent0010" data-source-line="29"><rect x="651.5" y="612.5" width="259.44" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="694.122" cy="628.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M697.091,634.141 Q696.512,634.438 695.872,634.578 Q695.231,634.734 694.528,634.734 Q692.028,634.734 690.7,633.094 Q689.387,631.438 689.387,628.313 Q689.387,625.188 690.7,623.531 Q692.028,621.875 694.528,621.875 Q695.231,621.875 695.872,622.031 Q696.528,622.188 697.091,622.484 L697.091,625.203 Q696.466,624.625 695.872,624.359 Q695.278,624.078 694.653,624.078 Q693.309,624.078 692.622,625.156 Q691.934,626.219 691.934,628.313 Q691.934,630.406 692.622,631.484 Q693.309,632.547 694.653,632.547 Q695.278,632.547 695.872,632.281 Q696.466,632 697.091,631.422 L697.091,634.141 Z " fill="#000"/><text x="714.26" y="633.347" fill="#000" font-size="14" textLength="166.059">SimpleFunctionRegistry</text><line x1="652.5" y1="644.5" x2="909.94" y2="644.5" style="stroke:#181818;stroke-width:0.5;"/><text x="657.5" y="661.495" fill="#000" font-size="14" textLength="151.457">-registeredFunctions_</text><line x1="652.5" y1="668.797" x2="909.94" y2="668.797" style="stroke:#181818;stroke-width:0.5;"/><text x="657.5" y="685.792" fill="#000" font-size="14" textLength="137.266">+registerFunction()</text><text x="657.5" y="702.089" fill="#000" font-size="14" textLength="247.44">+resolveFunction(name, argTypes)</text><text x="657.5" y="718.386" fill="#000" font-size="14" textLength="136.473" text-decoration="underline">+simpleFunctions()</text><text x="657.5" y="734.683" fill="#000" font-size="14" textLength="196.034" text-decoration="underline">+mutableSimpleFunctions()</text><text x="657.5" y="750.979" fill="#000" font-size="14" textLength="185.069" text-decoration="underline">+registerSimpleFunction()</text></g><!--class VectorFunctionMap--><g class="entity" data-qualified-name="velox.....VectorFunctionMap" id="ch10-class-ent0011" data-source-line="37"><rect x="928.5" y="653.5" width="203.311" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="959.589" cy="669.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M962.558,675.141 Q961.98,675.438 961.339,675.578 Q960.699,675.734 959.996,675.734 Q957.496,675.734 956.167,674.094 Q954.855,672.438 954.855,669.313 Q954.855,666.188 956.167,664.531 Q957.496,662.875 959.996,662.875 Q960.699,662.875 961.339,663.031 Q961.996,663.188 962.558,663.484 L962.558,666.203 Q961.933,665.625 961.339,665.359 Q960.746,665.078 960.121,665.078 Q958.777,665.078 958.089,666.156 Q957.402,667.219 957.402,669.313 Q957.402,671.406 958.089,672.484 Q958.777,673.547 960.121,673.547 Q960.746,673.547 961.339,673.281 Q961.933,673 962.558,672.422 L962.558,675.141 Z " fill="#000"/><text x="977.165" y="674.347" fill="#000" font-size="14" textLength="135.557">VectorFunctionMap</text><line x1="929.5" y1="685.5" x2="1130.811" y2="685.5" style="stroke:#181818;stroke-width:0.5;"/><line x1="929.5" y1="693.5" x2="1130.811" y2="693.5" style="stroke:#181818;stroke-width:0.5;"/><text x="934.5" y="710.495" fill="#000" font-size="14" textLength="191.311" text-decoration="underline">+vectorFunctionFactories()</text></g><!--class ExprCompiler--><g class="entity" data-qualified-name="velox.....ExprCompiler" id="ch10-class-ent0012" data-source-line="40"><rect x="828" y="470.5" width="234.038" height="64.297" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="893.375" cy="486.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M896.344,492.141 Q895.766,492.438 895.125,492.578 Q894.485,492.734 893.782,492.734 Q891.282,492.734 889.954,491.094 Q888.641,489.438 888.641,486.313 Q888.641,483.188 889.954,481.531 Q891.282,479.875 893.782,479.875 Q894.485,479.875 895.125,480.031 Q895.782,480.188 896.344,480.484 L896.344,483.203 Q895.719,482.625 895.125,482.359 Q894.532,482.078 893.907,482.078 Q892.563,482.078 891.875,483.156 Q891.188,484.219 891.188,486.313 Q891.188,488.406 891.875,489.484 Q892.563,490.547 893.907,490.547 Q894.532,490.547 895.125,490.281 Q895.719,490 896.344,489.422 L896.344,492.141 Z " fill="#000"/><text x="913.875" y="491.347" fill="#000" font-size="14" textLength="94.787">ExprCompiler</text><line x1="829" y1="502.5" x2="1061.038" y2="502.5" style="stroke:#181818;stroke-width:0.5;"/><line x1="829" y1="510.5" x2="1061.038" y2="510.5" style="stroke:#181818;stroke-width:0.5;"/><text x="834" y="527.495" fill="#000" font-size="14" textLength="222.038">+compileRewrittenExpression()</text></g><!--class RegistrationFunctions--><g class="entity" data-qualified-name="velox.functions..flinksql..RegistrationFunctions" id="ch10-class-ent0014" data-source-line="45"><rect x="318" y="462" width="234.38" height="80.594" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="355.374" cy="478" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M358.343,483.641 Q357.764,483.938 357.124,484.078 Q356.483,484.234 355.78,484.234 Q353.28,484.234 351.952,482.594 Q350.639,480.938 350.639,477.813 Q350.639,474.688 351.952,473.031 Q353.28,471.375 355.78,471.375 Q356.483,471.375 357.124,471.531 Q357.78,471.688 358.343,471.984 L358.343,474.703 Q357.718,474.125 357.124,473.859 Q356.53,473.578 355.905,473.578 Q354.561,473.578 353.874,474.656 Q353.186,475.719 353.186,477.813 Q353.186,479.906 353.874,480.984 Q354.561,482.047 355.905,482.047 Q356.53,482.047 357.124,481.781 Q357.718,481.5 358.343,480.922 L358.343,483.641 Z " fill="#000"/><text x="374.346" y="482.847" fill="#000" font-size="14" textLength="152.66">RegistrationFunctions</text><line x1="319" y1="494" x2="551.38" y2="494" style="stroke:#181818;stroke-width:0.5;"/><line x1="319" y1="502" x2="551.38" y2="502" style="stroke:#181818;stroke-width:0.5;"/><text x="324" y="518.995" fill="#000" font-size="14" textLength="184.919">+registerFunctions(prefix)</text><text x="324" y="535.292" fill="#000" font-size="14" textLength="222.38">+register&lt;族>Functions(prefix)</text></g><g class="link" data-entity-1="ent0008" data-entity-2="ent0014" id="ch10-class-lnk15" data-link-type="dependency"><polygon points="317.659,536.736,307.926,538.242,313.454,539.441,312.255,544.97,317.659,536.736" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M404.285,657.134 C393.789,636.183 376.293,608.494 352,594 C339.313,586.43 295.798,597.057 286,586 C280.4,579.68 281.344,574.045 286,567 C294.139,554.684 301.002,547.454 313.454,539.441" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="288" y="581.067" fill="#000" font-size="13" textLength="123.341">registerFunctions()</text></g><g class="link" data-entity-1="ent0014" data-entity-2="ent0010" id="ch10-class-lnk16" data-link-type="dependency"><polygon points="651.186,639.179,643.853,632.603,646.428,637.64,641.391,640.215,651.186,639.179" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M425.36,543.092 C424.071,558.165 425.903,574.47 436,586 C444.137,595.292 478.956,591.263 491,594 C544.102,606.068 596.786,621.584 646.428,637.64" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="438" y="581.067" fill="#000" font-size="13" textLength="106.425">registerFunction</text></g><g class="link" data-entity-1="ent0014" data-entity-2="ent0011" id="ch10-class-lnk17" data-link-type="dependency"><polygon points="1002.838,653.466,999.412,644.232,999.345,649.889,993.689,649.821,1002.838,653.466" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M508.345,543.09 C521.133,550.658 534.131,558.792 546,567 C556.905,574.542 556.575,581.371 569,586 C605.451,599.581 882.505,580.536 919,594 C951.892,606.134 978.731,628.779 999.345,649.889" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="571" y="581.067" fill="#000" font-size="13" textLength="199.697">registerStatefulVectorFunction</text></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0003" id="ch10-class-lnk18" data-link-type="dependency"><polygon points="134,173.818,138,164.818,134,168.818,130,164.818,134,173.818" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M134,119.022 C134,135.572 134,151.117 134,168.818" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="136" y="151.067" fill="#000" font-size="13" textLength="65">翻译表达式</text></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0004" id="ch10-class-lnk19" data-link-type="dependency"><polygon points="134,309.897,138,300.897,134,304.897,130,300.897,134,309.897" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M134,255.209 C134,272.875 134,288.37 134,304.897" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="136" y="287.067" fill="#000" font-size="13" textLength="86.093">getConverter</text></g><g class="link" data-entity-1="ent0004" data-entity-2="ent0005" id="ch10-class-lnk20" data-link-type="dependency"><polygon points="134,470.251,138,461.251,134,465.251,130,461.251,134,470.251" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M134,374.314 C134,402.102 134,437.483 134,465.251" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="136" y="406.067" fill="#000" font-size="13" textLength="91">筛出唯一转换器</text></g><g class="link" data-entity-1="ent0005" data-entity-2="ent0007" id="ch10-class-lnk21" data-link-type="dependency"><polygon points="210.292,645.87,205.336,637.359,206.238,642.943,200.654,643.846,210.292,645.87" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M135.32,534.789 C137.223,551.073 141.518,570.715 151,586 C165.71,609.713 184.235,627.061 206.238,642.943" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="153" y="581.067" fill="#000" font-size="13" textLength="124.04">装配 CallTypedExpr</text></g><g class="link" data-entity-1="ent0012" data-entity-2="ent0007" id="ch10-class-lnk22" data-link-type="dependency"><polygon points="304.351,636.89,312.902,632.004,307.31,632.86,306.454,627.269,304.351,636.89" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M852.799,534.581 C831.67,543.56 809.886,554.403 791,567 C781.065,573.627 782.989,581.325 772,586 C729.05,604.272 394.051,573.744 352,594 C332.697,603.299 319.57,616.164 307.31,632.86" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="793" y="581.067" fill="#000" font-size="13" textLength="124.04">处理 CallTypedExpr</text></g><g class="link" data-entity-1="ent0012" data-entity-2="ent0011" id="ch10-class-lnk23" data-link-type="dependency"><polygon points="1036.57,653.297,1041.822,644.966,1037.289,648.349,1033.905,643.815,1036.57,653.297" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1000.332,534.583 C1011.428,543.536 1021.624,554.366 1028,567 C1041.512,593.775 1040.885,623.595 1037.289,648.349" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="1036" y="581.067" fill="#000" font-size="13" textLength="78">先查向量函数</text></g><g class="link" data-entity-1="ent0012" data-entity-2="ent0010" id="ch10-class-lnk24" data-link-type="dependency"><polygon points="899.951,612.481,909.217,609.144,903.561,609.022,903.683,603.367,899.951,612.481" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M941.913,534.687 C939.059,551.134 933.567,570.96 923,586 C916.359,595.452 912.115,600.83 903.561,609.022" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="935" y="581.067" fill="#000" font-size="13" textLength="78">再查简单函数</text></g></g></svg>
+<a class="zoom" href="diagrams/ch10-class.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch10-class-->
+</div>
+<figcaption><b>图 10-2</b> 本章关键类及其关系（类图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>类</th><th>职责</th><th>关键成员或要点</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>StreamExecCalc</code></td>
+      <td>替换 Flink Calc 的物理节点，生成 velox Filter + Project。</td>
+      <td><code>translateToPlanInternal</code> 读取输入/输出 <code>RowType</code>；输入类型经 <code>LogicalTypeConverter.toVLType</code> 转换；条件变 <code>FilterNode</code>、投影变 <code>ProjectNode</code>，输入占位为 <code>EmptyNode</code>；Project 被包进 <code>StatefulPlanNode</code> 交给 <code>GlutenOneInputOperator</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:117</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:126</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:149</code></td>
+    </tr>
+    <tr>
+      <td><code>RexNodeConverter</code></td>
+      <td>把 RexLiteral / RexCall / RexInputRef / RexFieldAccess 翻译为 velox4j <code>TypedExpr</code>。</td>
+      <td><code>toTypedExpr</code> 对每个 RexCall 调用 <code>RexCallConverterFactory.getConverter</code>；<code>toType(RelDataType)</code> 做类型镜像；恒等 CAST 直接透传。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:169</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:210</code></td>
+    </tr>
+    <tr>
+      <td><code>RexCallConverterFactory</code></td>
+      <td>Flink 算子名 → 候选转换器列表的静态表，共 68 个 <code>Map.entry</code>。</td>
+      <td><code>getConverter</code> 逐个 <code>isSuitable</code>，恰好一个合适才通过，0 个或 ≥2 个都抛异常；直接名称映射样例 REPLACE→replace、NOT→not。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:39</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:154</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:207</code></td>
+    </tr>
+    <tr>
+      <td><code>BaseRexCallConverter</code></td>
+      <td>转换器基类，提供参数转换、结果类型与默认 <code>isSuitable</code>。</td>
+      <td>实现 <code>RexCallConverter</code> 接口；默认实现把参数与结果类型装配成 <code>CallTypedExpr(resultType, params, functionName)</code>；函数名即 velox 注册名，gluten 不做名称改写；REPLACE 对应 <code>DefaultRexCallConverter("replace")</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:37</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code></td>
+    </tr>
+    <tr>
+      <td><code>CallTypedExpr</code></td>
+      <td>对应 velox <code>core::CallTypedExpr</code>，承载函数名、返回类型与输入。</td>
+      <td>JSON 字段名为 <code>type</code>、<code>inputs</code>、<code>functionName</code>，与 velox C++ SerDe 字段一一对应；基类 <code>TypedExpr extends ISerializable</code>，持有 <code>returnType</code> 与 <code>inputs</code>。</td>
+      <td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/expression/CallTypedExpr.java:27</code>、<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/expression/TypedExpr.java:27</code></td>
+    </tr>
+    <tr>
+      <td><code>initForFlink</code></td>
+      <td>FLINK preset 的进程初始化入口。</td>
+      <td>先调用 <code>initForSpark()</code>，再调用 <code>functions::flinksql::registerFunctions()</code>；SerDe 注册 <code>core::PlanNode</code>、<code>StatefulPlanNode</code>、<code>KeyedStateBackendParameters</code>、<code>ITypedExpr</code>，随后注册向量 serde 覆盖；源码注释明确 flinksql 尚不完整，Flink 仍依赖 sparksql 注册作基线。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:224</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:221</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:225</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code></td>
+    </tr>
+    <tr>
+      <td><code>RegistrationFunctions</code></td>
+      <td>以 <code>flinksql::registerFunctions(prefix)</code> 一次注册全部七个函数族。</td>
+      <td><code>registerFunctions</code> 与七个 <code>register&lt;族&gt;Functions</code> 均带 <code>prefix</code> 参数，默认空串；注释声明“进程内幂等，同名注册被替换”，实际幂等性来自注册模板的 <code>overwrite = true</code>；合计 53 个不同函数名。</td>
+      <td><code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>、<code>functions/flinksql/registration/RegistrationFunctions.h:21</code>、<code>functions/flinksql/registration/RegistrationFunctions.h:23</code>、<code>functions/Registerer.h:46</code></td>
+    </tr>
+    <tr>
+      <td><code>SimpleFunctionRegistry</code></td>
+      <td>简单函数注册表。</td>
+      <td><code>registerFunction</code> 把别名、约束与工厂写入 <code>registeredFunctions_</code>；解析入口 <code>resolveFunction(name, argTypes)</code>；进程单例 <code>simpleFunctions()</code> / <code>mutableSimpleFunctions()</code>；<code>registerSimpleFunction</code> 固定走可变单例；flinksql 所有 <code>registerFunction</code> 调用都未显式传 overwrite，全部走覆盖语义。</td>
+      <td><code>expression/SimpleFunctionRegistry.h:73</code>、<code>expression/SimpleFunctionRegistry.h:153</code>、<code>expression/SimpleFunctionRegistry.h:178</code>、<code>expression/SimpleFunctionRegistry.h:190</code>、<code>functions/Registerer.h:46</code></td>
+    </tr>
+    <tr>
+      <td><code>VectorFunctionMap</code></td>
+      <td>向量函数表，<code>VectorFunctionEntry{signatures, factory, metadata}</code> 存于其中。</td>
+      <td>全局表为 <code>vectorFunctionFactories()</code>；<code>registerStatefulVectorFunction</code> 注册按表达式参数类型创建实例的向量函数；<code>overwrite = true</code> 时同名条目被整体替换；flinksql 的 regexp_extract、replace、like 三个函数走此路径，向量函数优先于同签名的简单函数。</td>
+      <td><code>expression/VectorFunction.h:237</code>、<code>expression/VectorFunction.h:247</code>、<code>expression/VectorFunction.h:270</code>、<code>expression/VectorFunction.cpp:157</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:68</code></td>
+    </tr>
+    <tr>
+      <td><code>ExprCompiler</code></td>
+      <td>编译期按名称解析函数。</td>
+      <td><code>compileRewrittenExpression</code> 处理 <code>CallTypedExpr</code>；顺序：special form → 向量函数 <code>getVectorFunctionWithMetadata</code> → 简单函数 <code>simpleFunctions().resolveFunction</code>；简单函数路径校验计划给出的返回类型与注册表返回类型等价；类型侧 <code>functions::resolveFunction</code> 先查简单函数再查向量函数，与编译期顺序不同。</td>
+      <td><code>expression/ExprCompiler.cpp:369</code>、<code>expression/ExprCompiler.cpp:416</code>、<code>expression/ExprCompiler.cpp:421</code>、<code>expression/ExprCompiler.cpp:435</code>、<code>expression/ExprCompiler.cpp:436</code>、<code>functions/FunctionRegistry.cpp:119</code></td>
+    </tr>
+  </tbody>
+</table>
+<table class="grid">
+  <thead><tr><th>关系</th><th>类型</th><th>含义</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><code>initForFlink</code> 到 <code>RegistrationFunctions</code></td>
+      <td>依赖</td>
+      <td><code>initForFlink</code> 先调用 <code>initForSpark()</code>，再调用 <code>functions::flinksql::registerFunctions()</code>；FLINK preset 当前实现为 sparksql 基线 + flinksql 覆盖。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code></td>
+    </tr>
+    <tr>
+      <td><code>RegistrationFunctions</code> 到 <code>SimpleFunctionRegistry</code></td>
+      <td>依赖</td>
+      <td>七个函数族的注册函数经 <code>registerFunction</code> 模板把 <code>Func::udf&lt;VectorExec&gt;</code> 包装成 <code>core::UDFHolder</code> 并注册为简单函数，由 <code>SimpleFunctionRegistry::registerFunction</code> 写入 <code>registeredFunctions_</code>；flinksql 调用未显式传 overwrite，走覆盖语义。</td>
+      <td><code>functions/Registerer.h:44</code>、<code>functions/Registerer.h:46</code>、<code>expression/SimpleFunctionRegistry.h:73</code></td>
+    </tr>
+    <tr>
+      <td><code>RegistrationFunctions</code> 到 <code>VectorFunctionMap</code></td>
+      <td>依赖</td>
+      <td>regexp_extract、replace、like 三个函数经 <code>registerStatefulVectorFunction</code> 注册为向量函数，进入 <code>VectorFunctionMap</code>。</td>
+      <td><code>expression/VectorFunction.h:270</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code></td>
+    </tr>
+    <tr>
+      <td><code>StreamExecCalc</code> 到 <code>RexNodeConverter</code></td>
+      <td>依赖</td>
+      <td><code>StreamExecCalc</code> 依赖 <code>RexNodeConverter</code>：<code>translateToPlanInternal</code> 以字段名构造 <code>RexConversionContext</code>，随后由 <code>RexNodeConverter.toTypedExpr</code> 翻译每个 RexCall。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:128</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code></td>
+    </tr>
+    <tr>
+      <td><code>RexNodeConverter</code> 到 <code>RexCallConverterFactory</code></td>
+      <td>依赖</td>
+      <td>RexCall 一律经 <code>RexCallConverterFactory.getConverter</code> 选转换器。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code></td>
+    </tr>
+    <tr>
+      <td><code>RexCallConverterFactory</code> 到 <code>BaseRexCallConverter</code></td>
+      <td>依赖</td>
+      <td>工厂按 Flink 算子名查表，逐个 <code>isSuitable</code>，筛出唯一合适的转换器（如 REPLACE → <code>DefaultRexCallConverter("replace")</code>）。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:207</code></td>
+    </tr>
+    <tr>
+      <td><code>BaseRexCallConverter</code> 到 <code>CallTypedExpr</code></td>
+      <td>依赖</td>
+      <td>默认实现把参数与结果类型装配成 <code>CallTypedExpr(resultType, params, functionName)</code>；函数名即 velox 注册名，gluten 不做名称改写。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code></td>
+    </tr>
+    <tr>
+      <td><code>ExprCompiler</code> 到 <code>CallTypedExpr</code></td>
+      <td>依赖</td>
+      <td><code>compileRewrittenExpression</code> 处理 <code>CallTypedExpr</code>（velox C++ 侧为 <code>core::CallTypedExpr</code>，Java 镜像与之对应），以函数名解析函数。</td>
+      <td><code>expression/ExprCompiler.cpp:369</code>、<code>expression/ExprCompiler.cpp:416</code></td>
+    </tr>
+    <tr>
+      <td><code>ExprCompiler</code> 到 <code>VectorFunctionMap</code></td>
+      <td>依赖</td>
+      <td>解析顺序中先取向量函数 <code>getVectorFunctionWithMetadata</code>；向量函数优先于同签名的简单函数。</td>
+      <td><code>expression/ExprCompiler.cpp:421</code></td>
+    </tr>
+    <tr>
+      <td><code>ExprCompiler</code> 到 <code>SimpleFunctionRegistry</code></td>
+      <td>依赖</td>
+      <td>顺序上后于向量函数：经 <code>simpleFunctions().resolveFunction</code> 解析简单函数，并校验计划给出的返回类型与注册表返回类型等价。</td>
+      <td><code>expression/ExprCompiler.cpp:435</code>、<code>expression/ExprCompiler.cpp:436</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>上面的图和两张表是概览，下面逐个类展开说明。</p>
+
 <h3>RegistrationFunctions（velox，注册总入口）</h3>
 <p>职责：以 <code>flinksql::registerFunctions(prefix)</code> 一次注册全部七个函数族（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>）。</p>
 <ul class="points">
@@ -226,6 +358,160 @@
 </div>
 <figcaption><b>图 10-1</b> 一个 Flink 标量表达式从 Flink 计划到 velox 函数</figcaption>
 </figure>
+<figure class="diagram wide" id="fig-ch10-flow-1">
+<div class="frame">
+<!--DIAGRAM:ch10-flow-1-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="SEQUENCE" viewBox="0 0 2690 726" style="background:#FFFFFF" id="svg-ch10-flow-1" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><rect x="2269.405" y="587.586" width="351.434" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><g class="participant-lifeline" data-qualified-name="TMR" data-entity-uid="part1" id="ch10-flow-1-part1-lifeline" data-source-line="3"><g><title>TaskManagerRunner</title><rect x="85.807" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="89.307" y1="57.594" x2="89.307" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Init" data-entity-uid="part2" id="ch10-flow-1-part2-lifeline" data-source-line="4"><g><title>initForFlink</title><rect x="291.516" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="295.016" y1="57.594" x2="295.016" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="RegFn" data-entity-uid="part3" id="ch10-flow-1-part3-lifeline" data-source-line="5"><g><title>RegistrationFunctions</title><rect x="561.99" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="565.49" y1="57.594" x2="565.49" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Calc" data-entity-uid="part4" id="ch10-flow-1-part4-lifeline" data-source-line="6"><g><title>StreamExecCalc</title><rect x="719.493" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="722.993" y1="57.594" x2="722.993" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="LTC" data-entity-uid="part5" id="ch10-flow-1-part5-lifeline" data-source-line="7"><g><title>LogicalTypeConverter</title><rect x="992.281" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="995.781" y1="57.594" x2="995.781" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="RNC" data-entity-uid="part6" id="ch10-flow-1-part6-lifeline" data-source-line="8"><g><title>RexNodeConverter</title><rect x="1159.412" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="1162.912" y1="57.594" x2="1162.912" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Factory" data-entity-uid="part7" id="ch10-flow-1-part7-lifeline" data-source-line="9"><g><title>RexCallConverterFactory</title><rect x="1338.683" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="1342.183" y1="57.594" x2="1342.183" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Conv" data-entity-uid="part8" id="ch10-flow-1-part8-lifeline" data-source-line="10"><g><title>DefaultRexCallConverter</title><rect x="1536.959" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="1540.459" y1="57.594" x2="1540.459" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Op" data-entity-uid="part9" id="ch10-flow-1-part9-lifeline" data-source-line="11"><g><title>GlutenOneInputOperator</title><rect x="1734.783" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="1738.283" y1="57.594" x2="1738.283" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="JNI" data-entity-uid="part10" id="ch10-flow-1-part10-lifeline" data-source-line="12"><g><title>JniWrapper</title><rect x="1964.346" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="1967.846" y1="57.594" x2="1967.846" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Compiler" data-entity-uid="part11" id="ch10-flow-1-part11-lifeline" data-source-line="13"><g><title>ExprCompiler</title><rect x="2281.905" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="2285.405" y1="57.594" x2="2285.405" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="VFM" data-entity-uid="part12" id="ch10-flow-1-part12-lifeline" data-source-line="14"><g><title>VectorFunctionMap</title><rect x="2601.339" y="57.594" width="8" height="610.258" fill="#000" fill-opacity="0"/><line x1="2604.839" y1="57.594" x2="2604.839" y2="667.852" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant participant-head" data-qualified-name="TMR" data-entity-uid="part1" id="ch10-flow-1-part1-head" data-source-line="3"><rect x="10" y="10" width="158.614" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="17" y="29.995" fill="#000" font-size="14" textLength="144.614">TaskManagerRunner</text><text x="44.163" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="Init" data-entity-uid="part2" id="ch10-flow-1-part2-head" data-source-line="4"><rect x="249.352" y="10" width="91.328" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="256.352" y="29.995" fill="#000" font-size="14" textLength="77.328">initForFlink</text><text x="264.337" y="46.292" fill="#000" font-size="14" textLength="61.359">(velox4j)</text></g><g class="participant participant-head" data-qualified-name="RegFn" data-entity-uid="part3" id="ch10-flow-1-part3-head" data-source-line="5"><rect x="482.16" y="10" width="166.66" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="489.16" y="29.995" fill="#000" font-size="14" textLength="152.66">RegistrationFunctions</text><text x="514.105" y="46.292" fill="#000" font-size="14" textLength="102.771">(velox flinksql)</text></g><g class="participant participant-head" data-qualified-name="Calc" data-entity-uid="part4" id="ch10-flow-1-part4-head" data-source-line="6"><rect x="658.82" y="10" width="128.345" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="665.82" y="29.995" fill="#000" font-size="14" textLength="114.345">StreamExecCalc</text><text x="677.848" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="LTC" data-entity-uid="part5" id="ch10-flow-1-part5-head" data-source-line="7"><rect x="912.096" y="10" width="167.371" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="919.096" y="29.995" fill="#000" font-size="14" textLength="153.371">LogicalTypeConverter</text><text x="950.637" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="RNC" data-entity-uid="part6" id="ch10-flow-1-part6-head" data-source-line="8"><rect x="1089.467" y="10" width="146.891" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1096.467" y="29.995" fill="#000" font-size="14" textLength="132.891">RexNodeConverter</text><text x="1117.768" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="Factory" data-entity-uid="part7" id="ch10-flow-1-part7-head" data-source-line="9"><rect x="1247.728" y="10" width="188.911" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1254.728" y="29.995" fill="#000" font-size="14" textLength="174.911">RexCallConverterFactory</text><text x="1297.039" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="Conv" data-entity-uid="part8" id="ch10-flow-1-part8-head" data-source-line="10"><rect x="1446.639" y="10" width="187.64" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1453.639" y="29.995" fill="#000" font-size="14" textLength="173.64">DefaultRexCallConverter</text><text x="1495.314" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="Op" data-entity-uid="part9" id="ch10-flow-1-part9-head" data-source-line="11"><rect x="1644.279" y="10" width="188.009" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1651.279" y="29.995" fill="#000" font-size="14" textLength="174.009">GlutenOneInputOperator</text><text x="1693.138" y="46.292" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-head" data-qualified-name="JNI" data-entity-uid="part10" id="ch10-flow-1-part10-head" data-source-line="12"><rect x="1922.241" y="10" width="91.212" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1929.241" y="29.995" fill="#000" font-size="14" textLength="77.212">JniWrapper</text><text x="1937.167" y="46.292" fill="#000" font-size="14" textLength="61.359">(velox4j)</text></g><g class="participant participant-head" data-qualified-name="Compiler" data-entity-uid="part11" id="ch10-flow-1-part11-head" data-source-line="13"><rect x="2231.012" y="10" width="108.787" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="2238.012" y="29.995" fill="#000" font-size="14" textLength="94.787">ExprCompiler</text><text x="2261.124" y="46.292" fill="#000" font-size="14" textLength="48.563">(velox)</text></g><g class="participant participant-head" data-qualified-name="VFM" data-entity-uid="part12" id="ch10-flow-1-part12-head" data-source-line="14"><rect x="2530.061" y="10" width="149.557" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="2537.061" y="29.995" fill="#000" font-size="14" textLength="135.557">VectorFunctionMap</text><text x="2580.558" y="46.292" fill="#000" font-size="14" textLength="48.563">(velox)</text></g><g class="participant participant-tail" data-qualified-name="TMR" data-entity-uid="part1" id="ch10-flow-1-part1-tail" data-source-line="3"><rect x="10" y="667.852" width="158.614" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="17" y="687.847" fill="#000" font-size="14" textLength="144.614">TaskManagerRunner</text><text x="44.163" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="Init" data-entity-uid="part2" id="ch10-flow-1-part2-tail" data-source-line="4"><rect x="249.352" y="667.852" width="91.328" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="256.352" y="687.847" fill="#000" font-size="14" textLength="77.328">initForFlink</text><text x="264.337" y="704.144" fill="#000" font-size="14" textLength="61.359">(velox4j)</text></g><g class="participant participant-tail" data-qualified-name="RegFn" data-entity-uid="part3" id="ch10-flow-1-part3-tail" data-source-line="5"><rect x="482.16" y="667.852" width="166.66" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="489.16" y="687.847" fill="#000" font-size="14" textLength="152.66">RegistrationFunctions</text><text x="514.105" y="704.144" fill="#000" font-size="14" textLength="102.771">(velox flinksql)</text></g><g class="participant participant-tail" data-qualified-name="Calc" data-entity-uid="part4" id="ch10-flow-1-part4-tail" data-source-line="6"><rect x="658.82" y="667.852" width="128.345" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="665.82" y="687.847" fill="#000" font-size="14" textLength="114.345">StreamExecCalc</text><text x="677.848" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="LTC" data-entity-uid="part5" id="ch10-flow-1-part5-tail" data-source-line="7"><rect x="912.096" y="667.852" width="167.371" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="919.096" y="687.847" fill="#000" font-size="14" textLength="153.371">LogicalTypeConverter</text><text x="950.637" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="RNC" data-entity-uid="part6" id="ch10-flow-1-part6-tail" data-source-line="8"><rect x="1089.467" y="667.852" width="146.891" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1096.467" y="687.847" fill="#000" font-size="14" textLength="132.891">RexNodeConverter</text><text x="1117.768" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="Factory" data-entity-uid="part7" id="ch10-flow-1-part7-tail" data-source-line="9"><rect x="1247.728" y="667.852" width="188.911" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1254.728" y="687.847" fill="#000" font-size="14" textLength="174.911">RexCallConverterFactory</text><text x="1297.039" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="Conv" data-entity-uid="part8" id="ch10-flow-1-part8-tail" data-source-line="10"><rect x="1446.639" y="667.852" width="187.64" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1453.639" y="687.847" fill="#000" font-size="14" textLength="173.64">DefaultRexCallConverter</text><text x="1495.314" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="Op" data-entity-uid="part9" id="ch10-flow-1-part9-tail" data-source-line="11"><rect x="1644.279" y="667.852" width="188.009" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1651.279" y="687.847" fill="#000" font-size="14" textLength="174.009">GlutenOneInputOperator</text><text x="1693.138" y="704.144" fill="#000" font-size="14" textLength="90.289">(gluten-flink)</text></g><g class="participant participant-tail" data-qualified-name="JNI" data-entity-uid="part10" id="ch10-flow-1-part10-tail" data-source-line="12"><rect x="1922.241" y="667.852" width="91.212" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1929.241" y="687.847" fill="#000" font-size="14" textLength="77.212">JniWrapper</text><text x="1937.167" y="704.144" fill="#000" font-size="14" textLength="61.359">(velox4j)</text></g><g class="participant participant-tail" data-qualified-name="Compiler" data-entity-uid="part11" id="ch10-flow-1-part11-tail" data-source-line="13"><rect x="2231.012" y="667.852" width="108.787" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="2238.012" y="687.847" fill="#000" font-size="14" textLength="94.787">ExprCompiler</text><text x="2261.124" y="704.144" fill="#000" font-size="14" textLength="48.563">(velox)</text></g><g class="participant participant-tail" data-qualified-name="VFM" data-entity-uid="part12" id="ch10-flow-1-part12-tail" data-source-line="14"><rect x="2530.061" y="667.852" width="149.557" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="2537.061" y="687.847" fill="#000" font-size="14" textLength="135.557">VectorFunctionMap</text><text x="2580.558" y="704.144" fill="#000" font-size="14" textLength="48.563">(velox)</text></g><rect x="10" y="86.16" width="2669.617" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="86.16" x2="2679.617" y2="86.16" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="89.16" x2="2679.617" y2="89.16" style="stroke:#000;stroke-width:1;"/><rect x="1309.546" y="75.594" width="70.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="1315.546" y="91.661" fill="#000" font-size="13" textLength="52" font-weight="700">进程启动</text><g class="message" data-entity-1="part1" data-entity-2="part2" id="ch10-flow-1-msg1" data-source-line="17"><polygon points="283.016,125.859,293.016,129.859,283.016,133.859,287.016,129.859" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="89.307" y1="129.859" x2="289.016" y2="129.859" style="stroke:#181818;stroke-width:1;"/><text x="96.307" y="124.793" fill="#000" font-size="13" font-weight="700">1</text><text x="109.353" y="124.793" fill="#000" font-size="13" textLength="168.664">preset 设为 FLINK 并初始化</text></g><g class="message" data-entity-1="part2" data-entity-2="part3" id="ch10-flow-1-msg2" data-source-line="18"><polygon points="553.49,154.992,563.49,158.992,553.49,162.992,557.49,158.992" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="295.016" y1="158.992" x2="559.49" y2="158.992" style="stroke:#181818;stroke-width:1;"/><text x="302.016" y="153.926" fill="#000" font-size="13" font-weight="700">2</text><text x="315.062" y="153.926" fill="#000" font-size="13" textLength="233.429">initForSpark() 后 registerFunctions()</text></g><rect x="10" y="187.559" width="2669.617" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="187.559" x2="2679.617" y2="187.559" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="190.559" x2="2679.617" y2="190.559" style="stroke:#000;stroke-width:1;"/><rect x="1316.046" y="176.992" width="57.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="1322.046" y="193.059" fill="#000" font-size="13" textLength="39" font-weight="700">规划期</text><g class="message" data-entity-1="part4" data-entity-2="part4" id="ch10-flow-1-msg3" data-source-line="20"><line x1="722.993" y1="231.258" x2="764.993" y2="231.258" style="stroke:#181818;stroke-width:1;"/><line x1="764.993" y1="231.258" x2="764.993" y2="244.258" style="stroke:#181818;stroke-width:1;"/><line x1="723.993" y1="244.258" x2="764.993" y2="244.258" style="stroke:#181818;stroke-width:1;"/><polygon points="733.993,240.258,723.993,244.258,733.993,248.258,729.993,244.258" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="729.993" y="226.192" fill="#000" font-size="13" font-weight="700">3</text><text x="743.038" y="226.192" fill="#000" font-size="13" textLength="245.743">translateToPlanInternal 读取 RowType</text></g><g class="message" data-entity-1="part4" data-entity-2="part5" id="ch10-flow-1-msg4" data-source-line="21"><polygon points="983.781,269.391,993.781,273.391,983.781,277.391,987.781,273.391" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="722.993" y1="273.391" x2="989.781" y2="273.391" style="stroke:#181818;stroke-width:1;"/><text x="729.993" y="268.325" fill="#000" font-size="13" font-weight="700">4</text><text x="743.038" y="268.325" fill="#000" font-size="13" textLength="154.838">toVLType 镜像 RowType</text></g><g class="message" data-entity-1="part4" data-entity-2="part6" id="ch10-flow-1-msg5" data-source-line="22"><polygon points="1150.912,298.523,1160.912,302.523,1150.912,306.523,1154.912,302.523" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="722.993" y1="302.523" x2="1156.912" y2="302.523" style="stroke:#181818;stroke-width:1;"/><text x="729.993" y="297.458" fill="#000" font-size="13" font-weight="700">5</text><text x="743.038" y="297.458" fill="#000" font-size="13" textLength="191.947">toTypedExpr 翻译每个 RexCall</text></g><g class="message" data-entity-1="part6" data-entity-2="part7" id="ch10-flow-1-msg6" data-source-line="23"><polygon points="1330.183,327.656,1340.183,331.656,1330.183,335.656,1334.183,331.656" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="1162.912" y1="331.656" x2="1336.183" y2="331.656" style="stroke:#181818;stroke-width:1;"/><text x="1169.912" y="326.59" fill="#000" font-size="13" font-weight="700">6</text><text x="1182.958" y="326.59" fill="#000" font-size="13" textLength="142.226">getConverter 选转换器</text></g><g class="message" data-entity-1="part7" data-entity-2="part8" id="ch10-flow-1-msg7" data-source-line="24"><polygon points="1528.459,356.789,1538.459,360.789,1528.459,364.789,1532.459,360.789" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="1342.183" y1="360.789" x2="1534.459" y2="360.789" style="stroke:#181818;stroke-width:1;"/><text x="1349.183" y="355.723" fill="#000" font-size="13" font-weight="700">7</text><text x="1362.229" y="355.723" fill="#000" font-size="13" textLength="130">筛出唯一合适的转换器</text></g><g class="message" data-entity-1="part8" data-entity-2="part4" id="ch10-flow-1-msg8" data-source-line="25"><polygon points="733.993,385.922,723.993,389.922,733.993,393.922,729.993,389.922" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="727.993" y1="389.922" x2="1539.459" y2="389.922" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="739.993" y="384.856" fill="#000" font-size="13" font-weight="700">8</text><text x="753.038" y="384.856" fill="#000" font-size="13" textLength="250.11">CallTypedExpr(type, inputs, "replace")</text></g><g class="message" data-entity-1="part4" data-entity-2="part9" id="ch10-flow-1-msg9" data-source-line="26"><polygon points="1726.283,415.055,1736.283,419.055,1726.283,423.055,1730.283,419.055" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="722.993" y1="419.055" x2="1732.283" y2="419.055" style="stroke:#181818;stroke-width:1;"/><text x="729.993" y="413.989" fill="#000" font-size="13" font-weight="700">9</text><text x="743.038" y="413.989" fill="#000" font-size="13" textLength="185.688">包进 StatefulPlanNode 后交付</text></g><rect x="10" y="447.621" width="2669.617" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="447.621" x2="2679.617" y2="447.621" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="450.621" x2="2679.617" y2="450.621" style="stroke:#000;stroke-width:1;"/><rect x="1316.046" y="437.055" width="57.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="1322.046" y="453.122" fill="#000" font-size="13" textLength="39" font-weight="700">运行期</text><g class="message" data-entity-1="part9" data-entity-2="part10" id="ch10-flow-1-msg10" data-source-line="28"><polygon points="1955.846,487.32,1965.846,491.32,1955.846,495.32,1959.846,491.32" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="1738.283" y1="491.32" x2="1961.846" y2="491.32" style="stroke:#181818;stroke-width:1;"/><text x="1745.283" y="486.254" fill="#000" font-size="13" textLength="18.091" font-weight="700">10</text><text x="1767.374" y="486.254" fill="#000" font-size="13" textLength="183.473">组装 Query，经 JNI 提交 JSON</text></g><g class="message" data-entity-1="part10" data-entity-2="part10" id="ch10-flow-1-msg11" data-source-line="29"><line x1="1967.846" y1="520.453" x2="2009.846" y2="520.453" style="stroke:#181818;stroke-width:1;"/><line x1="2009.846" y1="520.453" x2="2009.846" y2="533.453" style="stroke:#181818;stroke-width:1;"/><line x1="1968.846" y1="533.453" x2="2009.846" y2="533.453" style="stroke:#181818;stroke-width:1;"/><polygon points="1978.846,529.453,1968.846,533.453,1978.846,537.453,1974.846,533.453" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="1974.846" y="515.387" fill="#000" font-size="13" textLength="18.091" font-weight="700">11</text><text x="1996.937" y="515.387" fill="#000" font-size="13" textLength="281.468">deserialize&lt;Query> 还原 core::PlanNode 树</text></g><g class="message" data-entity-1="part11" data-entity-2="part11" id="ch10-flow-1-msg12" data-source-line="30"><line x1="2285.405" y1="562.586" x2="2327.405" y2="562.586" style="stroke:#181818;stroke-width:1;"/><line x1="2327.405" y1="562.586" x2="2327.405" y2="575.586" style="stroke:#181818;stroke-width:1;"/><line x1="2286.405" y1="575.586" x2="2327.405" y2="575.586" style="stroke:#181818;stroke-width:1;"/><polygon points="2296.405,571.586,2286.405,575.586,2296.405,579.586,2292.405,575.586" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="2292.405" y="557.52" fill="#000" font-size="13" textLength="18.091" font-weight="700">12</text><text x="2314.496" y="557.52" fill="#000" font-size="13" textLength="279.164">依次查 special form、向量函数表、简单函数表</text></g><path d="M2269.405,587.586 L2338.856,587.586 L2338.856,594.719 L2328.856,604.719 L2269.405,604.719 L2269.405,587.586" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="2269.405" y="587.586" width="351.434" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="2284.405" y="600.653" fill="#000" font-size="13" textLength="24.451" font-weight="700">opt</text><text x="2353.856" y="599.796" fill="#000" font-size="11" textLength="54.054" font-weight="700">[向量函数]</text><g class="message" data-entity-1="part11" data-entity-2="part12" id="ch10-flow-1-msg13" data-source-line="32"><polygon points="2592.839,631.852,2602.839,635.852,2592.839,639.852,2596.839,635.852" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="2285.405" y1="635.852" x2="2598.839" y2="635.852" style="stroke:#181818;stroke-width:1;"/><text x="2292.405" y="630.786" fill="#000" font-size="13" textLength="18.091" font-weight="700">13</text><text x="2314.496" y="630.786" fill="#000" font-size="13" textLength="273.343">regexp_extract/replace/like 命中向量函数表</text></g></g></svg>
+<a class="zoom" href="diagrams/ch10-flow-1.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch10-flow-1-->
+</div>
+<figcaption><b>图 10-3</b> 一个 Flink 标量表达式从 Flink 计划到 velox 函数（时序图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>步骤</th><th>动作</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td><code>TaskManagerRunner</code> → <code>initForFlink</code>：preset 设为 FLINK 并初始化</td>
+      <td>Flink TaskManager 启动时把 preset 设为 FLINK 并初始化 velox4j。</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/flink/runtime/taskexecutor/TaskManagerRunner.java:511</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td><code>initForFlink</code> → <code>RegistrationFunctions</code>：<code>initForSpark()</code> 后 <code>registerFunctions()</code></td>
+      <td>进程启动时 FLINK preset 先注册 sparksql 基线，再以 flinksql 同名覆盖，故运行期解析到的是 flinksql 实现。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td><code>StreamExecCalc</code>：<code>translateToPlanInternal</code> 读取 RowType</td>
+      <td>Flink 优化后的 Calc 节点被替换为 <code>StreamExecCalc</code>，其 <code>translateToPlanInternal</code> 读取输入/输出 <code>RowType</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td><code>StreamExecCalc</code> → <code>LogicalTypeConverter</code>：<code>toVLType</code> 镜像 RowType</td>
+      <td><code>LogicalTypeConverter.toVLType</code> 把 Flink RowType 镜像为 velox4j RowType，并以字段名构造 <code>RexConversionContext</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:128</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td><code>StreamExecCalc</code> → <code>RexNodeConverter</code>：<code>toTypedExpr</code> 翻译每个 RexCall</td>
+      <td><code>StreamExecCalc</code> 依赖 <code>RexNodeConverter</code>，由 <code>RexNodeConverter.toTypedExpr</code> 翻译 Calc 内的每个 RexCall。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td><code>RexNodeConverter</code> → <code>RexCallConverterFactory</code>：<code>getConverter</code> 选转换器</td>
+      <td><code>RexNodeConverter.toTypedExpr</code> 对每个 RexCall 调用 <code>RexCallConverterFactory.getConverter</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td><code>RexCallConverterFactory</code> → <code>DefaultRexCallConverter</code>：筛出唯一合适的转换器</td>
+      <td>工厂按 Flink 算子名查表，筛出唯一合适的转换器（如 REPLACE → <code>DefaultRexCallConverter("replace")</code>）。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td><code>DefaultRexCallConverter</code> → <code>StreamExecCalc</code>：返回 <code>CallTypedExpr(type, inputs, "replace")</code></td>
+      <td>转换器递归翻译参数并产出 <code>CallTypedExpr(type, inputs, "replace")</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td><code>StreamExecCalc</code> → <code>GlutenOneInputOperator</code>：包进 <code>StatefulPlanNode</code> 后交付</td>
+      <td>表达式装入 <code>ProjectNode</code> / <code>FilterNode</code>，再包进 <code>StatefulPlanNode</code> 并交给 <code>GlutenOneInputOperator</code>。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:149</code></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td><code>GlutenOneInputOperator</code> → <code>JniWrapper</code>：组装 Query，经 JNI 提交 JSON</td>
+      <td>运行时 <code>open()</code> 后组装 <code>Query</code>，并经 JNI <code>createQueryExecutor</code> 提交 JSON。</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:147</code></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td><code>JniWrapper</code>：<code>deserialize&lt;Query&gt;</code> 还原 <code>core::PlanNode</code> 树</td>
+      <td>C++ 侧 <code>ISerializable::deserialize&lt;Query&gt;</code> 还原出 velox <code>core::PlanNode</code> 树，其中函数调用已是 <code>core::CallTypedExpr</code>。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td><code>ExprCompiler</code>：依次查 special form、向量函数表、简单函数表</td>
+      <td>velox 算子构造表达式集时，<code>ExprCompiler</code> 以函数名依次查 special form、向量函数表、简单函数表。</td>
+      <td><code>expression/ExprCompiler.cpp:421</code>、<code>expression/ExprCompiler.cpp:435</code></td>
+    </tr>
+    <tr>
+      <td>13</td>
+      <td><code>ExprCompiler</code> → <code>VectorFunctionMap</code>：regexp_extract/replace/like 命中向量函数表</td>
+      <td>对 regexp_extract / replace / like，flinksql 以向量函数注册，命中向量函数表并优先于简单函数。</td>
+      <td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code></td>
+    </tr>
+  </tbody>
+</table>
+<figure class="diagram" id="fig-ch10-flow-2">
+<div class="frame">
+<!--DIAGRAM:ch10-flow-2-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="ACTIVITY" viewBox="0 0 572 773" style="background:#FFFFFF" id="svg-ch10-flow-2" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><ellipse cx="197.818" cy="25" rx="10" ry="10" fill="#222" style="stroke:#222;stroke-width:1;"/><rect x="16" y="55" width="363.636" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="26" y="76.139" fill="#000" font-size="12" textLength="343.636">velox 算子构造表达式集，ExprCompiler 处理 CallTypedExpr</text><rect x="112.973" y="108.969" width="169.69" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="122.973" y="130.107" fill="#000" font-size="12" textLength="149.69">按函数名先查 special form</text><rect x="129.066" y="211.34" width="137.504" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="139.066" y="232.479" fill="#000" font-size="12" textLength="117.504">按 special form 解析</text><ellipse cx="197.818" cy="284.824" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="197.818" cy="284.824" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><polygon points="148.291,162.938,247.345,162.938,259.345,174.938,247.345,186.938,148.291,186.938,136.291,174.938,148.291,162.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="201.818" y="197.148" fill="#000" font-size="11">是</text><text x="148.291" y="178.746" fill="#000" font-size="11" textLength="99.054">命中 special form?</text><text x="259.345" y="172.343" fill="#000" font-size="11">否</text><rect x="52.457" y="337.824" width="290.721" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="62.457" y="358.963" fill="#000" font-size="12" textLength="270.721">查向量函数表 getVectorFunctionWithMetadata</text><path d="M311.819,440.195 L311.819,456.328 L291.819,460.328 L311.819,464.328 L311.819,480.461 A0,0 0 0 0 311.819,480.461 L527.558,480.461 A0,0 0 0 0 527.558,480.461 L527.558,450.195 L517.558,440.195 L311.819,440.195 A0,0 0 0 0 311.819,440.195" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><path d="M517.558,440.195 L517.558,450.195 L527.558,450.195 L517.558,440.195" style="stroke:#181818;stroke-width:0.5;" fill="#FEFFDD"/><text x="317.819" y="457.262" fill="#000" font-size="13" textLength="194.74">regexp_extract / replace / like</text><text x="317.819" y="472.395" fill="#000" font-size="13" textLength="91">以向量函数注册</text><rect x="103.817" y="443.344" width="188.001" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="113.817" y="464.482" fill="#000" font-size="12" textLength="168.001">采用向量函数，优先于简单函数</text><ellipse cx="197.818" cy="516.828" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="197.818" cy="516.828" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><polygon points="156.399,391.793,239.237,391.793,251.237,403.793,239.237,415.793,156.399,415.793,144.399,403.793,156.399,391.793" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="201.818" y="426.003" fill="#000" font-size="11">是</text><text x="156.399" y="407.601" fill="#000" font-size="11" textLength="82.838">命中向量函数表?</text><text x="251.237" y="401.199" fill="#000" font-size="11">否</text><rect x="102.197" y="569.828" width="191.241" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="112.197" y="590.967" fill="#000" font-size="12" textLength="171.241">查简单函数表 resolveFunction</text><rect x="103.817" y="623.797" width="188.001" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="113.817" y="644.936" fill="#000" font-size="12" textLength="168.001">校验计划返回类型与注册表等价</text><rect x="132.678" y="677.766" width="130.28" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="142.678" y="698.904" fill="#000" font-size="12" textLength="110.28">解析到 flinksql 实现</text><ellipse cx="197.818" cy="742.734" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="197.818" cy="742.734" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><line x1="197.818" y1="35" x2="197.818" y2="55" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,45,197.818,55,201.818,45,197.818,49" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="88.969" x2="197.818" y2="108.969" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,98.969,197.818,108.969,201.818,98.969,197.818,102.969" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="245.309" x2="197.818" y2="273.824" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,263.824,197.818,273.824,201.818,263.824,197.818,267.824" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="186.938" x2="197.818" y2="211.34" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,201.34,197.818,211.34,201.818,201.34,197.818,205.34" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="259.345" y1="174.938" x2="276.57" y2="174.938" style="stroke:#181818;stroke-width:1;"/><polygon points="272.57,243.824,276.57,253.824,280.57,243.824,276.57,247.824" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="276.57" y1="174.938" x2="276.57" y2="317.824" style="stroke:#181818;stroke-width:1;"/><line x1="276.57" y1="317.824" x2="197.818" y2="317.824" style="stroke:#181818;stroke-width:1;"/><line x1="197.818" y1="317.824" x2="197.818" y2="337.824" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,327.824,197.818,337.824,201.818,327.824,197.818,331.824" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="142.938" x2="197.818" y2="162.938" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,152.938,197.818,162.938,201.818,152.938,197.818,156.938" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="477.313" x2="197.818" y2="505.828" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,495.828,197.818,505.828,201.818,495.828,197.818,499.828" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="415.793" x2="197.818" y2="443.344" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,433.344,197.818,443.344,201.818,433.344,197.818,437.344" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="251.237" y1="403.793" x2="537.558" y2="403.793" style="stroke:#181818;stroke-width:1;"/><polygon points="533.558,475.828,537.558,485.828,541.558,475.828,537.558,479.828" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="537.558" y1="403.793" x2="537.558" y2="549.828" style="stroke:#181818;stroke-width:1;"/><line x1="537.558" y1="549.828" x2="197.818" y2="549.828" style="stroke:#181818;stroke-width:1;"/><line x1="197.818" y1="549.828" x2="197.818" y2="569.828" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,559.828,197.818,569.828,201.818,559.828,197.818,563.828" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="371.793" x2="197.818" y2="391.793" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,381.793,197.818,391.793,201.818,381.793,197.818,385.793" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="603.797" x2="197.818" y2="623.797" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,613.797,197.818,623.797,201.818,613.797,197.818,617.797" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="657.766" x2="197.818" y2="677.766" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,667.766,197.818,677.766,201.818,667.766,197.818,671.766" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="197.818" y1="711.734" x2="197.818" y2="731.734" style="stroke:#181818;stroke-width:1;"/><polygon points="193.818,721.734,197.818,731.734,201.818,721.734,197.818,725.734" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/></g></svg>
+<a class="zoom" href="diagrams/ch10-flow-2.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:ch10-flow-2-->
+</div>
+<figcaption><b>图 10-4</b> 运行期按函数名解析 velox 函数（活动图）</figcaption>
+</figure>
+<table class="grid">
+  <thead><tr><th>步骤</th><th>动作</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>velox 算子构造表达式集，<code>ExprCompiler</code> 处理 <code>CallTypedExpr</code></td>
+      <td>位置在 <code>compileRewrittenExpression</code>；C++ 侧反序列化出的函数调用已是 <code>core::CallTypedExpr</code>。</td>
+      <td><code>expression/ExprCompiler.cpp:369</code>、<code>expression/ExprCompiler.cpp:416</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>按函数名先查 special form</td>
+      <td>解析顺序的第一位：special form → 向量函数 → 简单函数。</td>
+      <td><code>expression/ExprCompiler.cpp:421</code>、<code>expression/ExprCompiler.cpp:435</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>按 special form 解析</td>
+      <td>命中 special form 时走此分支；special form 在解析顺序中排在向量函数表、简单函数表之前。</td>
+      <td><code>expression/ExprCompiler.cpp:421</code>、<code>expression/ExprCompiler.cpp:435</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>查向量函数表 <code>getVectorFunctionWithMetadata</code></td>
+      <td>未命中 special form 时进行；全局表为 <code>vectorFunctionFactories()</code>。</td>
+      <td><code>expression/ExprCompiler.cpp:421</code>、<code>expression/VectorFunction.h:247</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>采用向量函数，优先于简单函数</td>
+      <td>regexp_extract / replace / like 以向量函数注册，命中向量函数表；向量函数优先于同签名的简单函数。</td>
+      <td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:68</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>查简单函数表 <code>resolveFunction</code></td>
+      <td>向量函数表未命中时，经 <code>simpleFunctions().resolveFunction</code> 解析简单函数。</td>
+      <td><code>expression/ExprCompiler.cpp:435</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>校验计划返回类型与注册表等价</td>
+      <td>简单函数路径校验计划给出的返回类型与注册表返回类型等价。</td>
+      <td><code>expression/ExprCompiler.cpp:436</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>解析到 flinksql 实现</td>
+      <td>进程启动时 FLINK preset 先注册 sparksql 基线，再以 flinksql 同名覆盖，故解析到的是 flinksql 实现。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code></td>
+    </tr>
+  </tbody>
+</table>
 <ol class="steps">
   <li>Flink 优化后的 Calc 节点被替换为 <code>StreamExecCalc</code>，其 <code>translateToPlanInternal</code> 读取输入/输出 <code>RowType</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code>）。</li>
   <li><code>LogicalTypeConverter.toVLType</code> 把 Flink RowType 镜像为 velox4j RowType，并以字段名构造 <code>RexConversionContext</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:128</code>）。</li>
@@ -259,71 +545,288 @@
 <p>说明：gluten-flink 未定义 Flink <code>ConfigOption</code> 形式的 GFV 专用开关（在 planner/runtime/loader 的 main 源码中 grep <code>ConfigOptions.key</code> 无结果）。</p>
 
 <h2 id="s7">10.7 与相邻章节的接口</h2>
-<ul class="points">
-  <li><strong>2 类型系统</strong>：gluten <code>LogicalTypeConverter</code> 输出 velox4j Type；velox4j Java Type 镜像 velox Type（方向：本章 → 2）。</li>
-  <li><strong>4 Plan 表示与接入</strong>：velox4j <code>PlanNode</code> 镜像与 SerDe；GFV 新增 <code>experimental/stateful</code> 计划节点（方向：本章 → 4）。</li>
-  <li><strong>5 表达式编译与求值</strong>：gluten 产出 <code>CallTypedExpr</code>；velox <code>ExprCompiler</code> 按名称解析（方向：本章 → 5）。</li>
-  <li><strong>6 函数库与注册机制</strong>：flinksql 命名空间复用 <code>registerFunction</code> / <code>registerStatefulVectorFunction</code>（方向：6 → 本章）。</li>
-  <li><strong>7 执行引擎</strong>：GFV 以 <code>StatefulTask</code> / <code>StatefulQueryExecutor</code> 驱动 velox 计划（方向：本章 → 7）。</li>
-  <li><strong>8 内存管理与溢写</strong>：velox4j <code>MemoryManager</code> 与 JNI 内存池接线（方向：8 → 本章）。</li>
-  <li><strong>9 连接器与序列化</strong>：GFV 新增 kafka/pulsar/print/from_elements/nexmark 连接器；向量 serde 覆盖（方向：9 → 本章）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>方向</th><th>相邻章节</th><th>接口内容</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>本章 → 2</td>
+      <td>2 类型系统</td>
+      <td>gluten <code>LogicalTypeConverter</code> 输出 velox4j Type；velox4j Java Type 镜像 velox Type</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:133</code></td>
+    </tr>
+    <tr>
+      <td>本章 → 4</td>
+      <td>4 Plan 表示与接入</td>
+      <td>velox4j <code>PlanNode</code> 镜像与 SerDe；GFV 新增 <code>experimental/stateful</code> 计划节点</td>
+      <td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/plan/PlanNode.java:41</code>、<code>experimental/stateful/StatefulPlanNode.h:23</code></td>
+    </tr>
+    <tr>
+      <td>本章 → 5</td>
+      <td>5 表达式编译与求值</td>
+      <td>gluten 产出 <code>CallTypedExpr</code>；velox <code>ExprCompiler</code> 按名称解析</td>
+      <td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/expression/CallTypedExpr.java:27</code>、<code>expression/ExprCompiler.cpp:416</code></td>
+    </tr>
+    <tr>
+      <td>6 → 本章</td>
+      <td>6 函数库与注册机制</td>
+      <td>flinksql 命名空间复用 <code>registerFunction</code> / <code>registerStatefulVectorFunction</code></td>
+      <td><code>functions/Registerer.h:44</code>、<code>expression/VectorFunction.h:270</code></td>
+    </tr>
+    <tr>
+      <td>本章 → 7</td>
+      <td>7 执行引擎</td>
+      <td>GFV 以 <code>StatefulTask</code> / <code>StatefulQueryExecutor</code> 驱动 velox 计划</td>
+      <td><code>experimental/stateful/StatefulTask.h:33</code>、<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:61</code></td>
+    </tr>
+    <tr>
+      <td>8 → 本章</td>
+      <td>8 内存管理与溢写</td>
+      <td>velox4j <code>MemoryManager</code> 与 JNI 内存池接线</td>
+      <td>10.8 节“增项边界清单（velox4j）”把 <code>MemoryManager</code> 列为被修改的上游文件</td>
+    </tr>
+    <tr>
+      <td>9 → 本章</td>
+      <td>9 连接器与序列化</td>
+      <td>GFV 新增 kafka/pulsar/print/from_elements/nexmark 连接器；向量 serde 覆盖</td>
+      <td><code>connectors/CMakeLists.txt:19</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:221</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s8">10.8 GFV 关注点</h2>
 <h3>增项边界清单（velox）</h3>
-<ul class="points">
-  <li>统计口径：GFV 作者的非合并提交 356 个，新增文件 326 个，被修改的既有文件 126 个（<code>git log --author=&lt;GFV 作者集&gt; --diff-filter=A</code> 与 <code>comm</code> 求差）。</li>
-  <li>标记统计：<code>[FLINK]</code> 标记提交 38 条（含合并，<code>git log --grep='\[FLINK\]'</code>）；大小写不敏感 <code>flink</code> 66 条；触及 <code>functions/flinksql</code> 目录的提交 25 条。</li>
-  <li>类别 A：functions/flinksql 命名空间——全新增目录，42 个新文件，另修改 4 个已在该目录内的文件；锚点见 10.4。</li>
-  <li>类别 B：experimental/stateful 流式状态执行——全新增目录，163 个新文件；库目标 <code>velox_stateful_exec</code>（<code>experimental/stateful/CMakeLists.txt:22</code>），由 <code>CMakeLists.txt:31</code> 引入。</li>
-  <li>类别 C：流式连接器——kafka（<code>a04c8f364</code>）、pulsar（<code>aee30c0aa</code>）、print 与 from_elements（<code>53ba23459</code>）、nexmark（<code>6b195a17a</code>）均为新增；接线见 <code>connectors/CMakeLists.txt:32</code>。</li>
-  <li>类别 D：对上游既有执行引擎文件的修改——<code>exec/Operator.h</code>、<code>exec/Task.h</code>（<code>5e7546f91</code> 把 Task 析构改为虚）、<code>exec/Driver.cpp</code>（<code>10c7b5373</code>）、<code>exec/TableScan.h</code>、<code>exec/TableWriter.h</code>、<code>exec/StreamingAggregation.cpp</code>、<code>core/PlanNode.h</code>（<code>c21cf961f</code>）。</li>
-  <li>类别 E：对上游函数库既有文件的修改——<code>functions/sparksql/registration/RegisterDatetime.cpp:98</code> 追加 <code>current_timestamp</code>（<code>5849c0e26</code>）；另有 sparksql 17 个、prestosql 3 个测试相关文件被改动，其中 <code>e4fbbfa26</code> 仅禁用失败用例。</li>
-  <li>类别 F：文件格式与杂项——dwrf 5 个、parquet 4 个、<code>type/Variant.cpp</code>、<code>vector/BaseVector.cpp</code>、<code>vector/FlatVector-inl.h</code>、<code>external/tzdb</code> 各有改动；CMake 依赖模块新增 cppkafka、pulsarclient。</li>
-  <li>类别 G：早期 GFV UDF 命名空间——<code>experimental/stateful/udf/Register.cpp:25</code> 注册 <code>count_char</code>、<code>extract</code>、<code>split_index</code>（<code>fa1452510</code>）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>关注点</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>统计口径</td>
+      <td>GFV 作者的非合并提交 356 个，新增文件 326 个，被修改的既有文件 126 个。</td>
+      <td><code>git log --author=&lt;GFV 作者集&gt; --diff-filter=A</code> 与 <code>comm</code> 求差</td>
+    </tr>
+    <tr>
+      <td>[FLINK] 标记提交</td>
+      <td><code>[FLINK]</code> 标记提交 38 条（含合并）；大小写不敏感 <code>flink</code> 66 条；触及 <code>functions/flinksql</code> 目录的提交 25 条。</td>
+      <td><code>git log --grep='\[FLINK\]'</code></td>
+    </tr>
+    <tr>
+      <td>类别 A：functions/flinksql 命名空间</td>
+      <td>全新增目录，42 个新文件，另修改 4 个已在该目录内的文件；锚点见 10.4。</td>
+      <td>锚点见 10.4 节</td>
+    </tr>
+    <tr>
+      <td>类别 B：experimental/stateful 流式状态执行</td>
+      <td>全新增目录，163 个新文件；库目标 <code>velox_stateful_exec</code>，由 <code>CMakeLists.txt:31</code> 引入。</td>
+      <td><code>experimental/stateful/CMakeLists.txt:22</code>、<code>CMakeLists.txt:31</code></td>
+    </tr>
+    <tr>
+      <td>类别 C：流式连接器</td>
+      <td>kafka（a04c8f364）、pulsar（aee30c0aa）、print 与 from_elements（53ba23459）、nexmark（6b195a17a）均为新增；接线见 <code>connectors/CMakeLists.txt:32</code>。</td>
+      <td><code>connectors/CMakeLists.txt:32</code></td>
+    </tr>
+    <tr>
+      <td>类别 D：对上游既有执行引擎文件的修改</td>
+      <td><code>exec/Operator.h</code>、<code>exec/Task.h</code>（5e7546f91 把 Task 析构改为虚）、<code>exec/Driver.cpp</code>（10c7b5373）、<code>exec/TableScan.h</code>、<code>exec/TableWriter.h</code>、<code>exec/StreamingAggregation.cpp</code>、<code>core/PlanNode.h</code>（c21cf961f）。</td>
+      <td><code>5e7546f91</code>、<code>10c7b5373</code>、<code>c21cf961f</code></td>
+    </tr>
+    <tr>
+      <td>类别 E：对上游函数库既有文件的修改</td>
+      <td><code>functions/sparksql/registration/RegisterDatetime.cpp:98</code> 追加 current_timestamp（5849c0e26）；另有 sparksql 17 个、prestosql 3 个测试相关文件被改动，其中 e4fbbfa26 仅禁用失败用例。</td>
+      <td><code>functions/sparksql/registration/RegisterDatetime.cpp:98</code>、<code>5849c0e26</code>、<code>e4fbbfa26</code></td>
+    </tr>
+    <tr>
+      <td>类别 F：文件格式与杂项</td>
+      <td>dwrf 5 个、parquet 4 个、<code>type/Variant.cpp</code>、<code>vector/BaseVector.cpp</code>、<code>vector/FlatVector-inl.h</code>、<code>external/tzdb</code> 各有改动；CMake 依赖模块新增 cppkafka、pulsarclient。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>类别 G：早期 GFV UDF 命名空间</td>
+      <td><code>experimental/stateful/udf/Register.cpp:25</code> 注册 count_char、extract、split_index（fa1452510）。</td>
+      <td><code>experimental/stateful/udf/Register.cpp:25</code>、<code>fa1452510</code></td>
+    </tr>
+  </tbody>
+</table>
 <h3>增项边界清单（velox4j）</h3>
-<ul class="points">
-  <li>新增 Java 计划节点（节选）：<code>StatefulPlanNode</code>、<code>EmptyNode</code>、<code>WatermarkAssignerNode</code>、<code>LocalPartitionNode</code>、<code>StreamJoinNode</code>、<code>WindowJoinNode</code>、<code>GroupAggregationNode</code>、<code>RowNumberNode</code>、<code>TopNNode</code>（<code>git log --diff-filter=A</code> 结果）。</li>
-  <li>新增 Java 连接器句柄：Kafka/Pulsar/Print/Nexmark/Fuzzer/Vector 的 TableHandle 与 Split。</li>
-  <li>新增 C++ 模块：<code>StatefulQueryExecutor</code>（<code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:242</code>）、<code>FlinkJniCaller</code>（<code>velox4j:src/main/cpp/main/velox4j/jni/FlinkJniCaller.h:25</code>）、<code>PrestoFrame</code> serde。</li>
-  <li>修改的上游文件：<code>Init.cc</code>（新增 FLINK preset 与 stateful SerDe）、<code>Config.cc</code>、<code>JniWrapper.cc</code>、<code>DownIterator</code>、<code>ExternalStream</code>、<code>ObjectStore</code>、<code>MemoryManager</code>。</li>
-  <li>修改上游 Java 镜像：<code>PlanNode</code>、<code>FilterNode</code>、<code>ProjectNode</code>、<code>ValuesNode</code>、<code>TableScanNode</code>、<code>ConstantTypedExpr</code>、<code>ISerializableRegistry</code>。</li>
-  <li>构建侧：velox 来源改为 bigo-sg/velox 并按 <code>velox-ref.txt</code> 钉住（<code>velox4j:src/main/cpp/CMakeLists.txt:72</code>）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>关注点</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>新增 Java 计划节点（节选）</td>
+      <td><code>StatefulPlanNode</code>、<code>EmptyNode</code>、<code>WatermarkAssignerNode</code>、<code>LocalPartitionNode</code>、<code>StreamJoinNode</code>、<code>WindowJoinNode</code>、<code>GroupAggregationNode</code>、<code>RowNumberNode</code>、<code>TopNNode</code>。</td>
+      <td><code>git log --diff-filter=A</code></td>
+    </tr>
+    <tr>
+      <td>新增 Java 连接器句柄</td>
+      <td>Kafka/Pulsar/Print/Nexmark/Fuzzer/Vector 的 TableHandle 与 Split。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>新增 C++ 模块</td>
+      <td><code>StatefulQueryExecutor</code>、<code>FlinkJniCaller</code>、<code>PrestoFrame</code> serde。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/query/StatefulQueryExecutor.cc:242</code>、<code>velox4j:src/main/cpp/main/velox4j/jni/FlinkJniCaller.h:25</code></td>
+    </tr>
+    <tr>
+      <td>修改的上游文件</td>
+      <td><code>Init.cc</code>（新增 FLINK preset 与 stateful SerDe）、<code>Config.cc</code>、<code>JniWrapper.cc</code>、<code>DownIterator</code>、<code>ExternalStream</code>、<code>ObjectStore</code>、<code>MemoryManager</code>。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>修改上游 Java 镜像</td>
+      <td><code>PlanNode</code>、<code>FilterNode</code>、<code>ProjectNode</code>、<code>ValuesNode</code>、<code>TableScanNode</code>、<code>ConstantTypedExpr</code>、<code>ISerializableRegistry</code>。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>构建侧</td>
+      <td>velox 来源改为 bigo-sg/velox 并按 <code>velox-ref.txt</code> 钉住。</td>
+      <td><code>velox4j:src/main/cpp/CMakeLists.txt:72</code></td>
+    </tr>
+  </tbody>
+</table>
 <h3>增项边界清单（gluten）</h3>
-<ul class="points">
-  <li>gluten-flink 模块本身已在上游：首次提交 <code>d4cd57eb3</code>（2025-04-25，#8839）；<code>upstream/main</code> 中存在 <code>RexCallConverterFactory.java</code> 与 <code>TaskManagerRunner.java</code>（<code>git ls-tree</code>）。</li>
-  <li>本地相对上游的差异只有 1 个提交：<code>2406fc926</code>（[FLINK][VL] 序列化向量以 byte[] 传递）。</li>
-  <li><code>[FLINK]</code> 标记的非合并提交 95 个；触及 gluten-flink 目录的提交 120 个（<code>git log --grep='\[FLINK\]'</code>、<code>git log -- gluten-flink</code>）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>关注点</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>gluten-flink 模块的来源</td>
+      <td>gluten-flink 模块本身已在上游：首次提交 d4cd57eb3（2025-04-25，#8839）；<code>upstream/main</code> 中存在 <code>RexCallConverterFactory.java</code> 与 <code>TaskManagerRunner.java</code>。</td>
+      <td><code>git ls-tree</code></td>
+    </tr>
+    <tr>
+      <td>本地相对上游的差异</td>
+      <td>只有 1 个提交：2406fc926（[FLINK][VL] 序列化向量以 byte[] 传递）。</td>
+      <td><code>2406fc926</code></td>
+    </tr>
+    <tr>
+      <td>提交统计</td>
+      <td><code>[FLINK]</code> 标记的非合并提交 95 个；触及 gluten-flink 目录的提交 120 个。</td>
+      <td><code>git log --grep='\[FLINK\]'</code>、<code>git log -- gluten-flink</code></td>
+    </tr>
+  </tbody>
+</table>
 <h3>未使用能力清单</h3>
-<ul class="points">
-  <li>Substrait 计划路径：GFV 不经 Substrait，而是直接构造 velox4j <code>PlanNode</code>（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:132</code>）；velox4j main 源码与 gluten-flink planner/runtime/loader 的 main 源码 grep <code>substrait</code> 无结果。</li>
-  <li>velox 远程 Exchange：velox4j plan 包中没有 Exchange / PartitionedOutput 节点；GFV 用 Flink 的 <code>KeyGroupStreamPartitioner</code> 做 shuffle（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:44</code>）。</li>
-  <li>远程函数与远程连接器：velox <code>functions/remote</code> 相关符号在 velox4j main 与 gluten-flink main 中 grep 无结果。</li>
-  <li>prestosql 标量命名空间：velox4j 只注册 prestosql 聚合与窗口（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:191</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:198</code>），未调用 prestosql 标量 <code>registerFunctions</code>。</li>
-  <li>例外：flinksql 的 <code>not</code> 直接复用 prestosql <code>udf_not</code> 实现（<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:32</code>），注册库因此链接 prestosql 实现库。</li>
-  <li>sparksql 标量命名空间：作为基线整体注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:189</code>），但只有出现在 gluten 转换器表中的名称可被 GFV 触达；未被触达的函数集合未逐一枚举（待核实）。</li>
-  <li>PyVelox、查询 trace、runner、duckdb 转换：对应头文件路径在 velox4j main 与 gluten-flink main 中 grep 无结果。</li>
-  <li>Parquet / Dwrf / ORC 读写工厂在 <code>initForSpark</code> 中注册（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:186</code>），但 GFV 运行时是否实际走这些格式（待核实）。</li>
-</ul>
+<table class="grid">
+  <thead><tr><th>关注点</th><th>说明</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>Substrait 计划路径</td>
+      <td>GFV 不经 Substrait，而是直接构造 velox4j <code>PlanNode</code>；velox4j main 源码与 gluten-flink planner/runtime/loader 的 main 源码 grep <code>substrait</code> 无结果。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:132</code></td>
+    </tr>
+    <tr>
+      <td>velox 远程 Exchange</td>
+      <td>velox4j plan 包中没有 Exchange / PartitionedOutput 节点；GFV 用 Flink 的 <code>KeyGroupStreamPartitioner</code> 做 shuffle。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecExchange.java:44</code></td>
+    </tr>
+    <tr>
+      <td>远程函数与远程连接器</td>
+      <td>velox <code>functions/remote</code> 相关符号在 velox4j main 与 gluten-flink main 中 grep 无结果。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>prestosql 标量命名空间</td>
+      <td>velox4j 只注册 prestosql 聚合与窗口，未调用 prestosql 标量 <code>registerFunctions</code>。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:191</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:198</code></td>
+    </tr>
+    <tr>
+      <td>例外：flinksql 的 not</td>
+      <td>flinksql 的 <code>not</code> 直接复用 prestosql <code>udf_not</code> 实现，注册库因此链接 prestosql 实现库。</td>
+      <td><code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:32</code></td>
+    </tr>
+    <tr>
+      <td>sparksql 标量命名空间</td>
+      <td>作为基线整体注册，但只有出现在 gluten 转换器表中的名称可被 GFV 触达；未被触达的函数集合未逐一枚举（待核实）。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:189</code></td>
+    </tr>
+    <tr>
+      <td>PyVelox、查询 trace、runner、duckdb 转换</td>
+      <td>对应头文件路径在 velox4j main 与 gluten-flink main 中 grep 无结果。</td>
+      <td>—</td>
+    </tr>
+    <tr>
+      <td>Parquet / Dwrf / ORC 读写工厂</td>
+      <td>在 <code>initForSpark</code> 中注册，但 GFV 运行时是否实际走这些格式（待核实）。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:186</code></td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s9">10.9 常见陷阱</h2>
-<ol class="steps">
-  <li>陷阱：把 sparksql/prestosql 注册当作 Flink 表达式的运行时实现。正确做法：新函数只进 <code>functions/flinksql/</code>，经 flinksql 注册入口暴露（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code>）。</li>
-  <li>陷阱：修改既有 sparksql/prestosql 表达式实现来“修”Flink 语义。正确做法：语义不一致时新增 flinksql 同名覆盖（<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>）；语义一致时直接复用既有实现类。</li>
-  <li>陷阱：以为 FLINK preset 已与 sparksql 解耦。实际 <code>initForFlink</code> 先跑 <code>initForSpark</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code>），源码注释留有 TODO；排查函数命中结果时必须同时看两张注册表。</li>
-  <li>陷阱：在 gluten 侧改写函数名或做语义补丁。正确做法：gluten 只做名称映射与类型镜像，函数名即 velox 注册名（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>）。</li>
-  <li>陷阱：新增转换器后与既有转换器同时 <code>isSuitable</code>。正确做法：工厂要求恰好一个合适，否则抛 "Multiple converters found"（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code>）。</li>
-  <li>陷阱：新 Flink 类型未加入类型表。正确做法：<code>LogicalTypeConverter</code> 是精确类匹配，表外类型直接抛错（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:136</code>）。</li>
-  <li>陷阱：新增 velox4j 计划节点后忘记两端 SerDe。正确做法：Java 侧加入 <code>ISerializableRegistry.registerAll</code> 的注册序列（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:191</code>），C++ 侧在 <code>initForSpark</code> 注册 <code>registerSerDe</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code>）。</li>
-  <li>陷阱：以为向量函数与简单函数同名时会“合并”。正确做法：向量函数整体替换同名条目并优先命中（<code>expression/VectorFunction.cpp:157</code>、<code>expression/ExprCompiler.cpp:421</code>）。</li>
-  <li>陷阱：时间函数在非状态管线中测试时预期固定值。正确做法：未钉住 RecordClock 的线程每次调用取新值（<code>functions/flinksql/RecordClock.h:50</code>）；测试需显式 <code>refresh()</code>。</li>
-  <li>陷阱：三个仓库各自升级导致引用链断裂。正确做法：按 gluten → velox4j → velox 顺序对齐钉子（<code>gluten:gluten-flink/velox4j-ref.txt:1</code>、<code>velox4j:src/main/cpp/velox-ref.txt:1</code>）。</li>
-  <li>陷阱：本地 velox4j HEAD 与 gluten 钉住的提交不同。当前 HEAD <code>0eff924</code> 与钉子 <code>f0733ad8</code> 相差 5 个测试文件（<code>git diff --stat f0733ad HEAD</code>）；构建前先确认用哪个（待核实）。</li>
-  <li>陷阱：在 velox 顶层 CMake 找 flinksql 开关却锚定到 <code>velox/CMakeLists.txt</code>。注意顶层文件在 <code>repos/velox/CMakeLists.txt</code>，而 velox 子目录另有同名文件。</li>
-</ol>
+<table class="grid">
+  <thead><tr><th>序号</th><th>陷阱</th><th>成因与规避</th><th>依据</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>把 sparksql/prestosql 注册当作 Flink 表达式的运行时实现</td>
+      <td>正确做法：新函数只进 <code>functions/flinksql/</code>，经 flinksql 注册入口暴露。</td>
+      <td><code>functions/flinksql/registration/RegistrationFunctions.cpp:20</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>修改既有 sparksql/prestosql 表达式实现来“修”Flink 语义</td>
+      <td>正确做法：语义不一致时新增 flinksql 同名覆盖；语义一致时直接复用既有实现类。</td>
+      <td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>以为 FLINK preset 已与 sparksql 解耦</td>
+      <td>实际 <code>initForFlink</code> 先跑 <code>initForSpark</code>，源码注释留有 TODO；排查函数命中结果时必须同时看两张注册表。</td>
+      <td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:232</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>在 gluten 侧改写函数名或做语义补丁</td>
+      <td>正确做法：gluten 只做名称映射与类型镜像，函数名即 velox 注册名。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>新增转换器后与既有转换器同时 <code>isSuitable</code></td>
+      <td>正确做法：工厂要求恰好一个合适，否则抛 "Multiple converters found"。</td>
+      <td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>新 Flink 类型未加入类型表</td>
+      <td>正确做法：<code>LogicalTypeConverter</code> 是精确类匹配，表外类型直接抛错。</td>
+      <td><code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:136</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>新增 velox4j 计划节点后忘记两端 SerDe</td>
+      <td>正确做法：Java 侧加入 <code>ISerializableRegistry.registerAll</code> 的注册序列，C++ 侧在 <code>initForSpark</code> 注册 <code>registerSerDe</code>。</td>
+      <td><code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/serializable/ISerializableRegistry.java:191</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:211</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>以为向量函数与简单函数同名时会“合并”</td>
+      <td>正确做法：向量函数整体替换同名条目并优先命中。</td>
+      <td><code>expression/VectorFunction.cpp:157</code>、<code>expression/ExprCompiler.cpp:421</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td>时间函数在非状态管线中测试时预期固定值</td>
+      <td>正确做法：未钉住 <code>RecordClock</code> 的线程每次调用取新值；测试需显式 <code>refresh()</code>。</td>
+      <td><code>functions/flinksql/RecordClock.h:50</code></td>
+    </tr>
+    <tr>
+      <td>10</td>
+      <td>三个仓库各自升级导致引用链断裂</td>
+      <td>正确做法：按 gluten → velox4j → velox 顺序对齐钉子。</td>
+      <td><code>gluten:gluten-flink/velox4j-ref.txt:1</code>、<code>velox4j:src/main/cpp/velox-ref.txt:1</code></td>
+    </tr>
+    <tr>
+      <td>11</td>
+      <td>本地 velox4j HEAD 与 gluten 钉住的提交不同</td>
+      <td>当前 HEAD 0eff924 与钉子 f0733ad8 相差 5 个测试文件；构建前先确认用哪个（待核实）。</td>
+      <td><code>git diff --stat f0733ad HEAD</code></td>
+    </tr>
+    <tr>
+      <td>12</td>
+      <td>在 velox 顶层 CMake 找 flinksql 开关却锚定到 <code>velox/CMakeLists.txt</code></td>
+      <td>注意顶层文件在 <code>repos/velox/CMakeLists.txt</code>，而 velox 子目录另有同名文件。</td>
+      <td>—</td>
+    </tr>
+  </tbody>
+</table>
 
 <h2 id="s10">10.10 类图导读与来源</h2>
 <p>类图页：<a href="class-diagrams/velox-kernel-ch10-gfv-boundary.html">第 10 章类图（交互式查看页）</a>。</p>

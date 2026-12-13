@@ -1,0 +1,88 @@
+@startuml
+!pragma layout smetana
+hide empty members
+
+class SimpleFunctionRegistry {
+  - registeredFunctions_ : folly::Synchronized<FunctionMap>
+  + registerFunction<UDF>(aliases, constraints, overwrite)
+  + resolveFunction(name, argTypes) : optional<ResolvedSimpleFunction>
+}
+note right of SimpleFunctionRegistry
+  读写 registeredFunctions_ 均加锁
+end note
+
+class FunctionEntry {
+  - {field} shared_ptr<const Metadata>
+  - {field} FunctionFactory
+}
+
+abstract class ISimpleFunctionMetadata {
+  + {abstract} getName()
+  + {abstract} isDeterministic()
+  + {abstract} defaultNullBehavior()
+  + {abstract} priority()
+  + {abstract} signature()
+  + {abstract} argPhysicalTypes()
+}
+
+class SimpleFunctionMetadata {
+  + signature()
+  + priority()
+  + argPhysicalTypes()
+  - buildSignature()
+}
+note right of SimpleFunctionMetadata
+  每个 UDF 类型的 Metadata 只构造一次
+end note
+
+class UDFHolder {
+  - instance_ : Fun（用户编写的 UDF 对象）
+  + Metadata = SimpleFunctionMetadata<Fun, TReturn, ConstantChecker, TArgs...>
+  + exec_resolver<T> = Exec::resolver<T>
+  + exec_return_type
+}
+
+abstract class SimpleFunctionAdapterFactory {
+  + {abstract} createVectorFunction(inputTypes, constantInputs, config)
+}
+
+class SimpleFunctionAdapterFactoryImpl {
+  + createVectorFunction(inputTypes, constantInputs, config)
+}
+
+class SimpleFunctionAdapter {
+  - fn_ : unique_ptr<FUNC>
+  + apply(rows, args, outputType, context, result)
+  + supportsFlatNoNullsFastPath()
+}
+
+abstract class VectorFunction {
+  + {abstract} apply(rows, args, outputType, context, result)
+  + supportsFlatNoNullsFastPath()
+  + getCanonicalName()
+}
+note right of VectorFunction
+  声明 defaultNullBehavior 时
+  rows 中看不到 NULL 行
+end note
+
+class FunctionSignature {
+  - variables_ : unordered_map<string, SignatureVariable>
+  - returnType_ : TypeSignature
+  - argumentTypes_
+  - constantArguments_ : vector<bool>
+  - variableArity_
+  + operator==
+}
+
+ISimpleFunctionMetadata <|-- SimpleFunctionMetadata : 继承
+SimpleFunctionRegistry *-- FunctionEntry : 按逻辑签名存放
+FunctionEntry o-- SimpleFunctionMetadata : shared_ptr 持有
+SimpleFunctionRegistry --> FunctionSignature : 逻辑签名作键
+SimpleFunctionMetadata ..> FunctionSignature : buildSignature 生成
+UDFHolder --> SimpleFunctionMetadata : Metadata 类型别名
+SimpleFunctionAdapter *-- UDFHolder : fn_ 持有
+VectorFunction <|-- SimpleFunctionAdapter : 继承并覆写 apply
+SimpleFunctionAdapterFactory <|-- SimpleFunctionAdapterFactoryImpl : 继承
+SimpleFunctionAdapterFactoryImpl ..> SimpleFunctionAdapter : make_unique 创建
+@enduml

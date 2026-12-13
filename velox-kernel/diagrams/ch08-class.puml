@@ -1,0 +1,119 @@
+@startuml
+!pragma layout smetana
+
+interface MemoryPool {
+  +allocate(size, alignment)
+  +maybeReserve(size)
+  +release()
+  +setReclaimer()
+  +reclaim(target, maxWaitMs, stats)
+  +abort(error)
+}
+
+class MemoryPoolImpl {
+  -capacity_
+  -reservationBytes_
+  -usedReservationBytes_
+  -minReservationBytes_
+  -parent_
+  -children_
+}
+
+class MemoryManager {
+  +addRootPool(name, maxCapacity, reclaimer, debugOpts)
+  +spillPool()
+  -allocator_
+  -arbitrator_
+  -sysRoot_
+  -pools_
+}
+
+interface MemoryAllocator {
+  +allocateNonContiguous(numPages, out, reservationCB, minSizeClass)
+  +allocateContiguous(numPages, collateral, allocation, reservationCB, maxPages)
+  +growContiguous(increment, allocation, reservationCB)
+  +allocateBytes(bytes, alignment)
+  +freeBytes(p, size)
+  +registerCache(cache)
+}
+
+class MemoryArbitrator {
+  +addPool
+  +removePool
+  +growCapacity(pool, requestBytes)
+  +shrinkCapacity(pool, target)
+  +registerFactory(kind, factory)
+  +create(config)
+}
+
+class SharedArbitrator {
+  +growCapacity(pool, requestBytes)
+  -maybeGrowFromSelf(op)
+  -ensureCapacity(op)
+  -growWithFreeCapacity()
+  -reclaimUnusedCapacity()
+  -globalArbitrationMain()
+}
+
+class ArbitrationParticipant {
+  +grow(growBytes, reservationBytes)
+  +shrink(reclaimAll)
+  +reclaim(target, maxWaitTimeNs, stats)
+  +abort(error)
+  +startArbitration(op)
+  -aborted_
+}
+
+class "memory::MemoryReclaimer" as MemoryReclaimer {
+  +enterArbitration()
+  +leaveArbitration()
+  +priority()
+  +reclaimableBytes(pool, bytes)
+  +reclaim(pool, target, maxWaitMs, stats)
+  +abort(pool, error)
+}
+
+class SpillerBase {
+  +spill()
+  +finishSpill(partitionSet)
+  -fillSpillRuns()
+  -runSpill()
+  -spillRuns_
+  -bits_
+}
+
+class RowContainer {
+  +numRows()
+  +rowSize(row)
+  +listRows(iter, maxRows, rows)
+  +columnAt()
+  +hash()
+  +eraseRows()
+}
+
+MemoryPool <|.. MemoryPoolImpl : 唯一实现
+MemoryManager *-- MemoryPool : 系统根池与专用叶池
+MemoryManager o-- MemoryAllocator : allocator_（shared_ptr）
+MemoryManager *-- MemoryArbitrator : arbitrator_（unique_ptr）
+MemoryPoolImpl o-- MemoryPool : parent_ 保活父池，children_ 跟踪子池
+MemoryPoolImpl ..> MemoryAllocator : 分配时调用
+MemoryPoolImpl ..> MemoryArbitrator : 超容量时申请增长
+MemoryPoolImpl ..> MemoryReclaimer : 回收与中止时调用
+MemoryArbitrator <|-- SharedArbitrator : 继承
+SharedArbitrator *-- ArbitrationParticipant : 每个根池一个
+ArbitrationParticipant ..> MemoryPool : reclaim() 时调 pool_->reclaim()
+MemoryReclaimer ..> MemoryPool : 默认回收依次调子池 reclaim()
+SpillerBase o-- RowContainer : 持有 RowContainer*
+
+note right of MemoryPoolImpl
+  根池 capacity_ 初值为 0，由仲裁器分配
+end note
+
+note right of MemoryReclaimer
+  exec::MemoryReclaimer、Operator/Task/QueryCtx::MemoryReclaimer 均继承本类
+end note
+
+note right of SharedArbitrator
+  GFV 未启用，velox4j 使用 ListenableArbitrator
+end note
+@enduml

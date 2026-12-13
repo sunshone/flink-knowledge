@@ -1,0 +1,35 @@
+@startuml
+title Task 生命周期（并行模式）
+participant "调用方" as Caller
+participant "Task" as Task
+participant "LocalPlanner" as Planner
+participant "DriverFactory" as Factory
+participant "Driver" as Driver
+participant "ExchangeClient" as Client
+
+Caller -> Task : create() 构造 Task\n建任务根池并挂入进程任务表
+Caller -> Task : addSplit()，结束时发 noMoreSplits()
+Caller -> Task : start(maxDrivers)
+note right of Task
+  依次执行 createDriverFactoriesLocked、
+  initializePartitionOutput、
+  createAndStartDrivers
+end note
+Task -> Planner : plan()
+note right of Task : 并为每条 pipeline 建 PipelineStats
+Task -> Factory : createDriver()
+Task -> Driver : enqueue()\n非分组 pipeline 的 Driver 全部入队
+loop 每个 Driver 结束时
+  Driver -> Task : removeDriver()
+  note right of Task : drivers_ 槽位置空，判断是否全部完成
+end
+alt 全部 Driver 完成且输出已被消费
+  Task -> Task : terminate(kFinished)
+else 任一环节出错
+  Driver -> Task : setError()，记录首个异常
+  Task -> Task : terminate(kFailed)
+end
+Task -> Task : terminate() 置终止标志
+Task -> Driver : 关闭不在线程上的 Driver
+Task -> Client : 关闭 ExchangeClient\n清理桥接与 split promise
+@enduml

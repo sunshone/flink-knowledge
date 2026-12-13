@@ -1,0 +1,22 @@
+@startuml
+participant "调用方" as Caller
+participant "LazyVector" as LV
+participant "BaseVector" as BV
+participant "VectorLoader" as VL
+
+== 任一访问触发加载 ==
+Caller -> LV : isNullAt() 等任一访问
+LV -> LV : loadedVector() → loadedVectorShared()\n→ loadVectorInternal()
+opt 未加载且 vector_ 为空
+  LV -> BV : create(type, 0, pool)
+end
+LV -> VL : 以全行集 allRows(length_) 调\nload(allRows, nullptr, size(), &vector_)
+opt 加载结果是 LAZY 或包装向量
+  LV -> BV : 对加载结果取 loadedVector()
+end
+LV -> LV : 置 allLoaded_ = true\n同步 nulls_/rawNulls_
+
+== 部分行加载 ==
+Caller -> LV : ensureLoadedRows(vector, rows)
+LV -> LV : 先解码外层包装\nrows 翻译到 lazy 所在层后触发加载
+@enduml

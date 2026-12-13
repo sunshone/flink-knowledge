@@ -59,7 +59,10 @@ def flow_figure(name):
 for _name in sorted(FLOWS):
     builder.figure(_name)(flow_figure(_name))
 
-builder.uml("gfv-query-path", "diagrams/gfv-query-path.puml")
+# UML 图（类图、时序图、活动图、状态图、组件图）和章节导图都用 PlantUML 画，源文件是 diagrams/*.puml
+for _puml in sorted(os.listdir(os.path.join(ROOT, "diagrams"))):
+    if _puml.endswith(".puml"):
+        builder.uml(_puml[:-len(".puml")], "diagrams/" + _puml)
 
 
 # ---- 总览页的表格：取自知识库 SKILL.md -----------------------------------------------------------
@@ -126,5 +129,35 @@ def kb_snippet(arg, demo):
     raise SystemExit("unknown kb snippet %s" % arg)
 
 
+# ---- 宽图：原始宽度超过 WIDE 像素的图占满整个窗口宽度，避免缩小后字太小 ---------------------------
+
+WIDE = 1800
+FIGURE = re.compile(r'<figure class="diagram( wide)?" id="(fig-[\w-]+)">\s*<div class="frame">\s*'
+                    r'<!--DIAGRAM:[\w-]+-->\s*<svg[^>]*viewBox="[\d.]+ [\d.]+ ([\d.]+)')
+
+
+def tag_wide_figures():
+    count = 0
+    for name in sorted(f for f in os.listdir(ROOT) if f.endswith(".html")):
+        path = os.path.join(ROOT, name)
+        text = open(path, encoding="utf-8").read()
+
+        def mark(m):
+            nonlocal count
+            wide = float(m.group(3)) > WIDE
+            if wide != bool(m.group(1)):
+                count += 1
+            head = '<figure class="diagram%s" id="%s">' % (" wide" if wide else "", m.group(2))
+            return head + m.group(0)[m.group(0).index(">") + 1:]
+
+        tagged = FIGURE.sub(mark, text)
+        if tagged != text:
+            open(path, "w", encoding="utf-8").write(tagged)
+    return count
+
+
 if __name__ == "__main__":
-    sys.exit(0 if builder.build(sys.argv[1:]) else 1)
+    ok = builder.build(sys.argv[1:])
+    if not sys.argv[1:]:
+        print("figures using the full window width: switched %d" % tag_wide_figures())
+    sys.exit(0 if ok else 1)

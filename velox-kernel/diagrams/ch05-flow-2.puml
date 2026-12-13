@@ -1,0 +1,57 @@
+@startuml
+start
+if (支持快路径、throwOnError、\n输入全 flat 无 NULL\n且选中行数 < 1000 ?) then (是)
+  :走 evalFlatNoNulls 快路径;
+  stop
+else (否)
+  :设置异常上下文;
+endif
+if (无条件件、仅一个字段、\n共享子表达式或未启用延迟加载 ?) then (是)
+  :加载全部 distinctFields_;
+else (否)
+endif
+if (表达式无输入 ?) then (是)
+  :直接 evalAll;
+else (否)
+  :进入 evalEncodings;
+  if (表达式确定、未跳过字段优化、\n启用剥离且所有字段均非 flat ?) then (是)
+    :尝试剥离编码;
+    if (剥离成功 ?) then (是)
+      :withContextSaver 内\n切换到内层行;
+      if (单字典字段 ?) then (是)
+        :evalWithMemo;
+      else (否)
+        :evalWithNulls;
+      endif
+      :结果用 wrap 包装回去;
+      stop
+    else (否)
+    endif
+  else (否)
+  endif
+  :evalWithNulls：removeSureNulls 剔除\n确定为 NULL 的行，再 evalAll 补 NULL;
+endif
+:evalAll：确定性且多处引用的子表达式\n走 evaluateSharedSubexpr 缓存复用;
+if (特殊形式 ?) then (是)
+  :转 evalSpecialFormWithStats;
+  stop
+else (否)
+endif
+if (默认空值函数 ?) then (是)
+  :evalArgsDefaultNulls：\n参数为 NULL 的行移出 rows;
+else (否)
+  :evalArgsWithNulls：\nNULL 不移除行，仅错误移除;
+endif
+if (函数确定且全部参数可剥离 ?) then (是)
+  :applyFunctionWithPeeling;
+else (否)
+  :applyFunction;
+endif
+:applyFunction：\n调用 vectorFunction_->apply;
+if (函数既未产生结果也未抛异常 ?) then (是)
+  :对所有非错误行设置错误\n结果置为 NULL 常量;
+else (否)
+endif
+:被跳过的行经 addNulls 写为 NULL;
+stop
+@enduml

@@ -1,0 +1,37 @@
+@startuml
+autonumber
+participant "ExprSet" as Set
+participant "compileExpressions" as Compile
+participant "特殊形式注册表\nSpecialFormRegistry" as SFReg
+participant "向量函数表" as VFT
+participant "简单函数表\nSimpleFunctionRegistry" as SFR
+participant "Expr" as Expr
+
+== 入口与重写 ==
+Set -> Compile : 调用 compileExpressions
+Compile -> Compile : 创建顶层 Scope\n收集可扁平化函数名
+Compile -> Compile : rewriteExpression\n应用已注册重写
+Compile -> Compile : 已编译过则复用\n并标记 setMultiplyReferenced
+
+== 按节点类型编译 ==
+Compile -> Compile : compileInputs 递归编译输入
+Compile -> Compile : ConcatTypedExpr\n转为 row_constructor 特殊形式
+Compile -> Compile : CastTypedExpr\n选 cast 或 try_cast
+Compile -> Compile : CallTypedExpr 按三级顺序解析
+alt 特殊形式注册表命中
+  Compile -> SFReg : getSpecialForm(name)\n后调用 constructSpecialForm
+else 向量函数表命中
+  Compile -> VFT : getVectorFunctionWithMetadata\n逐签名 tryBind
+else 简单函数表命中
+  Compile -> SFR : resolveFunction 选出实现
+else 三者均未命中
+  Compile -> Compile : 报"函数名未注册"\n或"参数类型未注册"
+end
+Compile -> Compile : FieldAccessTypedExpr\n转为 FieldReference
+Compile -> Compile : DereferenceTypedExpr、\nConstantTypedExpr 等分派
+Compile -> Compile : LambdaTypedExpr\n新建作用域编译函数体
+
+== 元数据与常量折叠 ==
+Compile -> Expr : computeMetadata 计算元数据
+Compile -> Compile : tryFoldIfConstant 试算常量
+@enduml

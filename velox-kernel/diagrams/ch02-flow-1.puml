@@ -1,0 +1,38 @@
+@startuml
+!pragma useVerticalIf on
+start
+:DeserializedTypeCache::deserialize(obj)
+按 keys 顺序逐个还原，要求缓存初始为空;
+:ISerializable::deserialize<Type>(obj)
+读 obj["name"] 到注册表查构造函数;
+note right
+  注册由 Type::registerSerDe() 完成：
+  登记 Type、IntervalDayTimeType、
+  IntervalYearMonthType、DateType 四个名字
+end note
+:Type::create(obj);
+note right
+  只读取 ref、cTypes、type、precision、
+  scale、names、opaque 这些键，其他键被忽略
+end note
+if (obj 含 "ref" ?) then (是)
+  :从 deserializedTypeCache() 按 id 取回;
+else (否)
+  :读取 "cTypes" 子类型列表;
+  if (类型名为 DECIMAL ?) then (是)
+    :取 precision、scale，调 DECIMAL(p, s);
+  elseif (类型名命中自定义类型 ?) then (是)
+    :getCustomType(name, params);
+  else (否)
+    :mapNameToTypeKind;
+    if (kind 为 ROW ?) then (ROW)
+      :读 "names" 构造 ROW;
+    elseif (kind 为 OPAQUE ?) then (OPAQUE)
+      :读 "opaque" 查反向注册表;
+    else (其他)
+      :createType(kind, children);
+    endif
+  endif
+endif
+stop
+@enduml

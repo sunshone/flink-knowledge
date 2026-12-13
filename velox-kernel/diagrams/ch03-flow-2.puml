@@ -1,0 +1,57 @@
+@startuml
+!pragma useVerticalIf on
+start
+if (调用方向为导出?) then (导出)
+  :导出入口 exportToArrowImpl
+  先导出 validity 位图;
+  if (编码为 FLAT 定宽标量?) then (是)
+    if (行集未变化且非 short decimal/timestamp?) then (是)
+      :values() 缓冲区直接作为 Arrow values buffer
+      零拷贝;
+    else (否)
+      :分配新缓冲区并 gather
+      short decimal 与 timestamp 需转换表示;
+    endif
+  elseif (字符串列?) then (是)
+    if (exportToStringView?) then (true)
+      :导出 Arrow 15 StringView 格式
+      共享 velox 的字符串缓冲区;
+    else (false，默认)
+      :导出为 Arrow 大偏移格式，有拷贝
+      新分配 offsets 与字符缓冲区，逐行 memcpy;
+    endif
+  elseif (编码为 DICTIONARY?) then (是)
+    if (flattenDictionary?) then (true)
+      :展平;
+    else (false，默认)
+      :导出为 Arrow dictionary 类型
+      format 为 "i";
+    endif
+  elseif (编码为 CONSTANT?) then (是)
+    if (flattenConstant?) then (true)
+      :展平
+      仅支持标量;
+    else (false，默认)
+      :导出为 Arrow run-end encoded
+      format 为 "+r";
+    endif
+  else (其他编码)
+    :抛 VELOX_NYI
+    BIASED/SEQUENCE/LAZY 等;
+  endif
+else (导入)
+  :入口 importFromArrowAsViewer/Owner
+  都走 importFromArrowImpl;
+  note right
+    差别只是是否接管 release 回调
+  end note
+  if (列类型为定宽列?) then (是)
+    :Arrow 缓冲区用 BufferView 包装
+    不复制;
+  else (字符串列)
+    :新分配 StringView 数组
+    字符数据以 BufferView 引用 Arrow 缓冲区;
+  endif
+endif
+stop
+@enduml

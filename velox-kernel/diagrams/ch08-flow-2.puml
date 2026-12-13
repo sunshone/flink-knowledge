@@ -1,0 +1,40 @@
+@startuml
+autonumber
+participant "DriverCtx" as DC
+participant "算子\nOperator" as Op
+participant "溢写器\nSpillerBase" as Sp
+participant "SpillState" as St
+participant "SpillWriter" as W
+participant "SpillWriteFile" as F
+participant "SpillPartition" as P
+
+== 溢写准备 ==
+DC -> DC : makeSpillConfig() 构造 SpillConfig
+note right of DC : spill_enabled 为 false 时返回 nullopt
+Op -> Op : canSpill() 当且仅当持有 spillConfig_
+note right of Op : canReclaim() 默认等于 canSpill()
+
+== 溢写写入 ==
+Op -> Sp : reclaim() 调用 spill()
+loop 直到取完行
+  Sp -> Sp : fillSpillRuns()
+  note right of Sp
+    每批 4096 行计算哈希、定位分区、
+    累积到 SpillRun，达到 maxSpillRunRows 则结束本轮
+  end note
+  Sp -> Sp : runSpill()：为非空分区创建异步 writeSpill() 任务
+  note right of Sp
+    有执行器时并行写入；
+    排序溢写每轮结束调用 finishFile()
+  end note
+  Sp -> St : appendToPartition(id, vector)
+  note right of Sp : writeSpill() 每次提取最多 64 行/256KB 的向量
+  St -> W : 按需创建分区 SpillWriter，并统计溢写输入字节
+  W -> F : write() 累积到 writeBufferSize_ 才 flush()
+  note right of W : 文件超过 targetFileSize_ 时关闭旧文件并开新文件
+end
+Sp --> Op : finishSpill(partitionSet) 交出各分区的 SpillFiles
+
+== 读取 ==
+P -> P : createOrderedReader()/createUnorderedReader() 构造合并流或批流
+@enduml

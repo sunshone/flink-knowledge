@@ -1,0 +1,41 @@
+@startuml
+autonumber
+participant TableScan
+participant HiveConnector
+participant HiveDataSource
+participant SplitReader
+participant ReaderFactory
+participant Reader
+participant RowReader
+participant SelectiveColumnReader
+
+TableScan -> HiveConnector: createDataSource(...)
+loop 已收集的动态过滤
+  TableScan -> HiveDataSource: addDynamicFilter(filter)
+end
+alt 普通 addSplit 路径
+  TableScan -> HiveDataSource: addSplit(split)
+else 预加载路径
+  TableScan -> TableScan: preload 在 split 中\n放置 AsyncSource<DataSource>
+  TableScan -> HiveDataSource: setFromDataSource(src) 移入
+end
+HiveDataSource -> SplitReader: addSplit 创建 SplitReader
+SplitReader -> SplitReader: createReader：取文件句柄
+SplitReader -> SplitReader: createBufferedInput
+note right of SplitReader
+  有 cache 时建 CachedBufferedInput
+  否则建 DirectBufferedInput
+end note
+SplitReader -> ReaderFactory: getReaderFactory(fileFormat)\n->createReader
+SplitReader -> SplitReader: prepareSplit\n用文件统计与分区值判断空 split
+SplitReader -> Reader: createRowReader
+loop 每个批次，直到 split 耗尽
+  TableScan -> HiveDataSource: next(readBatchSize, blockingFuture_)
+  HiveDataSource -> SplitReader: next(size, output_)
+  SplitReader -> RowReader: next(size, output)
+  RowReader -> SelectiveColumnReader: 按 ScanSpec 读列并过滤行
+  HiveDataSource -> HiveDataSource: 评估 remainingFilter\n对通过行 wrapChild 组装输出 RowVector
+  HiveDataSource --> TableScan: 返回输出 RowVector 批次
+end
+HiveDataSource -> HiveDataSource: split 耗尽：resetSplit\n保留 reader 以复用自适应信息
+@enduml

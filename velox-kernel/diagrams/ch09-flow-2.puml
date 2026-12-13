@@ -1,0 +1,26 @@
+@startuml
+start
+partition 构造期 {
+  :输出列的 HiveColumnHandle::requiredSubfields
+  收进 subfields_;
+  :subfieldFilters() 克隆进 filters_;
+  :extractFiltersFromRemainingFilter
+  抽取可下推叶子过滤，返回剩余表达式;
+  if (抽取时识别出采样率 sampleRate != 1 ?) then (是)
+    :创建 RandomSkipTracker;
+  else (否)
+  endif
+  :剩余表达式经 ExpressionEvaluator::compile
+  编译为 remainingFilterExprSet_;
+  :剩余过滤独占的列
+  追加到读取列集合;
+  :makeScanSpec 依据读取列、子字段、过滤、
+  分区键与 info 列生成 ScanSpec;
+  :据此构造 MetadataFilter，承担行组级过滤;
+}
+partition 运行期 {
+  :动态过滤经
+  scanSpec_->getChildByChannel(...).addFilter 注入;
+}
+stop
+@enduml

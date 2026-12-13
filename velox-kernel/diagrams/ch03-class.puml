@@ -1,0 +1,93 @@
+@startuml
+!pragma layout smetana
+class BaseVector {
+  -encoding_
+  -BufferPtr nulls_
+  -length_
+  +isNullAt(idx)
+  +wrappedVector()
+  +loadedVector()
+}
+class "SimpleVector<T>" as SimpleVector {
+  -isSorted_
+  +valueAt(idx)
+  +compare()
+  +hashValueAt()
+  +resize()
+}
+class "FlatVector<T>" as FlatVector {
+  -BufferPtr values_
+  -rawValues_
+  -stringBuffers_
+  +set(idx, value)
+  +setNoCopy(idx, StringView)
+  +acquireSharedStringBuffers(source)
+}
+class "ConstantVector<T>" as ConstantVector {
+  -T value_
+  -bool isNull_
+  -VectorPtr valueVector_
+  -index_
+  +isNullAt()
+  +wrapInfo()
+}
+class "DictionaryVector<T>" as DictionaryVector {
+  -BufferPtr indices_
+  -rawIndices_
+  -VectorPtr dictionaryValues_
+  +valueAt(idx)
+  +wrappedVector()
+}
+class LazyVector {
+  -unique_ptr<VectorLoader> loader_
+  -allLoaded_
+  -VectorPtr vector_
+  +loadedVector()
+  +load()
+  +ensureLoadedRows(vector, rows)
+}
+interface VectorLoader {
+  +load(rows, hook, resultSize, result)
+}
+class DecodedVector {
+  -isIdentityMapping_
+  -isConstantMapping_
+  +decode(vector, rows, loadLazy)
+  +data<T>()
+  +index(idx)
+  +valueAt<T>(idx)
+}
+class SelectivityVector {
+  -bits_
+  -size_
+  -allSelected_
+  +setValid()
+  +countSelected()
+  +applyToSelected(func)
+}
+class Buffer {
+  -pool_
+  -size_
+  -capacity_
+  -referenceCount_
+  +isMutable()
+  +isView()
+}
+BaseVector -[hidden]-> DecodedVector
+BaseVector <|-- SimpleVector : 标量向量抽象
+BaseVector <|-- LazyVector : LAZY 编码
+SimpleVector <|-- FlatVector : FLAT 编码
+SimpleVector <|-- ConstantVector : CONSTANT 编码
+SimpleVector <|-- DictionaryVector : DICTIONARY 编码
+LazyVector *-- VectorLoader : loader_ 独占
+BaseVector --> Buffer : nulls_
+FlatVector --> Buffer : values_ 与 stringBuffers_
+ConstantVector o-- BaseVector : valueVector_ 与 index_
+DictionaryVector o-- BaseVector : dictionaryValues_
+DecodedVector --> BaseVector : 解码结果的来源
+DecodedVector ..> SelectivityVector : decode 的行集参数
+note right of Buffer
+  抽象基类：AlignedBuffer 自有内存
+  BufferView<R> 是外部内存的只读视图
+end note
+@enduml

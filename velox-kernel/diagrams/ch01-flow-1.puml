@@ -1,0 +1,55 @@
+@startuml
+|检查宏|
+start
+:1. VELOX_USER_CHECK(expr, ...) 展开为
+_VELOX_USER_CHECK_IMPL(expr, &#35;expr, ...);
+:2. 固定异常类型 VeloxUserError、来源 USER、
+错误码 INVALID_ARGUMENT、不可重试;
+:3. 表达式为假时，_VELOX_CHECK_AND_THROW_IMPL
+调用 _VELOX_THROW_IMPL;
+:4. 生成静态 VeloxCheckFailArgs，格式化消息，
+再调用 veloxCheckFail<异常类型, 消息类型>;
+:5. 消息类型由 VeloxCheckFailStringType 决定;
+|veloxCheckFail|
+:6. 对 VeloxUserError 不打 LOG(ERROR)（系统错误才打），
+++threadNumVeloxThrow() 并 throw;
+:7. veloxCheckFail 声明为 extern template，
+只在 Exceptions.cpp 显式实例化;
+|VeloxUserError|
+:8. 构造：来源强制 USER、类型 kUser，
+再委托 VeloxException;
+|VeloxException|
+:9. 构造经 State::make 采集栈（受开关控制），
+并填充线程局部上下文;
+|Driver|
+if (捕获到的异常类型?) then (VeloxException)
+  :10. CALL_OPERATOR 原样重抛;
+else (其他 std::exception)
+  :11. CALL_OPERATOR 用 VELOX_FAIL 包装成运行时错误;
+endif
+:12. 算子调用结束后把 threadNumVeloxThrow()
+记为 numSilentThrow 运行时统计;
+|Task|
+:13. setError(exception_ptr) 只记录第一个错误，
+然后 terminate(kFailed) 并回调 onError_;
+if (重抛的异常类型?) then (std::exception)
+  :14. errorMessageImpl 重抛并取 e.what();
+else (其他类型)
+  :15. 得到 <Unknown exception type>;
+endif
+|其他边界上的转换（彼此独立的场景）|
+:16. common/base 没有把 VeloxException 转成 Status 的函数，
+Status 与异常是两条并行通道;
+:17. EvalCtx::setStatus：用户错误按 throwOnError_ 决定
+VELOX_USER_FAIL 或写入错误向量，非用户错误直接 VELOX_FAIL;
+:18. 向量函数抛出的 std::exception
+被 VELOX_USER_FAIL(e.what()) 转成用户错误;
+:19. ReadFile::preadvAsync 默认实现
+把同步读的异常转成失败的 SemiFuture;
+:20. JNI_METHOD_END 捕获 std::exception 并
+ThrowNew(VeloxException 类, e.what());
+:21. Java 侧类型为
+io.github.zhztheplayer.velox4j.exception.VeloxException
+（extends RuntimeException）;
+stop
+@enduml

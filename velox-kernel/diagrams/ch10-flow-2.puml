@@ -1,0 +1,24 @@
+@startuml
+start
+:velox 算子构造表达式集，ExprCompiler 处理 CallTypedExpr;
+:按函数名先查 special form;
+if (命中 special form?) then (是)
+  :按 special form 解析;
+  stop
+else (否)
+endif
+:查向量函数表 getVectorFunctionWithMetadata;
+if (命中向量函数表?) then (是)
+  :采用向量函数，优先于简单函数;
+  note right
+    regexp_extract / replace / like
+    以向量函数注册
+  end note
+  stop
+else (否)
+endif
+:查简单函数表 resolveFunction;
+:校验计划返回类型与注册表等价;
+:解析到 flinksql 实现;
+stop
+@enduml

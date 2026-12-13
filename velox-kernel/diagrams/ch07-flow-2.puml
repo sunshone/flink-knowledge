@@ -1,0 +1,44 @@
+@startuml
+title Driver 一次运行循环（runInternal）
+start
+:Task::enter() 登记线程;
+if (需要终止?) then (是)
+  :置错误并返回;
+  stop
+else (否)
+endif
+:建立 CancelGuard\n退出时负责 Task::leave() 与异常清理;
+:首次运行先 initializeOperators();
+repeat
+  :从 sink 到 source 取下一个算子\n先检查 shouldStop 与 CPU 时间片让出;
+  if (shouldStop 或需要让出?) then (是)
+    :停止或让出，结束本次运行;
+    stop
+  else (否)
+  endif
+  if (查询正处于内存仲裁?) then (是)
+    :以 kWaitForArbitration 阻塞;
+    stop
+  else (否)
+  endif
+  :调用 op->isBlocked();
+  if (算子阻塞?) then (是)
+    :blockDriver，返回 kBlock;
+    stop
+  else (否)
+  endif
+  if (末尾算子?) then (是)
+    :getOutput 必须为空\n结束时 close 并返回 kAtEnd;
+  else (否)
+    :检查下游 isBlocked、needsInput\n取本算子输出喂给下游;
+    if (本算子无输出?) then (是)
+      :再次检查阻塞\n已结束则向下游发 noMoreInput;
+    else (否)
+    endif
+  endif
+repeat while (还有未处理的算子?) is (是) not (否)
+note right
+  任一步出现异常：统一交给 task()->setError()
+end note
+stop
+@enduml
