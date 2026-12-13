@@ -1,0 +1,39 @@
+@startuml
+title 运行时序（一）：初始化与写入一条记录
+skinparam shadowing false
+
+participant "算子链" as task <<StreamTask>>
+participant "外壳" as op <<WindowAggOperator>>
+participant "处理器" as proc <<WindowRankProcessor>>
+participant "内存缓冲" as buf <<RecordsWindowBuffer>>
+participant "合并器" as comb <<TopNRecordsCombiner>>
+participant "keyed 状态" as st <<MapState window_rank>>
+
+opt open()
+  task -> op ++ : open()
+  op -> proc ++ : open(ctx)
+  proc -> proc : 编译排序比较器，new SlicingWindowTimerServiceImpl，\n创建 window_rank 的 WindowMapState，\n经 bufferFactory.create() 创建 RecordsWindowBuffer
+  proc --> op --
+  op -> proc : initializeWatermark(currentWatermark)
+  op --> task -- : opened
+end
+
+task -> op ++ : processElement(row)
+op -> proc ++ : processElement(key, row)
+proc -> proc : sliceEnd = row.getLong(windowEndIndex)
+
+alt isWindowFired(sliceEnd, currentProgress)
+  proc -> proc : 迟到：return true（算子把 numLateRecordsDropped 加一）
+else 窗口尚未触发
+  proc -> buf ++ : addElement(key, sliceEnd, row)
+  buf -> buf : 更新 minSliceEnd，\n把行追加到 (window_end, key) 分组
+  opt 托管内存已满（EOFException）
+    buf -> comb ++ : flush()：逐组调用 combine(windowKey, records)
+    comb -> st : get / put(window, sortKey, list)，写入 window_rank
+    comb --> buf --
+    buf -> buf : 重新加入这条记录
+  end
+  buf --> proc -- : done
+end
+proc --> op -- : false（未丢弃）
+@enduml

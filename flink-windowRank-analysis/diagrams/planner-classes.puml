@@ -1,0 +1,108 @@
+@startuml
+title 规划期类图：从 SQL 到 Transformation
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam ranksep 60
+
+package "规划规则（plan.rules）" {
+  abstract class FlinkLogicalRankRuleBase {
+    +onMatch()
+  }
+  class StreamPhysicalWindowRankRule {
+    +matches()
+    +convert()
+  }
+  note "FlinkLogicalRankRuleBase 构造时声明操作数：\nFlinkLogicalCalc 压在 FlinkLogicalOverAggregate 上" as N1
+}
+
+package "排名节点（plan.nodes）" {
+  abstract class Rank {
+    +partitionKey
+    +orderKey
+    +rankType
+    +rankRange
+    +outputRankNumber
+    +deriveRowType()
+  }
+  class FlinkLogicalRank {
+    +explainTerms()
+    +copy()
+  }
+}
+
+package "工具类（plan.utils）" {
+  class RankUtil <<object>> {
+    +{static} extractRankRange()
+    +{static} canConvertToDeduplicate()
+  }
+  class WindowUtil <<object>> {
+    +{static} groupingContainsWindowStartEnd()
+  }
+}
+
+package "物理节点与窗口策略" {
+  class StreamPhysicalWindowRank {
+    +windowing : WindowingStrategy
+    +requireWatermark
+    +translateToExecNode()
+  }
+  abstract class WindowingStrategy {
+    #window : WindowSpec
+    #isRowtime : boolean
+    +isRowtime()
+  }
+  class WindowAttachedWindowingStrategy {
+    -windowStart : int
+    -windowEnd : int
+  }
+}
+
+package "执行节点（plan.nodes.exec.stream）" {
+  class StreamExecWindowRank {
+    -rankType
+    -partitionSpec
+    -sortSpec
+    -rankRange
+    -windowing : WindowingStrategy
+    #translateToPlanInternal()
+  }
+}
+
+package "运行时模块（flink-table-runtime）" {
+  class WindowRankOperatorBuilder {
+    -rankStart
+    -rankEnd
+    -windowEndIndex
+    -isEventTime
+    +{static} builder()
+    +build()
+  }
+  note "build() 依次创建 TopNRecordsCombiner.Factory、\nRecordsWindowBuffer.Factory、WindowRankProcessor，\n最后 new WindowAggOperator" as N2
+}
+
+FlinkLogicalRankRuleBase -[hidden]right- StreamPhysicalWindowRankRule
+StreamPhysicalWindowRankRule -[hidden]right- Rank
+RankUtil -[hidden]right- WindowUtil
+WindowUtil -[hidden]right- FlinkLogicalRank
+FlinkLogicalRank -[hidden]right- StreamPhysicalWindowRank
+WindowingStrategy -[hidden]right- StreamPhysicalWindowRank
+StreamPhysicalWindowRank -[hidden]right- WindowAttachedWindowingStrategy
+
+Rank <|-- FlinkLogicalRank
+Rank <|-- StreamPhysicalWindowRank
+WindowingStrategy <|-- WindowAttachedWindowingStrategy
+
+StreamPhysicalWindowRank *-- WindowingStrategy : windowing
+StreamExecWindowRank *-- WindowingStrategy
+
+FlinkLogicalRankRuleBase ..> FlinkLogicalRank : onMatch() «create»
+FlinkLogicalRankRuleBase ..> RankUtil : extractRankRange()
+StreamPhysicalWindowRankRule ..> StreamPhysicalWindowRank : convert() «create»
+StreamPhysicalWindowRankRule ..> WindowAttachedWindowingStrategy : convert() «create»
+StreamPhysicalWindowRankRule ..> RankUtil : canConvertToDeduplicate()
+StreamPhysicalWindowRankRule ..> WindowUtil : matches()、convert()
+StreamPhysicalWindowRank ..> StreamExecWindowRank : translateToExecNode() «create»
+StreamExecWindowRank ..> WindowRankOperatorBuilder : builder()
+@enduml

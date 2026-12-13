@@ -1,0 +1,45 @@
+@startuml
+title 运行时序（二）：水位线到达、窗口触发与状态清理
+skinparam shadowing false
+
+participant "外壳" as op <<WindowAggOperator>>
+participant "处理器" as proc <<WindowRankProcessor>>
+participant "内存缓冲" as buf <<RecordsWindowBuffer>>
+participant "合并器" as comb <<TopNRecordsCombiner>>
+participant "keyed 状态" as st <<MapState + 定时器>>
+
+[-> op : processWatermark(mark)
+op -> proc ++ : advanceProgress(mark)
+proc -> proc : currentProgress = mark
+proc -> buf ++ : advanceProgress(currentProgress)
+
+opt isWindowFired(minSliceEnd, progress)：有窗口要触发了
+  buf -> buf : flush()
+  loop 缓冲里的每个 (window_end, key)
+    buf -> comb ++ : combine(windowKey, records)
+    comb -> comb : 记录装入 TopNBuffer，\ncheckSortKeyInBufferRange(sortKey, topN) 剪枝
+    comb -> st : get / put(window, sortKey, list)，按排序键追加到 window_rank
+    comb -> st : registerEventTimeWindowTimer(window_end)，时间戳 window_end − 1
+    comb --> buf --
+  end
+  buf -> buf : 清空缓冲，minSliceEnd 重置为 Long.MAX_VALUE
+end
+buf --> proc -- : 缓冲已清空
+proc --> op --
+
+op -> op : super.processWatermark(mark)：\n定时器服务触发时间戳 ≤ 水位线的定时器
+
+loop 每个到期定时器 (key, window_end)
+  [-> op : onEventTime(timer)
+  op -> op : setCurrentKey(timer.key)
+  op -> proc ++ : fireWindow(timerTimestamp, window)
+  proc -> st ++ : iterator(windowEnd)
+  st --> proc -- : 该窗口的条目
+  proc -> proc : 装进 TopNBuffer（再剪枝一次），\n按序给记录编号 1, 2, …
+  proc --> op : ctx.output(输入行 + rownum)，RowKind = INSERT
+  proc --> op --
+  op -> proc ++ : clearWindow(timerTimestamp, window)
+  proc -> st : clear(windowEnd)
+  proc --> op --
+end
+@enduml

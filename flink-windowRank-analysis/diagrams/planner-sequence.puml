@@ -1,0 +1,40 @@
+@startuml
+title 规划时序：从 SQL 到 window-rank Transformation
+skinparam shadowing false
+
+participant "规则引擎" as opt <<StreamOptimize>>
+participant "LogicalRankRule" as lrule <<FlinkLogicalRankRuleBase>>
+participant "WindowRankRule" as prule <<StreamPhysicalWindowRankRule>>
+participant "物理节点" as spwr <<StreamPhysicalWindowRank>>
+participant "执行节点" as sewr <<StreamExecWindowRank>>
+participant "Builder" as bld <<WindowRankOperatorBuilder>>
+
+opt -> opt : 收到 ROW_NUMBER() OVER (…) 查询
+opt -> opt : CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW\n把 OVER 调用拆成 LogicalWindow
+opt -> opt : FlinkLogicalOverAggregate.CONVERTER\n把 LogicalWindow 转成 FlinkLogicalOverAggregate
+opt -> opt : CoreRules.FILTER_TO_CALC、PROJECT_TO_CALC 与 FlinkCalcMergeRule\n把过滤与投影合并成 FlinkLogicalCalc
+
+opt -> lrule ++ : onMatch(call)：Calc 压在 OverAgg 上
+lrule -> lrule : RankUtil.extractRankRange()：rn <= 3
+lrule -> lrule : 得到 ConstantRankRange(1, 3)
+lrule -> lrule : new FlinkLogicalRank，partitionKey 含两个窗口列
+lrule --> opt -- : transformTo(FlinkLogicalRank，\n上面按需保留一个 Calc)
+
+opt -> prule ++ : matches()
+prule -> prule : groupingContainsWindowStartEnd() 为真
+prule -> prule : 分区键去掉窗口列，要求 hash[auction]
+prule -> spwr ++ : new WindowAttachedWindowingStrategy(…)、\nnew StreamPhysicalWindowRank(windowing)
+spwr --> prule -- : 物理节点
+prule --> opt -- : 物理节点
+
+opt -> spwr ++ : translateToExecNode()
+spwr --> opt -- : StreamExecWindowRank
+
+opt -> sewr ++ : translateToPlan() → translateToPlanInternal()
+sewr -> sewr : 校验 ROW_NUMBER、事件时间、常量范围
+sewr -> bld ++ : builder()…build()
+bld -> bld : new TopNRecordsCombiner.Factory、\nnew RecordsWindowBuffer.Factory、\nnew WindowRankProcessor
+bld --> sewr -- : WindowAggOperator
+sewr -> sewr : createOneInputTransformation()
+sewr --> opt -- : OneInputTransformation
+@enduml

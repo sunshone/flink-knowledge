@@ -1,0 +1,140 @@
+@startuml
+title 运行期类图：WindowAggOperator 外壳与 WindowRankProcessor
+set namespaceSeparator none
+hide circle
+left to right direction
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+
+package "算子基类与外部接口（operators、flink-streaming-java）" {
+  abstract class TableStreamOperator<OUT> {
+    #currentWatermark
+    +processWatermark()
+    +computeMemorySize()
+  }
+  interface OneInputStreamOperator<IN, OUT> {
+    +processElement()
+  }
+  interface Triggerable<K, N> {
+    +onEventTime()
+  }
+  interface KeyContext {
+    +setCurrentKey()
+  }
+}
+
+package "operators.window.tvf.common" {
+  class WindowAggOperator<K, W> {
+    -windowProcessor
+    -isEventTime
+    +open()
+    +processElement()
+    +processWatermark()
+    +onEventTime(timer)
+    +prepareSnapshotPreBarrier()
+  }
+  interface WindowProcessor<W> {
+    +open(ctx)
+    +processElement(key, row)
+    +advanceProgress()
+    +fireWindow(ts, w)
+    +clearWindow(ts, w)
+    +close()
+  }
+  interface WindowTimerService<W> {
+    +registerEventTimeWindowTimer(w)
+  }
+  abstract class WindowTimerServiceBase<W>
+}
+
+package "operators.window.tvf.slicing" {
+  interface SlicingWindowProcessor<W>
+  class SlicingWindowTimerServiceImpl {
+    +registerEventTimeWindowTimer(window)
+  }
+  note "SlicingWindowProcessor 是针对对齐窗口的\n标记接口，不增加方法" as N1
+  note "SlicingWindowTimerServiceImpl 注册的时间戳：\ntoEpochMillsForTimer(window - 1, shiftTimeZone)" as N2
+}
+
+package "operators.rank.window" {
+  class WindowRankProcessor {
+    -windowBuffer
+    -windowState
+    -windowTimerService
+    -rankStart
+    -rankEnd
+    -windowEndIndex
+    -outputRankNumber
+    +processElement()
+    +advanceProgress()
+    +prepareCheckpoint()
+    +fireWindow()
+    +clearWindow()
+  }
+  class TopNRecordsCombiner {
+    -dataState
+    -sortKeyComparator
+    -topN
+    +combine()
+  }
+}
+
+package "operators.rank" {
+  class TopNBuffer <<Serializable>> {
+    -treeMap : TreeMap
+    -currentTopNum
+    +put()
+    +putAll()
+    +checkSortKeyInBufferRange()
+  }
+}
+
+package "operators.aggregate.window.buffers" {
+  interface WindowBuffer {
+    +addElement()
+    +advanceProgress()
+    +flush()
+  }
+  class RecordsWindowBuffer {
+    -recordsBuffer
+    -minSliceEnd
+  }
+}
+
+package "operators.window.tvf（combines、state）" {
+  interface RecordsCombiner {
+    +combine(windowKey, records)
+  }
+  interface WindowState<W> {
+    +clear(window)
+  }
+  class WindowMapState<W, UV> {
+    -windowState
+    +get(w, key)
+    +put(w, key, list)
+    +iterator(w)
+    +clear(w)
+  }
+}
+
+TableStreamOperator <|-- WindowAggOperator
+OneInputStreamOperator <|.. WindowAggOperator
+Triggerable <|.. WindowAggOperator
+KeyContext <|.. WindowAggOperator
+WindowAggOperator *-- WindowProcessor : windowProcessor
+WindowProcessor <|-- SlicingWindowProcessor
+SlicingWindowProcessor <|.. WindowRankProcessor
+WindowTimerService <|.. WindowTimerServiceBase
+WindowTimerServiceBase <|-- SlicingWindowTimerServiceImpl
+WindowRankProcessor *-- WindowBuffer : windowBuffer
+WindowRankProcessor *-- WindowMapState : windowState
+WindowRankProcessor *-- WindowTimerService : windowTimerService
+WindowRankProcessor ..> SlicingWindowTimerServiceImpl : open() 中创建
+WindowBuffer <|.. RecordsWindowBuffer
+RecordsWindowBuffer *-- RecordsCombiner : combineFunction
+RecordsCombiner <|.. TopNRecordsCombiner
+TopNRecordsCombiner o-- WindowMapState : dataState
+TopNRecordsCombiner ..> TopNBuffer : combine() 中创建
+WindowRankProcessor ..> TopNBuffer : fireWindow() 中创建
+WindowState <|.. WindowMapState
+@enduml

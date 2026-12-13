@@ -1,0 +1,38 @@
+@startuml
+title 运行时时序（三）：checkpoint 与恢复
+skinparam shadowing false
+
+participant "作业管理器" as jm <<CheckpointCoordinator>>
+participant "外壳" as op <<WindowAggOperator>>
+participant "处理器" as proc <<WindowRankProcessor>>
+participant "内存缓冲" as buf <<RecordsWindowBuffer>>
+participant "合并器" as comb <<TopNRecordsCombiner>>
+participant "keyed / operator 状态" as snap <<状态快照>>
+
+opt checkpoint
+  jm -> op ++ : triggerCheckpoint → prepareSnapshotPreBarrier(id)
+  op -> proc ++ : prepareCheckpoint()
+  proc -> buf ++ : flush()
+  buf -> comb ++ : combine(windowKey, records)
+  comb -> snap : 缓冲中的记录写入 window_rank
+  comb --> buf --
+  buf --> proc --
+  proc --> op --
+  jm -> op : snapshotState(context)
+  op -> snap : watermarkState.update([currentWatermark])\n（operator 状态，union）
+  op -> snap : keyed 状态与定时器随快照持久化
+  deactivate op
+end
+
+opt failover 之后恢复
+  jm -> op : 重新调度任务\n（StreamTask 依次调用 initializeState 与 open）
+  activate op
+  op -> op : initializeState(context)\ncurrentWatermark = union 状态中各 subtask 水位线的最小值
+  op -> op : open()：定时器服务从快照恢复，内存缓冲为空
+  op -> proc ++ : open(ctx)
+  op -> proc : initializeWatermark(currentWatermark)
+  proc --> op --
+  op --> jm -- : 状态就绪
+  note over op, proc : 未触发的窗口留在 window_rank 中，\n水位线再次到达时照常输出
+end
+@enduml
