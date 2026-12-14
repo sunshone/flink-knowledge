@@ -1,0 +1,128 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+interface "CheckpointedFunction" as CheckpointedFunction {
+  initializeState(ctx)
+  snapshotState(ctx)
+}
+class "KeyedProcessFunction~K, IN, OUT~" as KeyedProcessFunctionKINOUT << external >> {
+  processElement(value, ctx, out)
+}
+class "KeyedProcessOperator" as KeyedProcessOperator << external >> {
+  userFunction: KeyedProcessFunction
+  （继承自 AbstractUdfStreamOperator）
+  implements OneInputStreamOperator
+  
+  processElement(StreamRecord)
+}
+interface "KeyContext" as KeyContext {
+  getCurrentKey(): Object
+  setCurrentKey(Object)
+}
+abstract class "AbstractTopNFunction" as AbstractTopNFunction {
+  ttlConfig: StateTtlConfig
+  sortKeyComparator: Comparator~RowData~
+  inputRowType: InternalTypeInfo~RowData~
+  sortKeySelector: KeySelector~RowData, RowData~
+  keyContext: KeyContext
+  rankStart / rankEnd: long
+  rankEndState: ValueState~Long~
+  outputRankNumber: boolean
+  
+  open(OpenContext)
+  initRankEnd(row: RowData): long
+  checkSortKeyInBufferRange(sortKey, buffer)
+  collectInsert / Delete (out, row, rank)
+  collectUpdateBefore / UpdateAfter (out, row, rank)
+  isInRankRange(rank: long): boolean
+  hasOffset(): boolean
+  setKeyContext(ctx: KeyContext)
+  registerMetric(heapSize: long)
+}
+class "AppendOnlyFirstNFunction" as AppendOnlyFirstNFunction {
+  state: ValueState~Integer~
+  
+  processElement(...)
+}
+class "FastTop1Function" as FastTop1Function {
+  dataState: ValueState~RowData~
+  kvCache: Cache~RowData, RowData~
+  
+  processElement(...)
+  snapshotState(ctx)
+}
+class "AppendOnlyTopNFunction" as AppendOnlyTopNFunction {
+  dataState: MapState&lt;RowData, List~RowData~&gt;
+  buffer: TopNBuffer
+  kvSortedMap: Cache~RowData, TopNBuffer~
+  
+  processElement(...)
+  initHeapStates()
+  processElementWithRowNumber(sortKey, input, out)
+  processElementWithoutRowNumber(input, out)
+}
+class "TopNBuffer" as TopNBuffer {
+  treeMap: TreeMap&lt;RowData, Collection~RowData~&gt;
+  currentTopNum: int
+  sortKeyComparator: Comparator~RowData~
+  
+  put(sortKey, value): int
+  remove(sortKey, value)
+  removeLast(): RowData
+  lastEntry()
+  checkSortKeyInBufferRange(sortKey, topNum)
+}
+class "UpdatableTopNFunction" as UpdatableTopNFunction {
+  dataState: MapState&lt;RowData, Tuple2~RowData, Integer~&gt;
+  buffer: TopNBuffer
+  rowKeyMap: Map~RowData, RankRow~
+  kvRowKeyMap: Cache~...~
+  
+  processElement(...)
+  snapshotState(ctx)
+  processElementWithRowNumber(input, out)
+  emitRecordsWithRowNumber(...)
+  flushBufferToState(rowKeyMap)
+  updateInnerRank(oldSortKey)
+}
+class "RankRow" as RankRow {
+  row: RowData
+  innerRank: int
+  dirty: boolean
+}
+class "RetractableTopNFunction" as RetractableTopNFunction {
+  dataState: MapState&lt;RowData, List~RowData~&gt;
+  treeMap: ValueState&lt;SortedMap~RowData, Long~&gt;
+  equaliser: RecordEqualiser
+  serializableComparator: ComparableRecordComparator
+  
+  processElement(...)
+  emitRecordsWithRowNumber(...)
+  retractRecordWithRowNumber(...): boolean
+  retractRecordWithoutRowNumber(...): boolean
+  stateStaledErrorHandle()
+}
+class "ComparableRecordComparator" as ComparableRecordComparator {
+  compareKeyPositions: int[]
+  compareKeyTypes: LogicalType[]
+  compareOrders: boolean[]
+  nullsIsLast: boolean[]
+  
+  compare(o1, o2): int
+  equals(o) / hashCode()
+}
+
+KeyedProcessFunctionKINOUT <|-- AbstractTopNFunction
+KeyedProcessOperator --> KeyedProcessFunctionKINOUT : userFunction
+KeyContext <|.. KeyedProcessOperator
+AbstractTopNFunction --> KeyContext : keyContext
+CheckpointedFunction <|.. FastTop1Function
+CheckpointedFunction <|.. UpdatableTopNFunction
+AppendOnlyTopNFunction --> TopNBuffer : buffer
+UpdatableTopNFunction --> RankRow
+RetractableTopNFunction --> ComparableRecordComparator : serializableComparator
+AbstractTopNFunction <|-- AppendOnlyFirstNFunction
+AbstractTopNFunction <|-- FastTop1Function
+AbstractTopNFunction <|-- AppendOnlyTopNFunction
+@enduml

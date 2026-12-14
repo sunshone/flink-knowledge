@@ -15,9 +15,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from svgkit import (Canvas, ClassDiagram, Flow, Sequence, UmlClass, frame, grid, overlap, package,  # noqa: E402
-                    row, route, tree, uml_edge,
-                    text_width, LINE, MUTED, PALETTE)
+from svgkit import Flow, grid, row  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIGURES = {}
@@ -219,424 +217,26 @@ def fig_state_model():
 # generic helpers for class diagrams
 # ----------------------------------------------------------------------------------------
 
-@figure("class-plan-nodes")
-def fig_class_plan_nodes():
-    d = ClassDiagram("svg-class-plan-nodes", "计划节点类图：Rank 节点、RankRange 模型与 ExecNode")
-    logical = UmlClass("LogicalRank", [], ["copy(traitSet, inputs)"])
-    flink_logical = UmlClass("FlinkLogicalRank", ["with FlinkLogicalRel"],
-                             ["explainTerms(pw: RelWriter)", "copy(traitSet, inputs)"])
-    stream_rank = UmlClass("StreamPhysicalRank", ["rankStrategy: RankProcessStrategy"],
-                           ["copy(newStrategy)", "translateToExecNode()"])
-    batch_rank = UmlClass("BatchPhysicalRank", ["isGlobal: boolean", "rankStart / rankEnd: long"],
-                          ["translateToExecNode()"])
-    r2 = row(d, [logical, flink_logical, stream_rank, batch_rank], 380, 290, 36)
-    rank = UmlClass("Rank", ["partitionKey: ImmutableBitSet", "orderKey: RelCollation", "rankType: RankType",
-                             "rankRange: RankRange", "outputRankNumber: boolean"],
-                    ["deriveRowType(): RelDataType", "explainTerms(pw: RelWriter)", "estimateRowCount(mq)"],
-                    kind="abstract")
-    d.add(rank, (r2[0].x + r2[-1].right) / 2 - rank.w / 2, 50)
-    tree(d, rank, r2, 262)
-
-    rank_type = d.add(UmlClass("RankType", ["ROW_NUMBER", "RANK", "DENSE_RANK"], kind="enum"), 20, 380)
-    rank_range = d.add(UmlClass("RankRange", [], ["toString(inputFieldNames)"], kind="interface"), 200, 470)
-    ranges = row(d, [UmlClass("ConstantRankRange", ["rankStart: long", "rankEnd: long"],
-                              ["getRankStart()", "getRankEnd()"]),
-                     UmlClass("ConstantRankRangeWithoutEnd", ["rankStart: long"]),
-                     UmlClass("VariableRankRange", ["rankEndIndex: int"], ["getRankEndIndex()"])],
-                 20, 590, 16)
-    for i, cls in enumerate(ranges):
-        d.edge(cls, rank_range, kind="impl", a="top", b="bottom", tb=0.2 + 0.3 * i)
-
-    stream_exec = d.add(UmlClass("StreamExecRank", [
-        "rankType: RankType", "partitionSpec: PartitionSpec", "sortSpec: SortSpec",
-        "rankRange: RankRange", "rankStrategy: RankProcessStrategy", "outputRankNumber: boolean",
-        "generateUpdateBefore: boolean"], ["translateToPlanInternal()"]), stream_rank.x, 470)
-    batch_exec = d.add(UmlClass("BatchExecRank", ["partitionFields: int[]", "sortFields: int[]",
-                                                  "rankStart: long", "rankEnd: long",
-                                                  "outputRankNumber: boolean"],
-                               ["translateToPlanInternal()"]), batch_rank.x, 470)
-    exec_base = d.add(UmlClass("ExecNodeBase<RowData>", ["ExecNode：可序列化的执行计划节点"],
-                              kind="external"), 960, 700)
-
-    d.edge(rank, rank_type, kind="assoc", a="left", b="top", ta=0.76, tb=0.5, label="rankType", tlabel=0.6, dy=-5)
-    d.edge(rank, rank_range, kind="assoc", a="left", b="top", ta=0.9, tb=0.86, label="rankRange", tlabel=0.45, dy=-5)
-    d.edge(stream_rank, stream_exec, kind="create", label="translateToExecNode()", tlabel=0.55, dy=-5)
-    d.edge(batch_rank, batch_exec, kind="create", label="translateToExecNode()", tlabel=0.55, dy=-5)
-    d.edge(stream_exec, exec_base, a="bottom", b="top", ta=0.7, tb=0.15)
-    d.edge(batch_exec, exec_base, a="bottom", b="top", ta=0.15, tb=0.8)
-    d.c.note(20, 735, ["`StreamExecRank` 翻译时创建 `KeyedProcessOperator`（持有 TopNFunction），",
-                       "`BatchExecRank` 创建 `RankOperator`，见运行时类图。"], width=690)
-    d.c.note(20, 60, ["`Rank` 是 Calcite `SingleRel` 的子类：",
-                      "输出行类型 = 输入行类型",
-                      "（+ 末尾的序号列）。"], width=280)
-    return d.render(1430, 790)
 
 
-@figure("class-rules-strategy")
-def fig_class_rules_strategy():
-    d = ClassDiagram("svg-class-rules-strategy", "规则与策略类图：Rank 相关的优化规则、RankProcessStrategy 与 RankUtil")
-    strategy = d.add(UmlClass("RankProcessStrategy", [], [
-        "analyzeRankProcessStrategies(", "    rank, partitionKey, orderKey)"], kind="interface"), 30, 100)
-    impls = d.add(UmlClass("嵌套实现类", [
-        "UndefinedStrategy: 转换前的占位符", "AppendFastStrategy: 输入只含 INSERT",
-        "RetractStrategy: 输入含更新或删除", "UpdateFastStrategy: 含 primaryKeys"], []), 380, 100)
-    util = d.add(UmlClass("RankUtil", [
-        "extractRankRange(pred, rankIdx, ...)", "identifyLimitPredicate(pred, rankIdx)",
-        "computeWindowBoundFromPredicate(limitPred, ...)", "isTop1(rankRange)",
-        "getRankNumberColumnIndex(rank)", "canConvertToDeduplicate(rank)"], kind="object"), 730, 100)
-    program = d.add(UmlClass("FlinkChangelogModeInferenceProgram", [
-        "case rank: StreamPhysicalRank =>", "visitRankStrategies(strategies, ...)"], []), 1155, 100)
-    frame(d, [strategy, impls, util, program], "org.apache.flink.table.planner.plan.utils / plan.optimize.program",
-          extra_bottom=44)
-
-    base = d.add(UmlClass("FlinkLogicalRankRuleBase", ["operand: Calc over OverAggregate",
-                                                       "onMatch(call): 生成 FlinkLogicalRank"],
-                          kind="abstract"), 380, 390)
-    range_end = d.add(UmlClass("FlinkLogicalRankRuleForRangeEnd", ["matches: 任何 SqlRankFunction",
-                                                                   "范围必须指定 rank end",
-                                                                   "仅在流模式的 LOGICAL_REWRITE 中注册"],
-                               []), 30, 510)
-    const_range = d.add(UmlClass("FlinkLogicalRankRuleForConstantRange", ["matches: 仅 RANK",
-                                                                          "仅 ConstantRankRange",
-                                                                          "仅在批模式的 LOGICAL_RULES 中注册"],
-                                 []), 380, 510)
-    correlate = d.add(UmlClass("CorrelateSortToRankRule", ["CROSS APPLY (... LIMIT n)", "改写为 ROW_NUMBER 类型的 Rank",
-                                                           "仅流模式注册，在去相关之前执行"],
-                               []), 1120, 510)
-    transpose = d.add(UmlClass("CalcRankTransposeRule", ["Calc 下推到 Rank 下方", "只保留 key 与用到的列"], []), 30, 630)
-    const_remove = d.add(UmlClass("ConstantRankNumberColumnRemoveRule", ["ROW_NUMBER 且 rankStart == rankEnd",
-                                                                         "序号列改为常量投影"], []), 380, 630)
-    redundant_remove = d.add(UmlClass("RedundantRankNumberColumnRemoveRule", ["上层 Calc 未使用序号列",
-                                                                             "Rank 不再输出序号列"], []), 730, 630)
-    frame(d, [base, range_end, const_range, transpose, const_remove, redundant_remove],
-          "LOGICAL_REWRITE（流模式 FlinkStreamRuleSets）/ LOGICAL_RULES 与 LOGICAL_REWRITE（批模式 FlinkBatchRuleSets）")
-    frame(d, [correlate], "PRE_DECORRELATION_RULES")
-    tree(d, base, [range_end, const_range], 492)
-    d.edge(base, util, kind="dep", a="top", b="bottom", ta=0.5, tb=0.5, label="extractRankRange", dy=-5)
-    d.edge(program, strategy, kind="dep", a="bottom", b="bottom", ta=0.5, tb=0.5,
-           label="analyzeRankProcessStrategies", dy=15, r=80)
-
-    s_rule = d.add(UmlClass("StreamPhysicalRankRule", ["extends ConverterRule", "LOGICAL → STREAM_PHYSICAL",
-                                                        "要求按 partitionKey HASH 分布", "strategy 先置为 UNDEFINED"], []), 30, 790)
-    dedup = d.add(UmlClass("StreamPhysicalDeduplicateRule", ["extends ConverterRule", "时间属性排序 + Top-1 时优先匹配"],
-                           []), 380, 790)
-    b_rule = d.add(UmlClass("BatchPhysicalRankRule", ["extends ConverterRule", "LOGICAL → BATCH_PHYSICAL",
-                                                      "生成 local + global 两个 Rank"], []), 730, 790)
-    remove_local = d.add(UmlClass("RemoveRedundantLocalRankRule", ["extends RelOptRule", "合并相邻的 local / global Rank"],
-                                  []), 1080, 790)
-    frame(d, [s_rule, dedup, b_rule, remove_local], "PHYSICAL_OPT_RULES")
-    return d.render(1520, 930)
 
 
-@figure("class-runtime")
-def fig_class_runtime():
-    d = ClassDiagram("svg-class-runtime", "运行时类图：Rank 算子的 Function 继承体系与状态结构")
-    ckpt = d.add(UmlClass("CheckpointedFunction", ["initializeState(ctx)", "snapshotState(ctx)"],
-                          kind="interface"), 50, 50)
-    kpf = d.add(UmlClass("KeyedProcessFunction<K, IN, OUT>", ["processElement(value, ctx, out)"],
-                         kind="external"), 380, 50)
-    oper = d.add(UmlClass("KeyedProcessOperator", ["userFunction: KeyedProcessFunction",
-                                                   "（继承自 AbstractUdfStreamOperator）",
-                                                   "implements OneInputStreamOperator"],
-                          ["processElement(StreamRecord)"], kind="external"), 1030, 50)
-    ctx = d.add(UmlClass("KeyContext", ["getCurrentKey(): Object", "setCurrentKey(Object)"],
-                         kind="interface"), 1030, 190)
-    base = d.add(UmlClass("AbstractTopNFunction", [
-        "ttlConfig: StateTtlConfig", "sortKeyComparator: Comparator<RowData>",
-        "inputRowType: InternalTypeInfo<RowData>", "sortKeySelector: KeySelector<RowData, RowData>",
-        "keyContext: KeyContext", "rankStart / rankEnd: long", "rankEndState: ValueState<Long>",
-        "outputRankNumber: boolean"], [
-        "open(OpenContext)", "initRankEnd(row: RowData): long", "checkSortKeyInBufferRange(sortKey, buffer)",
-        "collectInsert / Delete (out, row, rank)", "collectUpdateBefore / UpdateAfter (out, row, rank)",
-        "isInRankRange(rank: long): boolean", "hasOffset(): boolean", "setKeyContext(ctx: KeyContext)",
-        "registerMetric(heapSize: long)"], kind="abstract"), 350, 150)
-    d.edge(base, kpf, a="top", b="bottom")
-    d.edge(oper, kpf, kind="assoc", a="left", b="right", label="userFunction", dy=-5)
-    d.edge(oper, ctx, kind="impl", a="bottom", b="top")
-    d.edge(base, ctx, kind="assoc", a="right", b="left", ta=0.2, tb=0.5, label="keyContext", dy=-5)
-
-    firstn = d.add(UmlClass("AppendOnlyFirstNFunction", ["state: ValueState<Integer>"],
-                            ["processElement(...)"], ), 50, 500)
-    top1 = d.add(UmlClass("FastTop1Function", ["dataState: ValueState<RowData>", "kvCache: Cache<RowData, RowData>"],
-                          ["processElement(...)", "snapshotState(ctx)"]), 350, 500)
-    append = d.add(UmlClass("AppendOnlyTopNFunction", ["dataState: MapState<RowData, List<RowData>>",
-                                                       "buffer: TopNBuffer", "kvSortedMap: Cache<RowData, TopNBuffer>"],
-                            ["processElement(...)", "initHeapStates()", "processElementWithRowNumber(sortKey, input, out)",
-                             "processElementWithoutRowNumber(input, out)"]), 650, 500)
-    buf = d.add(UmlClass("TopNBuffer", ["treeMap: TreeMap<RowData, Collection<RowData>>",
-                                        "currentTopNum: int", "sortKeyComparator: Comparator<RowData>"],
-                         ["put(sortKey, value): int", "remove(sortKey, value)", "removeLast(): RowData",
-                          "lastEntry()", "checkSortKeyInBufferRange(sortKey, topNum)"]), 1075, 500)
-    updatable = d.add(UmlClass("UpdatableTopNFunction", [
-        "dataState: MapState<RowData, Tuple2<RowData, Integer>>", "buffer: TopNBuffer",
-        "rowKeyMap: Map<RowData, RankRow>", "kvRowKeyMap: Cache<...>"], [
-        "processElement(...)", "snapshotState(ctx)", "processElementWithRowNumber(input, out)",
-        "emitRecordsWithRowNumber(...)", "flushBufferToState(rowKeyMap)", "updateInnerRank(oldSortKey)"]), 50, 710)
-    rank_row = d.add(UmlClass("RankRow", ["row: RowData", "innerRank: int", "dirty: boolean"], []), 520, 740)
-    retract = d.add(UmlClass("RetractableTopNFunction", [
-        "dataState: MapState<RowData, List<RowData>>", "treeMap: ValueState<SortedMap<RowData, Long>>",
-        "equaliser: RecordEqualiser", "serializableComparator: ComparableRecordComparator"], [
-        "processElement(...)", "emitRecordsWithRowNumber(...)", "retractRecordWithRowNumber(...): boolean",
-        "retractRecordWithoutRowNumber(...): boolean", "stateStaledErrorHandle()"]), 760, 710)
-    cmp_cls = d.add(UmlClass("ComparableRecordComparator", ["compareKeyPositions: int[]", "compareKeyTypes: LogicalType[]",
-                                                             "compareOrders: boolean[]", "nullsIsLast: boolean[]"],
-                             ["compare(o1, o2): int", "equals(o) / hashCode()"]), 1180, 710)
-
-    tree(d, base, [firstn, top1, append], 470, ta=0.5, tc=[0.5, 0.5, 0.5])
-    # the two updating functions join the same bus through the gaps between the row above
-    c = d.c
-    px, py = base.anchor("bottom", 0.5)
-    for cls, gap_x in ((updatable, 320), (retract, 1052)):
-        x, y = cls.anchor("top", (gap_x - cls.x) / cls.w)
-        c.line(x, y, x, 470, stroke=LINE, sw=1.3)
-        c.line(min(x, 155), 470, max(x, 155), 470, stroke=LINE, sw=1.3)
-    d.edge(top1, ckpt, kind="impl", a="left", b="right", ta=0.2, tb=0.6)
-    d.edge(updatable, ckpt, kind="impl", a="left", b="left", ta=0.15, tb=0.6)
-    append.col, buf.col = 0, 1
-    d.edge(append, buf, kind="assoc", a="right", b="left", ta=0.3, tb=0.3, label="buffer", dy=-5)
-    d.edge(updatable, rank_row, kind="assoc", a="right", b="left", ta=0.25, tb=0.5)
-    retract.col, cmp_cls.col = 0, 1
-    d.edge(retract, cmp_cls, kind="assoc", a="right", b="left", ta=0.2, tb=0.2, label="serializableComparator", dy=-5)
-    return d.render(1460, 930)
 
 
-@figure("class-batch-window")
-def fig_class_batch_window():
-    d = ClassDiagram("svg-class-batch-window", "批模式 RankOperator 与窗口 Top-N 的类图")
-    tso = d.add(UmlClass("TableStreamOperator<OUT>", [], [], kind="external"), 60, 70)
-    b_exec = d.add(UmlClass("BatchExecRank", ["partitionFields / sortFields: int[]", "rankStart / rankEnd: long"],
-                            ["translateToPlanInternal()"]), 430, 70)
-    rank_op = d.add(UmlClass("RankOperator", ["partitionByComp / orderByComp", "rankStart / rankEnd: long",
-                                              "rowNum / rank: long", "lastInput: RowData"],
-                             ["processElement(StreamRecord)", "emitInternal(element)"]), 60, 180)
-    factory = d.add(UmlClass("SimpleOperatorFactory", ["operator: StreamOperator"],
-                             ["of(operator)"], kind="external"), 430, 210)
-    frame(d, [b_exec, tso, rank_op, factory],
-          "批模式：flink-table-planner plan.nodes.exec.batch 与 flink-table-runtime operators.sort")
-    d.edge(rank_op, tso, a="top", b="bottom")
-    d.edge(b_exec, rank_op, kind="create", a="bottom", b="top", ta=0.2, tb=0.85)
-    d.edge(b_exec, factory, kind="create", a="bottom", b="top", ta=0.8, tb=0.5)
-    d.edge(factory, rank_op, kind="assoc", a="left", b="right", ta=0.4, tb=0.7, label="of(operator)", dy=-5)
-
-    builder = d.add(UmlClass("WindowRankOperatorBuilder", ["inputSerializer / keySerializer", "sortKeySelector",
-                                                           "rankStart / rankEnd: long", "windowEndIndex: int"],
-                             ["build(): WindowAggOperator"]), 760, 70)
-    agg_op = d.add(UmlClass("WindowAggOperator<RowData, ?>", ["windowProcessor: WindowProcessor<W>"], [],
-                            kind="external"), 1120, 70)
-    proc = d.add(UmlClass("WindowRankProcessor", ["windowState: WindowMapState<Long, ...>",
-                                                  "rankStart / rankEnd: long"],
-                          ["processElement(key, element)", "fireWindow(timerTimestamp, windowEnd)",
-                           "prepareCheckpoint()"]), 760, 270)
-    comb = d.add(UmlClass("TopNRecordsCombiner", ["dataState: WindowMapState<...>", "topN: long"],
-                          ["combine(windowKey, records)"]), 1130, 270)
-    buf = d.add(UmlClass("TopNBuffer", [], ["put(sortKey, value)", "checkSortKeyInBufferRange(sortKey, topNum)"]), 950, 450)
-    frame(d, [builder, agg_op, proc, comb, buf],
-          "窗口 Top-N：operators.rank 及其 window 子包（ExecNode 为 StreamExecWindowRank）")
-    d.edge(builder, agg_op, kind="create", a="right", b="left", label="build()", dy=-5)
-    d.edge(builder, proc, kind="create", a="bottom", b="top", ta=0.2, label="new", tlabel=0.3, dy=-5)
-    d.edge(builder, comb, kind="create", a="bottom", b="top", ta=0.85, tb=0.5, label="new Factory", tlabel=0.5, dy=-5)
-    d.edge(proc, buf, kind="dep", a="bottom", b="top", ta=0.2, tb=0.2, label="fireWindow 时构建", tlabel=0.35, dy=-5)
-    d.edge(comb, buf, kind="dep", a="bottom", b="top", ta=0.5, tb=0.8, label="combine 时构建", tlabel=0.65, dy=-5)
-    return d.render(1420, 550)
 
 
 # ----------------------------------------------------------------------------------------
 # sequence diagrams
 # ----------------------------------------------------------------------------------------
 
-@figure("seq-planning")
-def fig_seq_planning():
-    s = Sequence("svg-seq-planning", "规划期时序：从 SQL 到 Rank 算子的 Transformation")
-    s.p("client", "Client", "TableEnvironment")
-    s.p("planner", "Planner", "FlinkPlanner / StreamPlanner")
-    s.p("rule", "RankRule", "FlinkLogicalRankRule")
-    s.p("strategy", "Strategy", "RankProcessStrategy")
-    s.p("exec", "StreamExecRank")
-    s.p("oper", "Operator", "KeyedProcessOperator")
-    s.msg("client", "planner", "`explain(operations, format)` / `translate(modifyOperations)`")
-    s.self_("planner", "`parse` → `validate` → 转 RelNode：`LogicalProject` + `LogicalFilter`")
-    s.self_("planner", "窗口改写：`FlinkLogicalOverAggregate` + `FlinkLogicalCalc`")
-    s.msg("planner", "rule", "`onMatch(call)`（LOGICAL_REWRITE）")
-    s.note("rule", ["matches：单个窗口分组、单个排名函数、",
-                    "下界 `UNBOUNDED PRECEDING`、上界 `CURRENT ROW`、",
-                    "过滤条件能提取出 RankRange"])
-    s.self_("rule", "`RankUtil.extractRankRange(predicate, rankFieldIndex)`")
-    s.ret("rule", "planner", "`transformTo(FlinkLogicalRank)`")
-    s.self_("planner", "CalcRankTransposeRule 等规则改写，再做物理转换")
-    s.self_("planner", "`StreamPhysicalRankRule.convert` → `StreamPhysicalRank(strategy=Undefined)`")
-    s.msg("planner", "strategy", "`analyzeRankProcessStrategies(rank, partitionKey, orderKey)`")
-    s.note("strategy", ["依次检查：`inputInsertOnly(rank)`、",
-                        "`getUpsertKeysInKeyGroupRange`、",
-                        "`getRelModifiedMonotonicity`"])
-    s.ret("strategy", "planner", "`[AppendFast]` / `[UpdateFast, Retract]` / `[Retract]`")
-    s.self_("planner", "`visitRankStrategies`：按序尝试，取第一个满足 UpdateKindTrait 的")
-    s.msg("planner", "exec", "`translateToExecNode()`")
-    s.ret("exec", "planner", "`StreamExecRank`（JSON 节点 stream-exec-rank）")
-    s.msg("planner", "exec", "`translateToPlan(planner)`")
-    s.self_("exec", "`translateToPlanInternal(planner, config)`")
-    s.self_("exec", "`ComparatorCodeGenerator.gen(...)` 生成 sortKeyComparator")
-    s.begin("alt", "按 rankStrategy 选择 Function")
-    s.self_("exec", "AppendFast → AppendOnlyFirstN / FastTop1 / AppendOnlyTopN")
-    s.branch("[else] UpdateFast")
-    s.self_("exec", "UpdateFast → FastTop1 / UpdatableTopN")
-    s.branch("[else] Retract")
-    s.self_("exec", "Retract → RetractableTopN（需要 equaliser）")
-    s.end()
-    s.msg("exec", "oper", "`new KeyedProcessOperator(function)`")
-    s.note("oper", ["随后调用 `function.setKeyContext(operator)`，",
-                    "Function 用它取得当前分区 key。"])
-    s.ret("exec", "planner", "`OneInputTransformation`（算子名 Rank，key 为 partition key）")
-    return s.render()
 
 
-@figure("seq-append-only")
-def fig_seq_append_only():
-    s = Sequence("svg-seq-append-only", "运行期时序：AppendOnlyTopNFunction 处理一条输入记录（输出序号）")
-    s.p("oper", "Operator", "KeyedProcessOperator")
-    s.p("func", "TopNFunction", "AppendOnlyTopNFunction")
-    s.p("cache", "kvSortedMap", "LRU Cache")
-    s.p("buf", "TopNBuffer", "堆内 TreeMap")
-    s.p("state", "dataState", "MapState")
-    s.msg("oper", "func", "`processElement(input, ctx, out)`")
-    s.self_("func", "`initHeapStates()`：`keyContext.getCurrentKey()`")
-    s.msg("func", "cache", "`getIfPresent(partitionKey)`")
-    s.begin("alt", "缓存未命中（该 key 首次访问或已被淘汰）")
-    s.ret("cache", "func", "null")
-    s.self_("func", "`new TopNBuffer(comparator, ArrayList::new)`；`kvSortedMap.put(partitionKey, buffer)`")
-    s.msg("func", "state", "`iterator()`")
-    s.ret("state", "func", "已有的 sortKey → 记录列表")
-    s.self_("func", "`putAll(sortKey, records)`：按顺序放回缓冲")
-    s.branch("[else] 命中缓存")
-    s.ret("cache", "func", "buffer")
-    s.self_("func", "`hitCount++`")
-    s.end()
-    s.self_("func", "`initRankEnd(input)`；`sortKey = sortKeySelector.getKey(input)`")
-    s.msg("func", "buf", "`checkSortKeyInBufferRange(sortKey, topNum = N)`")
-    s.ret("buf", "func", "true：优于最差键，或缓冲未满")
-    s.note("buf", ["返回 false 时直接结束：", "不写状态，也不输出。"])
-    s.msg("func", "buf", "`put(sortKey, copy(input))`")
-    s.msg("func", "state", "`put(sortKey, new ArrayList(buffer.get(sortKey)))`")
-    s.begin("alt", "outputRankNumber || hasOffset()")
-    s.self_("func", "`processElementWithRowNumber`：定位新行名次，其后各行 -U / +U 顺延，末尾 +I")
-    s.branch("[else] 不输出序号")
-    s.self_("func", "`processElementWithoutRowNumber`：超出 N 则移除末尾并 -D，再 +I")
-    s.end()
-    s.msg("func", "oper", "`out.collect(JoinedRowData(input, rankNumber))`")
-    s.note(("state", "oper"), ["checkpoint 时只有 `dataState` 进入快照；堆内的 `kvSortedMap` 与 `TopNBuffer` 是 transient，",
-                               "恢复后在该 key 第一次被访问时由 `initHeapStates()` 重建。"])
-    return s.render()
 
 
-@figure("seq-updatable")
-def fig_seq_updatable():
-    s = Sequence("svg-seq-updatable", "运行期时序：UpdatableTopNFunction 处理一条已在 Top-N 中的记录的更新")
-    s.p("oper", "Operator", "KeyedProcessOperator")
-    s.p("func", "TopNFunction", "UpdatableTopNFunction")
-    s.p("map", "rowKeyMap", "堆内 Map<rowKey, RankRow>")
-    s.p("buf", "TopNBuffer", "堆内 TreeMap")
-    s.p("state", "dataState", "MapState")
-    s.msg("oper", "func", "`processElement(+U[book, b3, 2], ctx, out)`")
-    s.self_("func", "`initHeapStates()`：从缓存或 `dataState` 得到 TopNBuffer 与 rowKeyMap")
-    s.msg("func", "map", "`containsKey(rowKey)`")
-    s.ret("map", "func", "true（该行已在 Top-N 中）")
-    s.self_("func", "`compare = sortKeyComparator.compare(newSortKey, oldSortKey)`")
-    s.begin("alt", "compare == 0：排序键不变，名次不变")
-    s.msg("func", "map", "`put(rowKey, RankRow(copy(input), innerRank, true))`")
-    s.self_("func", "`collectUpdateBefore(oldRow, rank)` 与 `collectUpdateAfter(input, rank)`")
-    s.branch("[else] compare < 0：排序键变优（策略保证的方向）")
-    s.self_("func", "`rowNumber(oldSortKey, rowKey, buffer)`：遍历缓冲得到 oldRank 与 innerRank")
-    s.msg("func", "buf", "`remove(oldSortKey, rowKey)`，再 `put(sortKey, rowKey)`")
-    s.msg("func", "map", "`put(rowKey, RankRow(copy(input), size, dirty = true))`")
-    s.self_("func", "`updateInnerRank(oldSortKey)`：重排旧键下各行的组内序号")
-    s.self_("func", "`emitRecordsWithRowNumber(...)`：受影响名次逐个 -U / +U")
-    s.branch("[else] compare > 0：违反单调性")
-    s.self_("func", "lenient 模式只打 WARN，调用 `emitRecordsWithRowNumberIgnoreStateError`")
-    s.end()
-    s.note(("func", "buf"), ["新行（rowKey 不在 rowKeyMap）走另一分支：",
-                             "`checkSortKeyInBufferRange` 通过后 `put`，",
-                             "被挤出 Top-N 的行从 `rowKeyMap` 与 `dataState` 删除。"])
-    s.msg("oper", "func", "`snapshotState(ctx)`（checkpoint 屏障到达）")
-    s.begin("loop", "缓存中的每个 partitionKey")
-    s.msg("func", "state", "`put(rowKey, (row, innerRank))`：只写 dirty 的 RankRow")
-    s.self_("func", "`rankRow.dirty = false`")
-    s.end()
-    s.note(("func", "state"), ["缓存因容量不足被淘汰（`RemovalCause.SIZE`）时，",
-                               "`CacheRemovalListener` 同样会先把脏数据写回；",
-                               "因 TTL 过期而被淘汰时不写回。"])
-    return s.render()
 
 
-@figure("seq-retract")
-def fig_seq_retract():
-    s = Sequence("svg-seq-retract", "运行期时序：RetractableTopNFunction 处理累加与回撤消息")
-    s.p("oper", "Operator", "KeyedProcessOperator")
-    s.p("func", "TopNFunction", "RetractableTopNFunction")
-    s.p("tree", "treeMap", "ValueState<SortedMap>")
-    s.p("state", "dataState", "MapState")
-    s.msg("oper", "func", "`processElement(input, ctx, out)`")
-    s.msg("func", "tree", "`value()`")
-    s.ret("tree", "func", "`SortedMap<sortKey, count>`（为 null 时新建 TreeMap）")
-    s.self_("func", "`sortKey = getKey(input)`；判断 `isAccumulateMsg(input)`；把 RowKind 改成 INSERT")
-    s.begin("alt", "accumulate：+I 或 +U")
-    s.self_("func", "`sortedMap` 中该 sortKey 的计数加 1")
-    s.begin("alt", "outputRankNumber || hasOffset()")
-    s.self_("func", "`emitRecordsWithRowNumber`：新行名次之后的所有行 -U / +U 顺延，末尾 +I")
-    s.branch("[else]")
-    s.self_("func", "`emitRecordsWithoutRowNumber`：新行进入 Top-N 则 +I，被挤出的行 -D")
-    s.end()
-    s.msg("func", "state", "`put(sortKey, inputs + input)`")
-    s.branch("retract：-U 或 -D")
-    s.begin("alt", "outputRankNumber || hasOffset()")
-    s.self_("func", "`retractRecordWithRowNumber`：删除该行，其后各行 -U / +U 上移，末尾 -D")
-    s.branch("[else]")
-    s.self_("func", "`retractRecordWithoutRowNumber`：-D 被删行，越界行升级为 +I")
-    s.end()
-    s.self_("func", "该 sortKey 的计数减 1，减到 0 时移除该键")
-    s.begin("opt", "stateRemoved == false（该行不在 Top-N 的状态里）")
-    s.msg("func", "state", "用 `equaliser` 从列表中找到并移除 input")
-    s.end()
-    s.end()
-    s.msg("func", "tree", "`update(sortedMap)`")
-    s.note(("func", "state"), ["状态因 TTL 过期后再收到回撤消息时，",
-                               "`stateStaledErrorHandle` 在 lenient 模式下只打 WARN，",
-                               "但结果可能不正确：应保证 state ttl 长于数据间隔。"])
-    return s.render()
 
 
-@figure("seq-top1-firstn")
-def fig_seq_top1_firstn():
-    s = Sequence("svg-seq-top1-firstn", "运行期时序：FastTop1Function 与 AppendOnlyFirstNFunction")
-    s.p("oper", "Operator", "KeyedProcessOperator")
-    s.p("top1", "FastTop1Function", "Top-1")
-    s.p("cache", "kvCache", "LRU Cache")
-    s.p("firstn", "FirstNFunction", "AppendOnlyFirstNFunction")
-    s.p("state", "state", "ValueState")
-    s.begin("alt", "FastTop1Function：rankRange 为 [1, 1]")
-    s.msg("oper", "top1", "`processElement(input, ctx, out)`")
-    s.self_("top1", "`prevRow = kvCache.getIfPresent(key)`，未命中则读 `dataState.value()`")
-    s.begin("alt", "prevRow == null：该分区的第一行")
-    s.msg("top1", "cache", "`kvCache.put(key, copy(input))`")
-    s.self_("top1", "`collectInsert(input, 1)`")
-    s.branch("[else] 已有 Top-1")
-    s.self_("top1", "`compare(curSortKey, oldSortKey)`")
-    s.begin("opt", "compare < 0：新行更优")
-    s.msg("top1", "cache", "`kvCache.put(key, copy(input))`")
-    s.self_("top1", "`collectUpdateBefore(prevRow, 1)`，`collectUpdateAfter(input, 1)`")
-    s.end()
-    s.end()
-    s.msg("oper", "top1", "`snapshotState(ctx)`：把缓存中的每个 key 写回 `dataState`")
-    s.branch("[else] AppendOnlyFirstNFunction：按 proctime 升序取前 N 行")
-    s.msg("oper", "firstn", "`processElement(input, ctx, out)`")
-    s.msg("firstn", "state", "`value()`：已输出的行数 currentRank")
-    s.begin("alt", "currentRank >= rankEnd")
-    s.ret("state", "firstn", "已满")
-    s.self_("firstn", "直接 return：不输出，也不写状态")
-    s.branch("[else] 未满")
-    s.msg("firstn", "state", "`update(currentRank + 1)`")
-    s.self_("firstn", "`collectInsert(input, currentRank)`")
-    s.end()
-    s.end()
-    return s.render()
 
 
 # ----------------------------------------------------------------------------------------
@@ -645,6 +245,54 @@ def fig_seq_top1_firstn():
 
 MARK = re.compile(r"<!--(DIAGRAM|DATA|SNIPPET):([\w:.\-/]+)-->(.*?)<!--/\1:\2-->", re.S)
 FLINK_REPO = os.path.join(ROOT, "..", "..", "repos", "flink")
+
+
+# ----------------------------------------------------------------------------------------
+# UML diagrams: drawn with PlantUML; the sources are diagrams/<name>.puml
+# ----------------------------------------------------------------------------------------
+
+sys.path.append(os.environ.get("SKILL_SCRIPTS", "/root/gfv/.opencode/skills/flink-operator-html-analysis/scripts"))
+import puml  # noqa: E402
+
+UML = ["class-plan-nodes", "class-rules-strategy", "class-runtime", "class-batch-window",
+       "seq-planning", "seq-append-only", "seq-updatable", "seq-retract", "seq-top1-firstn"]
+
+
+def puml_figure(name):
+    def draw():
+        source = open(os.path.join(ROOT, "diagrams", name + ".puml"), encoding="utf-8").read()
+        return puml.plantuml_svg(source, name=name)
+    return draw
+
+
+for _name in UML:
+    figure(_name)(puml_figure(_name))
+
+# a diagram wider than WIDE px uses the whole window width instead of being shrunk to the page
+WIDE = 1800
+FIGURE = re.compile(r'<figure class="diagram( wide)?" id="(fig-[\w-]+)">\s*<div class="frame">\s*'
+                    r'<!--DIAGRAM:[\w-]+-->\s*<svg[^>]*viewBox="[-\d.]+ [-\d.]+ ([\d.]+)')
+
+
+def tag_wide_figures():
+    switched = 0
+    for name in sorted(f for f in os.listdir(ROOT) if f.endswith(".html")):
+        path = os.path.join(ROOT, name)
+        text = open(path, encoding="utf-8").read()
+
+        def mark(m):
+            nonlocal switched
+            wide = float(m.group(3)) > WIDE
+            if wide != bool(m.group(1)):
+                switched += 1
+            head = '<figure class="diagram%s" id="%s">' % (" wide" if wide else "", m.group(2))
+            return head + m.group(0)[m.group(0).index(">") + 1:]
+
+        tagged = FIGURE.sub(mark, text)
+        if tagged != text:
+            open(path, "w", encoding="utf-8").write(tagged)
+    return switched
+
 
 
 def esc(text):
@@ -886,6 +534,7 @@ def main():
             print("wrote diagrams/%s.svg" % name)
         return 0
     ok = inject()
+    print("figures using the full window width: switched %d" % tag_wide_figures())
     import svgkit
     for w in svgkit.WARNINGS:
         print("  WARNING", w)

@@ -1,0 +1,33 @@
+@startuml
+participant "Operator" as oper << KeyedProcessOperator >>
+participant "FastTop1Function" as top1 << Top-1 >>
+participant "kvCache" as cache << LRU Cache >>
+participant "FirstNFunction" as firstn << AppendOnlyFirstNFunction >>
+participant "state" as state << ValueState >>
+
+alt FastTop1Function：rankRange 为 [1, 1]
+oper -> top1 : <font:monospaced>processElement(input, ctx, out)</font>
+top1 -> top1 : <font:monospaced>prevRow = kvCache.getIfPresent(key)</font>，未命中则读 <font:monospaced>dataState.value()</font>
+alt prevRow == null：该分区的第一行
+top1 -> cache : <font:monospaced>kvCache.put(key, copy(input))</font>
+top1 -> top1 : <font:monospaced>collectInsert(input, 1)</font>
+else 已有 Top-1
+top1 -> top1 : <font:monospaced>compare(curSortKey, oldSortKey)</font>
+opt compare &lt; 0：新行更优
+top1 -> cache : <font:monospaced>kvCache.put(key, copy(input))</font>
+top1 -> top1 : <font:monospaced>collectUpdateBefore(prevRow, 1)</font>，<font:monospaced>collectUpdateAfter(input, 1)</font>
+end
+end
+oper -> top1 : <font:monospaced>snapshotState(ctx)</font>：把缓存中的每个 key 写回 <font:monospaced>dataState</font>
+else AppendOnlyFirstNFunction：按 proctime 升序取前 N 行
+oper -> firstn : <font:monospaced>processElement(input, ctx, out)</font>
+firstn -> state : <font:monospaced>value()</font>：已输出的行数 currentRank
+alt currentRank &gt;= rankEnd
+state --> firstn : 已满
+firstn -> firstn : 直接 return：不输出，也不写状态
+else 未满
+firstn -> state : <font:monospaced>update(currentRank + 1)</font>
+firstn -> firstn : <font:monospaced>collectInsert(input, currentRank)</font>
+end
+end
+@enduml

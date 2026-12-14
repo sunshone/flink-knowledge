@@ -1,0 +1,98 @@
+@startuml
+!pragma layout smetana
+set separator none
+left to right direction
+
+class "LogicalRank" as LogicalRank {
+  copy(traitSet, inputs)
+}
+class "FlinkLogicalRank" as FlinkLogicalRank {
+  with FlinkLogicalRel
+  
+  explainTerms(pw: RelWriter)
+  copy(traitSet, inputs)
+}
+class "StreamPhysicalRank" as StreamPhysicalRank {
+  rankStrategy: RankProcessStrategy
+  
+  copy(newStrategy)
+  translateToExecNode()
+}
+class "BatchPhysicalRank" as BatchPhysicalRank {
+  isGlobal: boolean
+  rankStart / rankEnd: long
+  
+  translateToExecNode()
+}
+abstract class "Rank" as Rank {
+  partitionKey: ImmutableBitSet
+  orderKey: RelCollation
+  rankType: RankType
+  rankRange: RankRange
+  outputRankNumber: boolean
+  
+  deriveRowType(): RelDataType
+  explainTerms(pw: RelWriter)
+  estimateRowCount(mq)
+}
+class "RankType" as RankType << enumeration >> {
+  ROW_NUMBER
+  RANK
+  DENSE_RANK
+}
+interface "RankRange" as RankRange {
+  toString(inputFieldNames)
+}
+class "ConstantRankRange" as ConstantRankRange {
+  rankStart: long
+  rankEnd: long
+  
+  getRankStart()
+  getRankEnd()
+}
+class "ConstantRankRangeWithoutEnd" as ConstantRankRangeWithoutEnd {
+  rankStart: long
+}
+class "VariableRankRange" as VariableRankRange {
+  rankEndIndex: int
+  
+  getRankEndIndex()
+}
+class "StreamExecRank" as StreamExecRank {
+  rankType: RankType
+  partitionSpec: PartitionSpec
+  sortSpec: SortSpec
+  rankRange: RankRange
+  rankStrategy: RankProcessStrategy
+  outputRankNumber: boolean
+  generateUpdateBefore: boolean
+  
+  translateToPlanInternal()
+}
+class "BatchExecRank" as BatchExecRank {
+  partitionFields: int[]
+  sortFields: int[]
+  rankStart: long
+  rankEnd: long
+  outputRankNumber: boolean
+  
+  translateToPlanInternal()
+}
+class "ExecNodeBase~RowData~" as ExecNodeBaseRowData << external >> {
+  ExecNode：可序列化的执行计划节点
+}
+
+RankRange <|.. ConstantRankRange
+RankRange <|.. ConstantRankRangeWithoutEnd
+RankRange <|.. VariableRankRange
+Rank --> RankType : rankType
+Rank --> RankRange : rankRange
+StreamPhysicalRank ..> StreamExecRank : «create» translateToExecNode()
+BatchPhysicalRank ..> BatchExecRank : «create» translateToExecNode()
+ExecNodeBaseRowData <|-- StreamExecRank
+ExecNodeBaseRowData <|-- BatchExecRank
+Rank <|-- LogicalRank
+Rank <|-- FlinkLogicalRank
+Rank <|-- StreamPhysicalRank
+Rank <|-- BatchPhysicalRank
+@enduml

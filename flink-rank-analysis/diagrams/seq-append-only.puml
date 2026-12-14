@@ -1,0 +1,34 @@
+@startuml
+participant "Operator" as oper << KeyedProcessOperator >>
+participant "TopNFunction" as func << AppendOnlyTopNFunction >>
+participant "kvSortedMap" as cache << LRU Cache >>
+participant "TopNBuffer" as buf << 堆内 TreeMap >>
+participant "dataState" as state << MapState >>
+
+oper -> func : <font:monospaced>processElement(input, ctx, out)</font>
+func -> func : <font:monospaced>initHeapStates()</font>：<font:monospaced>keyContext.getCurrentKey()</font>
+func -> cache : <font:monospaced>getIfPresent(partitionKey)</font>
+alt 缓存未命中（该 key 首次访问或已被淘汰）
+cache --> func : null
+func -> func : <font:monospaced>new TopNBuffer(comparator, ArrayList::new)</font>；<font:monospaced>kvSortedMap.put(partitionKey, buffer)</font>
+func -> state : <font:monospaced>iterator()</font>
+state --> func : 已有的 sortKey → 记录列表
+func -> func : <font:monospaced>putAll(sortKey, records)</font>：按顺序放回缓冲
+else 命中缓存
+cache --> func : buffer
+func -> func : <font:monospaced>hitCount++</font>
+end
+func -> func : <font:monospaced>initRankEnd(input)</font>；<font:monospaced>sortKey = sortKeySelector.getKey(input)</font>
+func -> buf : <font:monospaced>checkSortKeyInBufferRange(sortKey, topNum = N)</font>
+buf --> func : true：优于最差键，或缓冲未满
+note over buf : 返回 false 时直接结束：<br/>不写状态，也不输出。
+func -> buf : <font:monospaced>put(sortKey, copy(input))</font>
+func -> state : <font:monospaced>put(sortKey, new ArrayList(buffer.get(sortKey)))</font>
+alt outputRankNumber || hasOffset()
+func -> func : <font:monospaced>processElementWithRowNumber</font>：定位新行名次，其后各行 -U / +U 顺延，末尾 +I
+else 不输出序号
+func -> func : <font:monospaced>processElementWithoutRowNumber</font>：超出 N 则移除末尾并 -D，再 +I
+end
+func -> oper : <font:monospaced>out.collect(JoinedRowData(input, rankNumber))</font>
+note over state, oper : checkpoint 时只有 <font:monospaced>dataState</font> 进入快照；堆内的 <font:monospaced>kvSortedMap</font> 与 <font:monospaced>TopNBuffer</font> 是 transient，<br/>恢复后在该 key 第一次被访问时由 <font:monospaced>initHeapStates()</font> 重建。
+@enduml

@@ -27,14 +27,16 @@
 index.html, 1-principle.html, ...     页面（正文手写，标记块由 tools/build.py 生成）
 assets/style.css, assets/app.js       样式与交互式推演器
 diagrams/*.svg                        十三张图，可单独打开
-diagrams/preview/*.png                不用浏览器查看图时的 PNG 预览（不含中文字形）
+diagrams/*.puml                        四张类图和五张时序图的 PlantUML 源文件，可用 PlantUML 重新渲染
+diagrams/preview/*.png                不用浏览器查看图时的 PNG 预览（类图和时序图由 PlantUML 渲染，带中文；其余四张不含中文字形）
 sql/, data/                           案例的 SQL 与固定输入
 verify/RankDemo.java                  在 Flink 上执行案例，输出 EXPLAIN 与变更流
 verify/StateProbe.java                用 Flink 原版 Function 类记录每一步之后的内部状态
 demo-out/                             实跑输出、推演数据
 tools/simulate.py                     Flink Function 的 Python 移植（推演数据来源）
 tools/check_state_probe.py            推演数据与原版 Function 类的逐项比较
-tools/svgkit.py, tools/build.py       绘图工具与构建脚本
+tools/svgkit.py, tools/build.py       四张流程图的绘图工具与构建脚本；类图和时序图由构建脚本用 PlantUML 渲染
+tools/legacy_svgkit_uml.py            改用 PlantUML 之前用绘图库画类图和时序图的旧定义，仅供回溯
 tools/preview.py                      SVG 转 PNG 预览
 tools/check_stepper.js                推演器脚本的无界面自检
 ```
@@ -45,7 +47,7 @@ tools/check_stepper.js                推演器脚本的无界面自检
 # 需要 JDK 17 与一套原生的 Flink 1.19 发行版
 FLINK_HOME=/path/to/flink-1.19.2 bash verify/run.sh   # 实跑案例并完成三层核对
 python3 tools/build.py                                # 重新生成图，并写回页面
-python3 tools/preview.py                              # 刷新 PNG 预览
+python3 tools/preview.py                              # 刷新四张流程图的 PNG 预览
 jjs tools/check_stepper.js -- "$PWD"                  # 自检推演器脚本
 ```
 

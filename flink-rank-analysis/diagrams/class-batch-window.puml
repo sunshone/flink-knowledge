@@ -1,0 +1,72 @@
+@startuml
+!pragma layout smetana
+set separator none
+left to right direction
+
+rectangle "批模式：flink-table-planner plan.nodes.exec.batch 与 flink-table-runtime operators.sort" {
+  class "BatchExecRank" as BatchExecRank {
+    partitionFields / sortFields: int[]
+    rankStart / rankEnd: long
+    
+    translateToPlanInternal()
+  }
+  class "TableStreamOperator~OUT~" as TableStreamOperatorOUT << external >>
+  class "RankOperator" as RankOperator {
+    partitionByComp / orderByComp
+    rankStart / rankEnd: long
+    rowNum / rank: long
+    lastInput: RowData
+    
+    processElement(StreamRecord)
+    emitInternal(element)
+  }
+  class "SimpleOperatorFactory" as SimpleOperatorFactory << external >> {
+    operator: StreamOperator
+    
+    of(operator)
+  }
+}
+
+rectangle "窗口 Top-N：operators.rank 及其 window 子包（ExecNode 为 StreamExecWindowRank）" {
+  class "WindowRankOperatorBuilder" as WindowRankOperatorBuilder {
+    inputSerializer / keySerializer
+    sortKeySelector
+    rankStart / rankEnd: long
+    windowEndIndex: int
+    
+    build(): WindowAggOperator
+  }
+  class "WindowAggOperator~RowData, ?~" as WindowAggOperatorRowData << external >> {
+    windowProcessor: WindowProcessor~W~
+  }
+  class "WindowRankProcessor" as WindowRankProcessor {
+    windowState: WindowMapState~Long, ...~
+    rankStart / rankEnd: long
+    
+    processElement(key, element)
+    fireWindow(timerTimestamp, windowEnd)
+    prepareCheckpoint()
+  }
+  class "TopNRecordsCombiner" as TopNRecordsCombiner {
+    dataState: WindowMapState~...~
+    topN: long
+    
+    combine(windowKey, records)
+  }
+  class "TopNBuffer" as TopNBuffer {
+    put(sortKey, value)
+    checkSortKeyInBufferRange(sortKey, topNum)
+  }
+}
+
+
+TableStreamOperatorOUT <|-- RankOperator
+BatchExecRank ..> RankOperator : «create»
+BatchExecRank ..> SimpleOperatorFactory : «create»
+SimpleOperatorFactory --> RankOperator : of(operator)
+WindowRankOperatorBuilder ..> WindowAggOperatorRowData : «create» build()
+WindowRankOperatorBuilder ..> WindowRankProcessor : «create» new
+WindowRankOperatorBuilder ..> TopNRecordsCombiner : «create» new Factory
+WindowRankProcessor ..> TopNBuffer : fireWindow 时构建
+TopNRecordsCombiner ..> TopNBuffer : combine 时构建
+@enduml

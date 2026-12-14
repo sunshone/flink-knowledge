@@ -1,0 +1,32 @@
+@startuml
+participant "Operator" as oper << KeyedProcessOperator >>
+participant "TopNFunction" as func << UpdatableTopNFunction >>
+participant "rowKeyMap" as map << 堆内 Map&lt;rowKey, RankRow&gt; >>
+participant "TopNBuffer" as buf << 堆内 TreeMap >>
+participant "dataState" as state << MapState >>
+
+oper -> func : <font:monospaced>processElement(+U[book, b3, 2], ctx, out)</font>
+func -> func : <font:monospaced>initHeapStates()</font>：从缓存或 <font:monospaced>dataState</font> 得到 TopNBuffer 与 rowKeyMap
+func -> map : <font:monospaced>containsKey(rowKey)</font>
+map --> func : true（该行已在 Top-N 中）
+func -> func : <font:monospaced>compare = sortKeyComparator.compare(newSortKey, oldSortKey)</font>
+alt compare == 0：排序键不变，名次不变
+func -> map : <font:monospaced>put(rowKey, RankRow(copy(input), innerRank, true))</font>
+func -> func : <font:monospaced>collectUpdateBefore(oldRow, rank)</font> 与 <font:monospaced>collectUpdateAfter(input, rank)</font>
+else compare &lt; 0：排序键变优（策略保证的方向）
+func -> func : <font:monospaced>rowNumber(oldSortKey, rowKey, buffer)</font>：遍历缓冲得到 oldRank 与 innerRank
+func -> buf : <font:monospaced>remove(oldSortKey, rowKey)</font>，再 <font:monospaced>put(sortKey, rowKey)</font>
+func -> map : <font:monospaced>put(rowKey, RankRow(copy(input), size, dirty = true))</font>
+func -> func : <font:monospaced>updateInnerRank(oldSortKey)</font>：重排旧键下各行的组内序号
+func -> func : <font:monospaced>emitRecordsWithRowNumber(...)</font>：受影响名次逐个 -U / +U
+else compare &gt; 0：违反单调性
+func -> func : lenient 模式只打 WARN，调用 <font:monospaced>emitRecordsWithRowNumberIgnoreStateError</font>
+end
+note over func, buf : 新行（rowKey 不在 rowKeyMap）走另一分支：<br/><font:monospaced>checkSortKeyInBufferRange</font> 通过后 <font:monospaced>put</font>，<br/>被挤出 Top-N 的行从 <font:monospaced>rowKeyMap</font> 与 <font:monospaced>dataState</font> 删除。
+oper -> func : <font:monospaced>snapshotState(ctx)</font>（checkpoint 屏障到达）
+loop 缓存中的每个 partitionKey
+func -> state : <font:monospaced>put(rowKey, (row, innerRank))</font>：只写 dirty 的 RankRow
+func -> func : <font:monospaced>rankRow.dirty = false</font>
+end
+note over func, state : 缓存因容量不足被淘汰（<font:monospaced>RemovalCause.SIZE</font>）时，<br/><font:monospaced>CacheRemovalListener</font> 同样会先把脏数据写回；<br/>因 TTL 过期而被淘汰时不写回。
+@enduml

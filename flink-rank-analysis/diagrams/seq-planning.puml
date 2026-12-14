@@ -1,0 +1,37 @@
+@startuml
+participant "Client" as client << TableEnvironment >>
+participant "Planner" as planner << FlinkPlanner / StreamPlanner >>
+participant "RankRule" as rule << FlinkLogicalRankRule >>
+participant "Strategy" as strategy << RankProcessStrategy >>
+participant "StreamExecRank" as exec
+participant "Operator" as oper << KeyedProcessOperator >>
+
+client -> planner : <font:monospaced>explain(operations, format)</font> / <font:monospaced>translate(modifyOperations)</font>
+planner -> planner : <font:monospaced>parse</font> → <font:monospaced>validate</font> → 转 RelNode：<font:monospaced>LogicalProject</font> + <font:monospaced>LogicalFilter</font>
+planner -> planner : 窗口改写：<font:monospaced>FlinkLogicalOverAggregate</font> + <font:monospaced>FlinkLogicalCalc</font>
+planner -> rule : <font:monospaced>onMatch(call)</font>（LOGICAL_REWRITE）
+note over rule : matches：单个窗口分组、单个排名函数、<br/>下界 <font:monospaced>UNBOUNDED PRECEDING</font>、上界 <font:monospaced>CURRENT ROW</font>、<br/>过滤条件能提取出 RankRange
+rule -> rule : <font:monospaced>RankUtil.extractRankRange(predicate, rankFieldIndex)</font>
+rule --> planner : <font:monospaced>transformTo(FlinkLogicalRank)</font>
+planner -> planner : CalcRankTransposeRule 等规则改写，再做物理转换
+planner -> planner : <font:monospaced>StreamPhysicalRankRule.convert</font> → <font:monospaced>StreamPhysicalRank(strategy=Undefined)</font>
+planner -> strategy : <font:monospaced>analyzeRankProcessStrategies(rank, partitionKey, orderKey)</font>
+note over strategy : 依次检查：<font:monospaced>inputInsertOnly(rank)</font>、<br/><font:monospaced>getUpsertKeysInKeyGroupRange</font>、<br/><font:monospaced>getRelModifiedMonotonicity</font>
+strategy --> planner : <font:monospaced>[AppendFast]</font> / <font:monospaced>[UpdateFast, Retract]</font> / <font:monospaced>[Retract]</font>
+planner -> planner : <font:monospaced>visitRankStrategies</font>：按序尝试，取第一个满足 UpdateKindTrait 的
+planner -> exec : <font:monospaced>translateToExecNode()</font>
+exec --> planner : <font:monospaced>StreamExecRank</font>（JSON 节点 stream-exec-rank）
+planner -> exec : <font:monospaced>translateToPlan(planner)</font>
+exec -> exec : <font:monospaced>translateToPlanInternal(planner, config)</font>
+exec -> exec : <font:monospaced>ComparatorCodeGenerator.gen(...)</font> 生成 sortKeyComparator
+alt 按 rankStrategy 选择 Function
+exec -> exec : AppendFast → AppendOnlyFirstN / FastTop1 / AppendOnlyTopN
+else UpdateFast
+exec -> exec : UpdateFast → FastTop1 / UpdatableTopN
+else Retract
+exec -> exec : Retract → RetractableTopN（需要 equaliser）
+end
+exec -> oper : <font:monospaced>new KeyedProcessOperator(function)</font>
+note over oper : 随后调用 <font:monospaced>function.setKeyContext(operator)</font>，<br/>Function 用它取得当前分区 key。
+exec --> planner : <font:monospaced>OneInputTransformation</font>（算子名 Rank，key 为 partition key）
+@enduml

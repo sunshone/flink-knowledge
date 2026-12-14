@@ -1,0 +1,32 @@
+@startuml
+participant "Operator" as oper << KeyedProcessOperator >>
+participant "TopNFunction" as func << RetractableTopNFunction >>
+participant "treeMap" as tree << ValueState&lt;SortedMap&gt; >>
+participant "dataState" as state << MapState >>
+
+oper -> func : <font:monospaced>processElement(input, ctx, out)</font>
+func -> tree : <font:monospaced>value()</font>
+tree --> func : <font:monospaced>SortedMap~sortKey, count~</font>（为 null 时新建 TreeMap）
+func -> func : <font:monospaced>sortKey = getKey(input)</font>；判断 <font:monospaced>isAccumulateMsg(input)</font>；把 RowKind 改成 INSERT
+alt accumulate：+I 或 +U
+func -> func : <font:monospaced>sortedMap</font> 中该 sortKey 的计数加 1
+alt outputRankNumber || hasOffset()
+func -> func : <font:monospaced>emitRecordsWithRowNumber</font>：新行名次之后的所有行 -U / +U 顺延，末尾 +I
+else 
+func -> func : <font:monospaced>emitRecordsWithoutRowNumber</font>：新行进入 Top-N 则 +I，被挤出的行 -D
+end
+func -> state : <font:monospaced>put(sortKey, inputs + input)</font>
+else retract：-U 或 -D
+alt outputRankNumber || hasOffset()
+func -> func : <font:monospaced>retractRecordWithRowNumber</font>：删除该行，其后各行 -U / +U 上移，末尾 -D
+else 
+func -> func : <font:monospaced>retractRecordWithoutRowNumber</font>：-D 被删行，越界行升级为 +I
+end
+func -> func : 该 sortKey 的计数减 1，减到 0 时移除该键
+opt stateRemoved == false（该行不在 Top-N 的状态里）
+func -> state : 用 <font:monospaced>equaliser</font> 从列表中找到并移除 input
+end
+end
+func -> tree : <font:monospaced>update(sortedMap)</font>
+note over func, state : 状态因 TTL 过期后再收到回撤消息时，<br/><font:monospaced>stateStaledErrorHandle</font> 在 lenient 模式下只打 WARN，<br/>但结果可能不正确：应保证 state ttl 长于数据间隔。
+@enduml

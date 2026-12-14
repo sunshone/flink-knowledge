@@ -1,0 +1,95 @@
+@startuml
+!pragma layout smetana
+set separator none
+left to right direction
+
+rectangle "org.apache.flink.table.planner.plan.utils / plan.optimize.program" {
+  interface "RankProcessStrategy" as RankProcessStrategy {
+    analyzeRankProcessStrategies(
+        rank, partitionKey, orderKey)
+  }
+  class "嵌套实现类" as 嵌套实现类 {
+    UndefinedStrategy: 转换前的占位符
+    AppendFastStrategy: 输入只含 INSERT
+    RetractStrategy: 输入含更新或删除
+    UpdateFastStrategy: 含 primaryKeys
+  }
+  class "RankUtil" as RankUtil {
+    extractRankRange(pred, rankIdx, ...)
+    identifyLimitPredicate(pred, rankIdx)
+    computeWindowBoundFromPredicate(limitPred, ...)
+    isTop1(rankRange)
+    getRankNumberColumnIndex(rank)
+    canConvertToDeduplicate(rank)
+  }
+  class "FlinkChangelogModeInferenceProgram" as FlinkChangelogModeInferenceProgram {
+    case rank: StreamPhysicalRank =&gt;
+    visitRankStrategies(strategies, ...)
+  }
+}
+
+rectangle "LOGICAL_REWRITE（流模式 FlinkStreamRuleSets）/ LOGICAL_RULES 与 LOGICAL_REWRITE（批模式 FlinkBatchRuleSets）" {
+  abstract class "FlinkLogicalRankRuleBase" as FlinkLogicalRankRuleBase {
+    operand: Calc over OverAggregate
+    onMatch(call): 生成 FlinkLogicalRank
+  }
+  class "FlinkLogicalRankRuleForRangeEnd" as FlinkLogicalRankRuleForRangeEnd {
+    matches: 任何 SqlRankFunction
+    范围必须指定 rank end
+    仅在流模式的 LOGICAL_REWRITE 中注册
+  }
+  class "FlinkLogicalRankRuleForConstantRange" as FlinkLogicalRankRuleForConstantRange {
+    matches: 仅 RANK
+    仅 ConstantRankRange
+    仅在批模式的 LOGICAL_RULES 中注册
+  }
+  class "CalcRankTransposeRule" as CalcRankTransposeRule {
+    Calc 下推到 Rank 下方
+    只保留 key 与用到的列
+  }
+  class "ConstantRankNumberColumnRemoveRule" as ConstantRankNumberColumnRemoveRule {
+    ROW_NUMBER 且 rankStart == rankEnd
+    序号列改为常量投影
+  }
+  class "RedundantRankNumberColumnRemoveRule" as RedundantRankNumberColumnRemoveRule {
+    上层 Calc 未使用序号列
+    Rank 不再输出序号列
+  }
+}
+
+rectangle "PRE_DECORRELATION_RULES" {
+  class "CorrelateSortToRankRule" as CorrelateSortToRankRule {
+    CROSS APPLY (... LIMIT n)
+    改写为 ROW_NUMBER 类型的 Rank
+    仅流模式注册，在去相关之前执行
+  }
+}
+
+rectangle "PHYSICAL_OPT_RULES" {
+  class "StreamPhysicalRankRule" as StreamPhysicalRankRule {
+    extends ConverterRule
+    LOGICAL → STREAM_PHYSICAL
+    要求按 partitionKey HASH 分布
+    strategy 先置为 UNDEFINED
+  }
+  class "StreamPhysicalDeduplicateRule" as StreamPhysicalDeduplicateRule {
+    extends ConverterRule
+    时间属性排序 + Top-1 时优先匹配
+  }
+  class "BatchPhysicalRankRule" as BatchPhysicalRankRule {
+    extends ConverterRule
+    LOGICAL → BATCH_PHYSICAL
+    生成 local + global 两个 Rank
+  }
+  class "RemoveRedundantLocalRankRule" as RemoveRedundantLocalRankRule {
+    extends RelOptRule
+    合并相邻的 local / global Rank
+  }
+}
+
+
+FlinkLogicalRankRuleBase ..> RankUtil : extractRankRange
+FlinkChangelogModeInferenceProgram ..> RankProcessStrategy : analyzeRankProcessStrategies
+FlinkLogicalRankRuleBase <|-- FlinkLogicalRankRuleForRangeEnd
+FlinkLogicalRankRuleBase <|-- FlinkLogicalRankRuleForConstantRange
+@enduml
