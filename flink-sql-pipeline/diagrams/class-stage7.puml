@@ -1,0 +1,89 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+class "StreamExecutionEnvironment" as StreamExecutionEnvironment {
+  transformations
+  configuration
+  
+  generateStreamGraph(transformations)
+  executeAsync(streamGraph)
+}
+class "StreamGraph" as StreamGraph {
+  streamNodes
+  sinks
+  sources
+  
+  addOperator(...)
+  addNode(...)
+  addEdge(...)
+}
+abstract class "StreamPartitioner" as StreamPartitioner {
+  copy()
+  isPointwise()
+  getDownstreamSubtaskStateMapper()
+}
+class "StreamGraphGenerator" as StreamGraphGenerator {
+  alreadyTransformed
+  translatorMap
+  
+  generate(): StreamGraph
+  transform(t)
+  translate(translator, t)
+}
+class "StreamNode" as StreamNode {
+  operatorFactory
+  parallelism
+  inEdges
+  outEdges
+  
+  getId()
+  getOperatorName()
+}
+class "StreamEdge" as StreamEdge {
+  sourceId
+  targetId
+  outputPartitioner
+  
+  getPartitioner()
+}
+interface "TransformationTranslator" as TransformationTranslator {
+  translateForStreaming(t, context)
+  translateForBatch(t, context)
+}
+class "TransformationTranslator 的实现类" as TransformationTranslator的实现类 {
+  OneInputTransformationTranslator
+  SourceTransformationTranslator
+  SinkTransformationTranslator
+  PartitionTransformationTranslator
+  LegacySourceTransformationTranslator
+  
+  translateInternal(...)
+}
+interface "Context" as Context {
+  getStreamGraph()
+  getStreamNodeIds(t)
+}
+class "ForwardPartitioner" as ForwardPartitioner {
+  selectChannel(record)
+}
+class "KeyGroupStreamPartitioner" as KeyGroupStreamPartitioner {
+  selectChannel(record)
+}
+class "RebalancePartitioner" as RebalancePartitioner {
+  selectChannel(record)
+}
+
+StreamExecutionEnvironment ..> StreamGraphGenerator : «create» new StreamGraphGenerator(...)
+StreamGraphGenerator --> TransformationTranslator : translatorMap.get(t.getClass())
+TransformationTranslator --> Context : ContextImpl
+TransformationTranslator <|.. TransformationTranslator的实现类
+StreamGraphGenerator ..> StreamGraph : generate()
+StreamGraph ..> StreamNode : «create» addNode
+StreamGraph ..> StreamEdge : «create» addEdge
+StreamNode --> StreamEdge : inEdges / outEdges
+StreamEdge --> StreamPartitioner : partitioner
+StreamPartitioner <|-- ForwardPartitioner
+StreamPartitioner <|-- KeyGroupStreamPartitioner
+StreamPartitioner <|-- RebalancePartitioner
+@enduml

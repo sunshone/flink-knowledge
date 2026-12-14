@@ -1,0 +1,89 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+interface "Optimizer" as Optimizer << trait >> {
+  optimize(roots: Seq[RelNode])
+}
+class "BatchCommonSubGraphBasedOptimizer" as BatchCommonSubGraphBasedOptimizer {
+  planner: BatchPlanner
+  
+  doOptimize(roots)
+}
+class "RelNodeBlockPlanBuilder" as RelNodeBlockPlanBuilder {
+  buildRelNodeBlockPlan(roots, config)
+}
+abstract class "CommonSubGraphBasedOptimizer" as CommonSubGraphBasedOptimizer {
+  NEXT_ID
+  
+  optimize(roots)
+  doOptimize(roots)
+}
+class "StreamCommonSubGraphBasedOptimizer" as StreamCommonSubGraphBasedOptimizer {
+  planner: StreamPlanner
+  
+  doOptimize(roots)
+  optimizeBlock(block)
+  optimizeTree(plan, ...)
+}
+class "RelNodeBlock" as RelNodeBlock {
+  outputNode: RelNode
+  optimizedPlan
+  childBlocks
+  
+  getPlan()
+  setOptimizedPlan(plan)
+}
+class "FlinkStreamProgram" as FlinkStreamProgram {
+  buildProgram(tableConfig): FlinkChainedProgram
+}
+class "FlinkChainedProgram" as FlinkChainedProgram {
+  programNames
+  programMap
+  
+  optimize(context)
+  addLast(name, program)
+}
+class "FlinkVolcanoProgram" as FlinkVolcanoProgram {
+  rules
+  requiredOutputTraits
+  
+  optimize(context)
+}
+class "FlinkGroupProgram" as FlinkGroupProgram {
+  programs
+  
+  optimize(context)
+}
+class "FlinkHepRuleSetProgram" as FlinkHepRuleSetProgram {
+  rules
+  matchOrder
+  
+  optimize(context)
+}
+class "FlinkChangelogModeInferenceProgram 等自定义程序" as FlinkChangelogModeInferenceProgram等自定义程序 {
+  optimize(context)
+}
+class "FlinkStreamRuleSets" as FlinkStreamRuleSets {
+  LOGICAL_OPT_RULES
+  LOGICAL_REWRITE
+  PHYSICAL_OPT_RULES
+}
+class "HepPlanner / VolcanoPlanner" as HepPlannerVolcanoPlanner << external >> {
+  规则匹配 / 代价搜索
+}
+
+Optimizer <|.. CommonSubGraphBasedOptimizer
+StreamCommonSubGraphBasedOptimizer ..> RelNodeBlockPlanBuilder : 按 sink 切块
+RelNodeBlockPlanBuilder ..> RelNodeBlock : «create»
+StreamCommonSubGraphBasedOptimizer ..> FlinkStreamProgram : getStreamProgram（可配置替换）
+FlinkStreamProgram ..> FlinkChainedProgram : «create» addLast(...)
+FlinkChainedProgram --> FlinkGroupProgram
+FlinkChainedProgram --> FlinkHepRuleSetProgram
+FlinkChainedProgram --> FlinkVolcanoProgram
+FlinkHepRuleSetProgram ..> FlinkStreamRuleSets : add(ruleSet)
+FlinkHepRuleSetProgram ..> HepPlannerVolcanoPlanner
+FlinkVolcanoProgram ..> HepPlannerVolcanoPlanner
+CommonSubGraphBasedOptimizer <|-- BatchCommonSubGraphBasedOptimizer
+CommonSubGraphBasedOptimizer <|-- StreamCommonSubGraphBasedOptimizer
+@enduml

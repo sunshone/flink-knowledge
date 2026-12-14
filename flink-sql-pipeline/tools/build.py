@@ -190,23 +190,14 @@ def flow_jobgraph_steps():
 
 
 # ----------------------------------------------------------------------------------------
-# UML diagrams: drawn with draw.io (diagrams/<name>.drawio) and exported to diagrams/<name>.svg
-# by tools/export_drawio.sh; the build only reads the export and prepares it for inlining.
+# UML diagrams: drawn with PlantUML; the sources are diagrams/<name>.puml
 # ----------------------------------------------------------------------------------------
 
 UML = ["class-stage%d" % i for i in range(1, 9)] + ["seq-stage%d" % i for i in range(1, 9)]
 
-
-def drawio_svg(name):
-    path = os.path.join(ROOT, "diagrams", name + ".svg")
-    svg = re.sub(r"^\s*<\?xml[^>]*\?>\s*(<!DOCTYPE[^>]*>)?\s*", "", open(path, encoding="utf-8").read())
-    if "class=" not in svg.split(">", 1)[0]:
-        svg = svg.replace("<svg ", '<svg class="diagram-svg drawio-svg" ', 1)
-    return svg
-
-
 for _name in UML:
-    builder.figure(_name)(lambda name=_name: drawio_svg(name))
+    builder.uml(_name, "diagrams/" + _name + ".puml")
+
 
 # a diagram wider than WIDE px uses the whole window width instead of being shrunk to the page
 WIDE = 1800

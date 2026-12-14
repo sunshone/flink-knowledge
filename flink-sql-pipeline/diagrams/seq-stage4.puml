@@ -1,0 +1,35 @@
+@startuml
+participant "PlannerBase" as base << planner >>
+participant "Optimizer" as opt << StreamCommonSubGraph... >>
+participant "RelNodeBlockPlanBuilder" as blk << planner >>
+participant "FlinkStreamProgram" as prog << planner >>
+participant "FlinkChainedProgram" as chain << planner >>
+participant "FlinkHepRuleSetProgram 等" as program << FlinkOptimizeProgram >>
+participant "Calcite Planner" as calcite << Hep / Volcano >>
+
+base -> opt : <font:monospaced>optimize([LogicalSink])</font>
+opt -> blk : <font:monospaced>buildRelNodeBlockPlan(roots, tableConfig)</font>
+blk --> opt : <font:monospaced>Seq[RelNodeBlock]</font>
+note over opt : 每个 sink 一个块；多个 sink 时公共子计划只优化一次，<br/>更新方式与 mini-batch 参数在各块之间传播。
+opt -> prog : <font:monospaced>buildProgram(tableConfig)</font>
+prog --> opt : <font:monospaced>FlinkChainedProgram</font>
+opt -> chain : <font:monospaced>optimize(context)</font>（对每个块）
+loop 程序链中的每个 Program
+chain -> program : <font:monospaced>program.optimize(input, context)</font>
+alt Hep 程序：规则集合
+program -> calcite : <font:monospaced>FlinkHepProgram</font> 创建 <font:monospaced>new HepPlanner(hepProgram)</font>
+calcite -> calcite : <font:monospaced>setRoot(input)</font> 后 <font:monospaced>findBestExp()</font>：按匹配顺序反复应用规则，直到没有规则再命中
+calcite --> program : 新的 RelNode
+else Volcano 程序：代价搜索
+program -> calcite : <font:monospaced>Programs.ofRules(rules).run(...)</font>
+calcite -> calcite : <font:monospaced>VolcanoPlanner</font>：枚举等价计划，按代价选择满足 trait 的一个
+calcite --> program : 新的 RelNode
+else 自定义程序：直接改写计划
+program -> program : <font:monospaced>FlinkChangelogModeInferenceProgram</font> 等用访问器直接改写 RelNode
+end
+program --> chain : 新的 RelNode
+end
+chain --> opt : StreamPhysicalSink
+opt --> base : <font:monospaced>Seq[StreamPhysicalRel]</font>
+note over calcite : 结束后计划中全部是<br/>StreamPhysical* 节点，<br/>每个节点都带有 changelog 特征。
+@enduml

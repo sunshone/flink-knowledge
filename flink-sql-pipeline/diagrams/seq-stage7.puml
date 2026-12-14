@@ -1,0 +1,27 @@
+@startuml
+participant "DefaultExecutor" as exec << planner >>
+participant "StreamExecutionEnvironment" as env << streaming-api >>
+participant "StreamGraphGenerator" as gen << streaming-api >>
+participant "TransformationTranslator" as tt << streaming-api（实现在 runtime.translators） >>
+participant "StreamGraph" as graph << streaming-api >>
+participant "StreamNode" as node << streaming-api >>
+
+exec -> env : <font:monospaced>generateStreamGraph(transformations)</font>
+env -> gen : <font:monospaced>new StreamGraphGenerator(copy(transformations), config, checkpointCfg, ...)</font>
+env -> gen : <font:monospaced>generate()</font>
+loop 从每个 sink Transformation 开始
+gen -> gen : <font:monospaced>transform(transformation)</font>
+note over gen : alreadyTransformed 记录已经处理过的 Transformation；<br/>再次遇到时直接返回它对应的节点编号。
+gen -> gen : <font:monospaced>translatorMap.get(transform.getClass())</font>
+gen -> gen : <font:monospaced>transform(input)</font>：先递归处理输入
+gen -> tt : <font:monospaced>translateForStreaming(transform, context)</font>
+tt -> graph : <font:monospaced>addOperator(...)</font> / <font:monospaced>addSource(...)</font> / <font:monospaced>addSink(...)</font>
+graph -> node : <font:monospaced>new StreamNode(id, slotSharingGroup, coLocationGroup, operatorFactory, operatorName, jobVertexClass)</font>
+node --> graph : <font:monospaced>StreamNode</font>
+graph --> tt : 节点编号
+tt -> graph : <font:monospaced>addEdge(inputId, outputId, typeNumber)</font>
+tt --> gen : <font:monospaced>Collection~Integer~</font>：生成的节点编号
+end
+gen --> env : <font:monospaced>StreamGraph</font>
+note over exec, gen : 这一阶段只构建图，不运行作业。<br/>PartitionTransformation 不产生算子，<br/>只在它与下游之间的边上设置分区器。
+@enduml

@@ -1,0 +1,25 @@
+@startuml
+participant "Client" as client << 用户程序 >>
+participant "TableEnvironmentImpl" as env << table-api-java >>
+participant "PlannerBase" as base << planner >>
+participant "ParserImpl" as impl << planner >>
+participant "ExtendedParser" as ext << 命令解析 >>
+participant "CalciteParser" as cp << planner >>
+participant "SqlParser" as sp << Calcite >>
+
+client -> env : <font:monospaced>executeSql("INSERT INTO bh_sink SELECT ...")</font>
+env -> base : <font:monospaced>getPlanner().getParser()</font>
+base --> env : <font:monospaced>ParserImpl</font>（按 SQL 方言缓存）
+env -> impl : <font:monospaced>parse(statement)</font>
+impl -> ext : <font:monospaced>EXTENDED_PARSER.parse(statement)</font>
+ext --> impl : <font:monospaced>Optional.empty()</font>
+note over ext : SET、RESET、CLEAR、HELP、QUIT 等命令<br/>在这里直接返回 Operation，<br/>不经过 Calcite。
+impl -> cp : <font:monospaced>parseSqlList(statement)</font>
+cp -> sp : <font:monospaced>SqlParser.create(sql, config)</font>
+sp --> cp : <font:monospaced>SqlParser</font>
+cp -> sp : <font:monospaced>parseStmtList()</font>
+sp --> cp : <font:monospaced>SqlNodeList</font>（未校验）
+cp --> impl : <font:monospaced>SqlNodeList</font>（语法错误转为 SqlParserException）
+impl -> impl : <font:monospaced>checkArgument(parsed.size() == 1, "only single statement supported")</font>
+note over impl, cp : 此时尚未检查表和列是否存在。<br/>校验在下一阶段完成。
+@enduml

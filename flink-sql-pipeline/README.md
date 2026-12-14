@@ -30,15 +30,14 @@ index.html, 1-*.html ...     页面
 assets/style.css, app.js     页面样式与导航高亮
 assets/stages.js             总览页的“阶段”切换组件
 diagrams/*.svg               十九张图（总览、八张类图、八张时序图、两张流程图，其中一张是优化程序链）
-diagrams/*-stage?.drawio     八张类图和八张时序图的源文件，可用 draw.io 打开和编辑；对应的 .svg 由它导出
-diagrams/preview/*.png       不用浏览器查看图时的 PNG 预览（类图和时序图由 draw.io 导出，带中文；三张流程图的预览不含中文字形）
+diagrams/*-stage?.puml       八张类图和八张时序图的 PlantUML 源文件，可用 PlantUML 重新渲染；对应的 .svg 由构建脚本生成
+diagrams/preview/*.png       不用浏览器查看图时的 PNG 预览（类图和时序图由 PlantUML 渲染，带中文；三张流程图的预览不含中文字形）
 verify/PipelineProbe.java    逐阶段打印产物并运行示例作业
 verify/run.sh                编译并运行探针
 demo-out/demo-output.txt     探针的原始输出
 sql/sample.sql               示例作业
-tools/build.py               流程图的定义与页面装配；类图和时序图读取 draw.io 的导出结果
-tools/export_drawio.sh       把 diagrams/*.drawio 导出为 .svg 和 PNG 预览（需要 draw.io 桌面命令行）
-tools/legacy_svgkit_uml.py   改用 draw.io 之前用绘图库画类图和时序图的旧定义，仅供回溯，构建不再使用
+tools/build.py               流程图的定义与页面装配；类图和时序图用 PlantUML 渲染
+tools/legacy_svgkit_uml.py   改用 PlantUML 之前用绘图库画类图和时序图的旧定义，仅供回溯，构建不再使用
 tools/write_pages.py         第 2 到第 8 阶段页面的正文
 ```
 
@@ -47,8 +46,7 @@ tools/write_pages.py         第 2 到第 8 阶段页面的正文
 ```bash
 FLINK_HOME=/path/to/flink-1.19.2 bash verify/run.sh   # 逐阶段打印产物并运行示例作业
 python3 tools/write_pages.py                          # 由正文生成第 2 到第 8 阶段的页面
-bash tools/export_drawio.sh                           # 修改过 .drawio 文件后重新导出类图和时序图
-python3 tools/build.py                                # 重新生成流程图，并把所有图写回页面
+python3 tools/build.py                                # 重新生成全部图，并写回页面（UML 图需要 Java 和 PlantUML）
 ```
 
 探针直接调用规划器的内部方法，因此运行时用 `opt/flink-table-planner_2.12-*.jar` 代替了 `lib/flink-table-planner-loader-*.jar`。

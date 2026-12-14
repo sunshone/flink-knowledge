@@ -1,0 +1,86 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+class "TableEnvironmentImpl" as TableEnvironmentImpl {
+  planner: Planner
+  
+  executeSql(statement)
+  explainSql(statement, format, details)
+}
+interface "Planner" as Planner {
+  getParser(): Parser
+  translate(modifyOperations)
+  explain(operations, ...)
+}
+abstract class "PlannerBase" as PlannerBase {
+  parserFactory
+  parser
+  currentDialect
+  
+  getParser()
+}
+interface "Parser" as Parser {
+  parse(statement): List~Operation~
+}
+class "ParserImpl" as ParserImpl {
+  catalogManager
+  validatorSupplier
+  calciteParserSupplier
+  
+  parse(statement)
+}
+interface "ParserFactory" as ParserFactory {
+  create(context): Parser
+}
+class "DefaultParserFactory" as DefaultParserFactory {
+  create(context)
+}
+class "CalciteParser" as CalciteParser {
+  config: SqlParser.Config
+  
+  parse(sql): SqlNode
+  parseSqlList(sql): SqlNodeList
+}
+class "ExtendedParser" as ExtendedParser {
+  parse(statement): Optional~Operation~
+}
+class "SqlParser" as SqlParser << external >> << Calcite >> {
+  create(sql, config)
+  parseStmtList()
+}
+class "SqlNode" as SqlNode << external >> {
+  kind: SqlKind
+  
+  getKind()
+  toSqlString()
+}
+class "SqlCall" as SqlCall << external >> {
+  operator
+  operandList
+}
+class "SqlIdentifier" as SqlIdentifier << external >> {
+  names
+}
+class "SqlLiteral" as SqlLiteral << external >> {
+  value
+}
+class "SqlNodeList" as SqlNodeList << external >> {
+  getList()
+}
+
+TableEnvironmentImpl --> Planner : getPlanner()
+Planner <|.. PlannerBase
+Parser <|.. ParserImpl
+ParserFactory <|.. DefaultParserFactory
+PlannerBase ..> ParserImpl : «create» getParser() 创建一次并缓存
+DefaultParserFactory ..> ParserImpl : «create»
+ParserImpl ..> CalciteParser : calciteParserSupplier
+ParserImpl ..> ExtendedParser : 先尝试解析命令
+CalciteParser ..> SqlParser : SqlParser.create(sql, config)
+SqlParser ..> SqlNode : parseStmtList() 的元素类型
+SqlNode <|-- SqlCall
+SqlNode <|-- SqlIdentifier
+SqlNode <|-- SqlLiteral
+SqlNode <|-- SqlNodeList
+@enduml

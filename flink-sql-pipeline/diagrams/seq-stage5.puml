@@ -1,0 +1,22 @@
+@startuml
+participant "PlannerBase" as base << planner >>
+participant "ExecNodeGraphGenerator" as gen << planner >>
+participant "StreamPhysicalRel" as rel << 物理计划节点 >>
+participant "ExecNode" as node << StreamExecCalc 等 >>
+participant "ExecNodeGraphProcessor" as proc << processor >>
+
+note over base : 先检查根节点都是 FlinkPhysicalRel，否则抛出 TableException。
+base -> gen : <font:monospaced>generate([StreamPhysicalSink], isCompiled = false)</font>
+loop 每个物理节点（后序遍历：先输入，后自身）
+gen -> gen : <font:monospaced>visitedRels.get(rel)</font>：同一个 RelNode 只转换一次
+gen -> gen : <font:monospaced>generate(input)</font>：递归处理所有输入
+gen -> rel : <font:monospaced>translateToExecNode(isCompiled)</font>
+rel -> node : <font:monospaced>new StreamExecCalc(projection, condition, ...)</font>
+node --> rel : <font:monospaced>ExecNode</font>
+rel --> gen : <font:monospaced>ExecNode</font>
+gen -> node : <font:monospaced>setInputEdges([ExecEdge(source = input, target = this)])</font>
+end
+gen --> base : <font:monospaced>ExecNodeGraph(rootNodes)</font>
+base -> proc : <font:monospaced>process(graph, context)</font>
+note over proc : 流模式（StreamPlanner）没有注册任何处理器；<br/>批模式有多个处理器，例如检测并拆解死锁、<br/>把多个算子合并成多输入节点、<br/>为缺少哈希 Exchange 的输入补充 Exchange 节点。
+@enduml

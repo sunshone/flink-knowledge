@@ -1,0 +1,88 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+class "PipelineExecutorUtils" as PipelineExecutorUtils {
+  getJobGraph(pipeline, configuration, classLoader)
+}
+class "StreamGraphHasherV2" as StreamGraphHasherV2 {
+  traverseStreamGraphAndGenerateHashes(streamGraph)
+}
+interface "FlinkPipelineTranslator" as FlinkPipelineTranslator {
+  translateToJobGraph(...)
+  translateToJSONExecutionPlan(...)
+}
+class "StreamingJobGraphGenerator" as StreamingJobGraphGenerator {
+  streamGraph
+  jobGraph
+  chainedConfigs
+  
+  createJobGraph(classLoader, streamGraph, jobID)
+  setChaining(...)
+  createChain(...)
+  createJobVertex(...)
+  setPhysicalEdges()
+  isChainable(edge, streamGraph)
+  configureCheckpointing()
+}
+class "JobEdge" as JobEdge {
+  source
+  target
+  distributionPattern
+  
+  getSourceId()
+  getDistributionPattern()
+}
+class "StreamGraphTranslator" as StreamGraphTranslator {
+  translateToJobGraph(...)
+}
+class "IntermediateDataSet" as IntermediateDataSet {
+  id
+  producer
+  resultType
+  
+  getId()
+  getProducer()
+}
+class "JobGraph" as JobGraph {
+  taskVertices
+  snapshotSettings
+  
+  addVertex(vertex)
+  getCheckpointingSettings()
+}
+class "JobVertex" as JobVertex {
+  name
+  parallelism
+  inputs
+  results
+  
+  setParallelism(p)
+  connectNewDataSetAsInput(...)
+  getProducedDataSets()
+}
+class "StreamConfig" as StreamConfig {
+  config
+  
+  setChainStart()
+  setChainIndex(i)
+  setTransitiveChainedTaskConfigs(configs)
+  isChainStart() / isChainEnd()
+}
+class "JobCheckpointingSettings" as JobCheckpointingSettings {
+  checkpointCoordinatorConfiguration
+}
+
+PipelineExecutorUtils ..> FlinkPipelineTranslator : getJobGraph(...)
+FlinkPipelineTranslator <|.. StreamGraphTranslator
+StreamGraphTranslator ..> StreamingJobGraphGenerator : «create» streamGraph.getJobGraph(classLoader, jobID)
+StreamingJobGraphGenerator ..> StreamGraphHasherV2 : 生成算子哈希
+StreamingJobGraphGenerator ..> JobGraph : «create» addVertex(...)
+StreamingJobGraphGenerator ..> JobVertex : «create» new JobVertex(...)
+StreamingJobGraphGenerator ..> JobEdge : connect(...)
+StreamingJobGraphGenerator ..> IntermediateDataSet : connectNewDataSetAsInput(...)
+JobVertex --> JobEdge : inputs
+JobEdge --> IntermediateDataSet : source
+JobVertex --> StreamConfig : 即链头的 StreamConfig
+StreamingJobGraphGenerator ..> JobCheckpointingSettings : «create» configureCheckpointing()
+@enduml

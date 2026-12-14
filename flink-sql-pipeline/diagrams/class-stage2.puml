@@ -1,0 +1,82 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+interface "Operation" as Operation {
+  asSummaryString()
+}
+interface "QueryOperation" as QueryOperation {
+  getResolvedSchema()
+  getChildren()
+}
+class "PlannerQueryOperation" as PlannerQueryOperation {
+  calciteTree: RelNode
+  
+  getCalciteTree()
+}
+class "SqlNodeToOperationConversion" as SqlNodeToOperationConversion {
+  flinkPlanner
+  catalogManager
+  
+  convert(planner, catalogManager, sqlNode)
+  convertValidatedSqlNode(...)
+  convertSqlInsert(...)
+}
+class "FlinkPlannerImpl" as FlinkPlannerImpl {
+  validator
+  
+  validate(sqlNode): SqlNode
+  rel(validatedSqlNode): RelRoot
+}
+class "SqlValidator / SqlToRelConverter" as SqlValidatorSqlToRelConverter << external >> {
+  validate(sqlNode)
+  convertQuery(sqlNode)
+}
+interface "ModifyOperation" as ModifyOperation {
+  getChild(): QueryOperation
+}
+class "SinkModifyOperation" as SinkModifyOperation {
+  contextResolvedTable
+  dynamicOptions
+  
+  getChild()
+  getDynamicOptions()
+}
+class "SqlNodeConverters" as SqlNodeConverters {
+  CLASS_CONVERTERS
+  SQLKIND_CONVERTERS
+  
+  convertSqlNode(node, context)
+}
+interface "ExecutableOperation" as ExecutableOperation {
+  execute(ctx)
+}
+class "CreateTableOperation" as CreateTableOperation {
+  catalogTable: CatalogTable
+  tableIdentifier
+  
+  getCatalogTable()
+  getTableIdentifier()
+}
+interface "SqlNodeConverter" as SqlNodeConverter {
+  supportedSqlKinds()
+  convertSqlNode(node, context)
+}
+class "SqlQueryConverter" as SqlQueryConverter {
+  convertSqlNode(node, context)
+}
+
+QueryOperation <|.. PlannerQueryOperation
+ModifyOperation <|.. SinkModifyOperation
+CreateTableOperation -- ExecutableOperation : 经 CreateOperation 间接实现
+SinkModifyOperation --> PlannerQueryOperation : child
+SqlNodeToOperationConversion ..> SqlNodeConverters : 先查转换器
+SqlNodeConverters --> SqlNodeConverter : 先按类、再按 SqlKind 查找
+SqlNodeConverter <|.. SqlQueryConverter
+SqlNodeToOperationConversion ..> FlinkPlannerImpl : validate(sqlNode)
+FlinkPlannerImpl ..> SqlValidatorSqlToRelConverter : 委派给 Calcite
+SqlQueryConverter ..> FlinkPlannerImpl : rel(node)（经 SqlNodeConvertContext.toRelRoot）
+Operation <|-- QueryOperation
+Operation <|-- ModifyOperation
+Operation <|-- ExecutableOperation
+@enduml

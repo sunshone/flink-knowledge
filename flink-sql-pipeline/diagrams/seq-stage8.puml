@@ -1,0 +1,30 @@
+@startuml
+participant "TableEnvironmentImpl" as env << table-api-java >>
+participant "Executor" as exec << DefaultExecutor >>
+participant "PipelineExecutorUtils" as utils << flink-clients >>
+participant "StreamGraphTranslator" as tr << flink-clients >>
+participant "StreamingJobGraphGenerator" as gen << streaming-api >>
+participant "JobGraph" as job << flink-runtime >>
+
+env -> exec : <font:monospaced>createPipeline(transformations, tableConfig, jobName)</font>
+exec -> exec : <font:monospaced>executionEnvironment.generateStreamGraph(transformations)</font>（第 7 阶段）
+exec --> env : <font:monospaced>StreamGraph</font>（它实现了 Pipeline 接口）
+env -> exec : <font:monospaced>executeAsync(pipeline)</font>
+exec -> exec : <font:monospaced>executionEnvironment.executeAsync(streamGraph)</font>
+exec -> exec : → <font:monospaced>PipelineExecutor.execute(streamGraph, configuration, classLoader)</font>
+exec -> utils : <font:monospaced>getJobGraph(pipeline, configuration, classLoader)</font>（由 PipelineExecutor 的实现调用）
+utils -> utils : <font:monospaced>FlinkPipelineTranslationUtil.getJobGraph(classLoader, pipeline, configuration, parallelism)</font> 选择 translator
+utils -> tr : <font:monospaced>translateToJobGraph(pipeline, configuration, parallelism)</font>
+tr -> gen : <font:monospaced>streamGraph.getJobGraph(classLoader, jobID)</font>
+gen -> gen : preValidate → 生成算子哈希 → setChaining(createChain)
+loop 每条算子链（createChain 回到链头时调用 createJobVertex）
+gen -> job : <font:monospaced>jobGraph.addVertex(new JobVertex(...))</font>
+end
+gen -> gen : 设置输出 → setPhysicalEdges → setSlotSharingAndCoLocation → setManagedMemoryFraction → configureCheckpointing
+gen -> job : <font:monospaced>setSnapshotSettings(...)</font>, <font:monospaced>setExecutionConfig(...)</font>, <font:monospaced>setJobConfiguration(...)</font>
+gen -> gen : 并行序列化各顶点的 StreamConfig，等待全部完成
+gen --> tr : <font:monospaced>JobGraph</font>
+tr --> utils : <font:monospaced>JobGraph</font>
+utils --> exec : <font:monospaced>JobGraph</font>
+note over utils, job : 执行器随后把 JobGraph 提交给集群，<br/>JobMaster 把它展开成 ExecutionGraph。<br/>这已超出本页的范围。
+@enduml

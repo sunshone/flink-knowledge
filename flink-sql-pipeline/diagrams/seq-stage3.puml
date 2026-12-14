@@ -1,0 +1,24 @@
+@startuml
+participant "TableEnvironmentImpl" as env << table-api-java >>
+participant "PlannerBase" as base << planner >>
+participant "SinkModifyOperation" as op << operations >>
+participant "FlinkRelBuilder" as rb << planner >>
+participant "FactoryUtil" as fu << factories >>
+participant "DynamicSinkUtils" as utils << planner >>
+
+env -> base : <font:monospaced>translate([SinkModifyOperation])</font>
+base -> base : <font:monospaced>beforeTranslation()</font>：记录翻译开始时间等上下文
+base -> base : <font:monospaced>translateToRel(modifyOperation)</font>
+base -> op : <font:monospaced>getChild()</font>
+op --> base : <font:monospaced>PlannerQueryOperation</font>
+base -> rb : <font:monospaced>queryOperation(child).build()</font>
+note over rb : 把第 2 阶段保存在 PlannerQueryOperation 中的 RelNode 原样压入并取出。
+rb --> base : <font:monospaced>RelNode</font>（LogicalAggregate ...）
+base -> base : <font:monospaced>getTableSink(contextResolvedTable, dynamicOptions)</font>
+base -> fu : <font:monospaced>createDynamicTableSink(factory, identifier, table, ...)</font>
+fu --> base : <font:monospaced>DynamicTableSink</font>（与 ResolvedCatalogTable 一起包装成 Option）
+base -> utils : <font:monospaced>convertSinkToRel(relBuilder, input, sinkOperation, sink)</font>
+utils -> utils : 准备 sink（校验分区、OVERWRITE、元数据），校验查询与 sink 的列类型，必要时插入隐式 CAST
+utils --> base : <font:monospaced>LogicalSink</font>
+note over base, rb : translate() 随后依次执行 optimize、<br/>translateToExecNodeGraph、translateToPlan，<br/>对应第 4、5、6 阶段。
+@enduml

@@ -1,0 +1,67 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+abstract class "ExecNodeBase" as ExecNodeBase {
+  transformation
+  
+  translateToPlan(planner)  final
+  translateToPlanInternal(planner, config)  abstract
+}
+interface "SingleTransformationTranslator" as SingleTransformationTranslator
+class "CommonExecCalc" as CommonExecCalc {
+  projection
+  condition
+  
+  translateToPlanInternal(planner, config)
+}
+class "ExecNodeConfig" as ExecNodeConfig {
+  tableConfig
+  nodeConfig
+  isCompiled
+  
+  of(tableConfig, nodeConfig, isCompiled)
+}
+interface "StreamOperatorFactory" as StreamOperatorFactory {
+  createStreamOperator(parameters)
+  getChainingStrategy()
+}
+class "SimpleOperatorFactory" as SimpleOperatorFactory {
+  operator
+}
+class "CodeGenOperatorFactory" as CodeGenOperatorFactory {
+  generatedClass
+}
+abstract class "Transformation" as Transformation {
+  name
+  parallelism
+  outputType
+  
+  getInputs()  abstract
+  setParallelism(p)
+}
+class "OneInputTransformation" as OneInputTransformation {
+  operatorFactory
+  input
+}
+class "PartitionTransformation" as PartitionTransformation {
+  partitioner
+  exchangeMode
+}
+class "SinkTransformation" as SinkTransformation {
+  sink
+  chainingStrategy
+}
+
+ExecNodeBase ..> SingleTransformationTranslator : instanceof 检查
+SingleTransformationTranslator <|.. CommonExecCalc
+ExecNodeBase ..> ExecNodeConfig : «create»
+ExecNodeBase ..> Transformation : «create» translateToPlanInternal() 创建
+StreamOperatorFactory <|.. SimpleOperatorFactory
+StreamOperatorFactory <|.. CodeGenOperatorFactory
+CommonExecCalc ..> CodeGenOperatorFactory : «create»
+OneInputTransformation --> StreamOperatorFactory : operatorFactory
+Transformation <|-- OneInputTransformation
+Transformation <|-- PartitionTransformation
+Transformation <|-- SinkTransformation
+@enduml

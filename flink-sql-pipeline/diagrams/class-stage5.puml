@@ -1,0 +1,83 @@
+@startuml
+!pragma layout smetana
+set separator none
+
+interface "FlinkPhysicalRel" as FlinkPhysicalRel << trait >> {
+  translateToExecNode(isCompiled)
+}
+interface "StreamPhysicalRel" as StreamPhysicalRel {
+  requireWatermark
+}
+interface "BatchPhysicalRel" as BatchPhysicalRel
+class "StreamPhysicalCalc" as StreamPhysicalCalc {
+  calcProgram: RexProgram
+  outputRowType
+  
+  translateToExecNode()
+}
+class "ExecNodeGraphGenerator" as ExecNodeGraphGenerator {
+  visitedRels: IdentityHashMap
+  
+  generate(relNodes, isCompiled): ExecNodeGraph
+  generate(rel, isCompiled): ExecNode~?~
+}
+interface "ExecNodeTranslator" as ExecNodeTranslator {
+  translateToPlan(planner)
+}
+interface "ExecNode" as ExecNode {
+  getDescription()
+  getInputEdges()
+}
+abstract class "ExecNodeBase" as ExecNodeBase {
+  persistedConfig
+  inputEdges
+  
+  translateToPlan(planner)
+  setInputEdges(edges)
+}
+class "CommonExecCalc" as CommonExecCalc {
+  projection
+  condition
+  
+  translateToPlanInternal(planner, config)
+}
+class "StreamExecCalc" as StreamExecCalc
+class "ExecNodeGraph" as ExecNodeGraph {
+  rootNodes
+  
+  getRootNodes()
+}
+class "ExecEdge" as ExecEdge {
+  source
+  target
+  shuffle
+  exchangeMode
+}
+interface "StreamExecNode" as StreamExecNode
+class "StreamExecSink" as StreamExecSink {
+  tableSinkSpec（CommonExecSink）
+  inputChangelogMode
+  upsertMaterialize
+  inputUpsertKey
+  
+  translateToPlanInternal(planner, config)
+}
+interface "ExecNodeGraphProcessor" as ExecNodeGraphProcessor {
+  process(graph, context)
+}
+
+StreamPhysicalCalc -- StreamPhysicalRel : 继承
+ExecNodeGraphGenerator ..> FlinkPhysicalRel : translateToExecNode()
+ExecNodeGraphGenerator ..> ExecNodeGraph : «create» new ExecNodeGraph(rootNodes)
+ExecNodeGraphProcessor ..> ExecNodeGraph : process(graph, context)；流模式没有注册处理器
+ExecNodeGraphGenerator ..> ExecEdge : «create» 为每个输入连接 ExecEdge
+ExecNode <|.. ExecNodeBase
+ExecNode <|-- StreamExecNode
+ExecEdge --> ExecNode : source / target
+StreamExecNode <|.. StreamExecSink
+FlinkPhysicalRel <|-- StreamPhysicalRel
+FlinkPhysicalRel <|-- BatchPhysicalRel
+ExecNodeTranslator <|-- ExecNode
+ExecNodeBase <|-- CommonExecCalc
+CommonExecCalc <|-- StreamExecCalc
+@enduml

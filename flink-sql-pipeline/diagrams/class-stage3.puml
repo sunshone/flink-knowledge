@@ -1,0 +1,65 @@
+@startuml
+!pragma layout smetana
+set separator none
+left to right direction
+
+class "SinkModifyOperation" as SinkModifyOperation {
+  contextResolvedTable
+  child: QueryOperation
+  
+  getChild()
+}
+abstract class "PlannerBase" as PlannerBase {
+  catalogManager
+  
+  translate(modifyOperations)
+  translateToRel(modifyOperation)
+  optimize(relNode)
+  translateToExecNodeGraph(...)
+  translateToPlan(execGraph)
+}
+class "StreamPlanner" as StreamPlanner {
+  getOptimizer()
+  translateToPlan(execGraph)
+}
+class "BatchPlanner" as BatchPlanner {
+  getOptimizer()
+  translateToPlan(execGraph)
+}
+class "FlinkRelBuilder" as FlinkRelBuilder {
+  queryOperation(query)
+  push(rel)
+  build(): RelNode
+}
+class "DynamicSinkUtils" as DynamicSinkUtils {
+  convertSinkToRel(...)
+  validateSchemaAndApplyImplicitCast(...)
+}
+class "LogicalSink" as LogicalSink {
+  tableSink
+  input
+  
+  create(...)
+}
+class "RelNode" as RelNode << external >> << Calcite >> {
+  explain()
+  getInputs()
+}
+class "LogicalAggregate / LogicalFilter / LogicalTableScan" as LogicalAggregateLogicalFilterLogicalTableScan << external >>
+class "LogicalLegacySink" as LogicalLegacySink {
+  sink
+  input
+  
+  create(...)
+}
+
+PlannerBase --> SinkModifyOperation : translateToRel(modifyOperation)
+PlannerBase ..> FlinkRelBuilder : queryOperation(child).build()
+PlannerBase ..> DynamicSinkUtils : DynamicTableSink
+DynamicSinkUtils ..> LogicalSink : «create»
+LogicalSink -- RelNode
+LogicalLegacySink -- RelNode
+LogicalAggregateLogicalFilterLogicalTableScan -- RelNode
+PlannerBase <|-- StreamPlanner
+PlannerBase <|-- BatchPlanner
+@enduml

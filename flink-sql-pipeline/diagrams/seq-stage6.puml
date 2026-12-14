@@ -1,0 +1,32 @@
+@startuml
+participant "StreamPlanner" as planner << planner >>
+participant "StreamExecSink" as sink << ExecNode >>
+participant "StreamExecGroupAggregate" as agg << ExecNode >>
+participant "StreamExecExchange" as exchange << ExecNode >>
+participant "StreamExecCalc" as calc << ExecNode >>
+participant "CalcCodeGenerator" as gen << codegen >>
+participant "Transformation" as tr << api.dag >>
+
+planner -> sink : <font:monospaced>translateToPlan(planner)</font>
+sink -> sink : <font:monospaced>transformation == null</font>：只翻译一次，之后直接复用缓存
+sink -> agg : <font:monospaced>getInputEdges().get(0).translateToPlan(planner)</font>
+agg -> exchange : <font:monospaced>getInputEdges().get(0).translateToPlan(planner)</font>
+exchange -> calc : <font:monospaced>getInputEdges().get(0).translateToPlan(planner)</font>
+calc -> calc : <font:monospaced>ExecNodeConfig.of(tableConfig, persistedConfig, isCompiled)</font>
+calc -> gen : <font:monospaced>CalcCodeGenerator.generateCalcOperator(...)</font>
+note over gen : 生成的算子是一段 Java 源码（Janino 编译），<br/>由 CodeGenOperatorFactory 携带，在 TaskManager 上实例化。
+gen --> calc : <font:monospaced>CodeGenOperatorFactory</font>
+calc -> tr : <font:monospaced>new OneInputTransformation(input, "Calc[2]", factory, outputType, parallelism)</font>
+note over calc, tr : 每个节点翻译完自己的 Transformation 后都留在 <font:monospaced>translateToPlan</font> 中检查：<br/><font:monospaced>this instanceof SingleTransformationTranslator</font> 且<br/><font:monospaced>inputsContainSingleton(transformation)</font> 时 <font:monospaced>setParallelism(1)</font>
+calc --> exchange : <font:monospaced>Transformation</font>（Calc）
+exchange -> tr : <font:monospaced>new PartitionTransformation(input, new KeyGroupStreamPartitioner(keySelector, 128))</font>
+exchange -> exchange : <font:monospaced>createTransformationMeta("exchange", config).fill(transformation)</font>：名称 Exchange[3]
+exchange --> agg : <font:monospaced>PartitionTransformation</font>（Exchange[3]）
+agg -> tr : <font:monospaced>new OneInputTransformation(exchange, "GroupAggregate[4]", factory, ...)</font>
+agg --> sink : <font:monospaced>Transformation</font>（GroupAggregate）
+sink -> tr : <font:monospaced>DataStreamSink.forSink(dataStream, sink, ...)</font>：<font:monospaced>new SinkTransformation(input, sink, outputType, "Sink", parallelism, ...)</font>
+note over tr : SinkTransformation 只保存 Sink，不带算子工厂；<br/>SinkWriterOperatorFactory 在第 7 阶段<br/>由 SinkTransformationTranslator 创建。
+sink --> planner : <font:monospaced>SinkTransformation</font>
+planner -> planner : 返回 <font:monospaced>transformations ++ planner.extraTransformations</font>
+note over calc, gen : 翻译顺序从 sink 出发递归向下：<br/>输入的 Transformation 先生成，<br/>所以每个节点都能直接引用它的输入。
+@enduml
