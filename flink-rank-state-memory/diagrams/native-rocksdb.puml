@@ -1,0 +1,30 @@
+@startuml
+title 原生 Flink 1.19（EmbeddedRocksDBStateBackend）：每个 key 的状态是 RocksDB 里的字节
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "Java 堆" as jvm #DCFCE7 {
+  rectangle "函数对象里的 dataState\nRocksDBValueState / RocksDBMapState" as handle
+  rectangle "每个 backend 一份的序列化工具\nColumnFamilyHandle、WriteOptions\nDataOutputSerializer、DataInputDeserializer\nSerializedCompositeKeyBuilder\n（没有任何按 key 存活的对象）" as tools
+  rectangle "Guava 缓存仍然在堆上\nmaximumSize(lruCacheSize)，单位是 key 的个数\nTop-1：RowData 拷贝\nTop-N：TopNBuffer（TreeMap 与 RowData 拷贝）\n（函数代码不区分 backend）" as gcache
+  handle -[hidden]right- tools
+  handle -[hidden]down- gcache
+}
+
+database "RocksDB（堆外内存与磁盘）" as db #DBEAFE {
+  rectangle "Top-1\nkey：序列化的复合键\n（key-group | key | namespace）\nvalue：序列化的 RowData" as r1
+  rectangle "Top-N\nkey：复合键（key-group | key | namespace）\n再接 user key（序列化的 sort key）\n每个不同的 sort key 一条记录\nvalue：序列化的 List<RowData>" as rN
+  rectangle "FirstN\nkey：序列化的复合键\nvalue：序列化的 Integer" as rF
+  r1 -[hidden]down- rN
+  rN -[hidden]down- rF
+}
+
+handle ..> db : 每次读写都重新序列化 key\n（backend.db.get / put）\n读出的字节反序列化成临时对象
+gcache ..> handle : 缓存未命中时\n经 dataState 从 RocksDB 重建
+@enduml

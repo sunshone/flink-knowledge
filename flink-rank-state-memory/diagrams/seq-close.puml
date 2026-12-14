@@ -1,0 +1,49 @@
+@startuml
+title close() 的销毁顺序：先放开指向行的裸指针，最后才释放行存储
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "StatefulTask\nfinish()\n~StatefulTask()" as task
+participant "FastTop1Ranker::close()\n（派生类）" as dc
+participant "cache_\nSimpleLRUCache" as cache
+participant "valueState_\nTypedValueState" as vs
+participant "AbstractTopNRanker::close()\n（基类）" as bc
+participant "keySerializer_\nkeySelector_" as ks
+participant "rankBackend_\nHeapKeyedStateBackend\n（含 HeapStateKeySpace）" as bk
+participant "container_\nRowContainer" as rc
+participant "StatefulOperator::close()" as so
+
+task -> dc : finish() → operatorChain_->close()\n（析构时再 close 一次，幂等）
+
+== 派生类：先销毁缓存与状态句柄 ==
+
+dc -> cache : ① cache_.reset() → ~SimpleLRUCache
+note right of cache
+  先 CHECK pinnedSize_ == 0
+  再 free(maxSize_)：逐个 freeEntry
+  delete 每个 Element 的 value（Top1Entry）和 Element
+end note
+dc -> vs : ② valueState_.reset()\n放开 storage 的一个 shared_ptr
+dc -> bc : AbstractTopNRanker::close()
+
+== 基类：按依赖的逆序释放 ==
+
+bc -> ks : ③ keySerializer_.reset()\n（持有 key ops 的裸指针）
+bc -> ks : ④ keySelector_.reset()\n（持有 key space 的裸指针）
+bc -> bk : ⑤ rankBackend_->close() → onClose()\n（析构函数不会自动 close）
+bk -> bk : registry_.clear()\n状态表与条目随最后一个\nshared_ptr 释放
+note right of bk
+  此时条目 key_.handle 指向的
+  key 行仍然有效
+end note
+bk -> bk : keySpace_.reset()\n（key 表、key 行容器、\nkey ops、key serializer）
+bk -> bk : keySerializer_.reset()
+bc -> bk : ⑥ rankBackend_.reset()
+bc -> rc : ⑦ container_.reset() → ~RowContainer → clear()
+note right of rc
+  最后释放行存储：
+  此时已没有任何指向各行的裸指针
+  clear() 释放行池与 string heap
+end note
+bc -> so : ⑧ StatefulOperator::close()\n（基类槽 keyedBackend_ 为空）
+@enduml

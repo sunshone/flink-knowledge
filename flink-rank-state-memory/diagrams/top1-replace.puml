@@ -1,0 +1,67 @@
+@startuml
+title Top-1：更好的输入行替换旧 Top-1 行——分配了什么，什么在排队等擦除
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "processRow\nFastTop1Ranker" as pr
+participant "CachePin" as pin
+participant "SimpleLRUCache" as cache
+participant "container_\nRowContainer\n（operator 叶子池）" as rc
+participant "valueState_\nTypedValueState →\nStateTable" as vs
+participant "pendingErases_\nemissions_" as pend
+participant "addInput\n批边界" as ai
+
+pr -> pin : CachePin pin(*this, key)
+pin -> cache : get(keyBytes_)
+cache --> pin : 命中：Element（numPins 加 1，\n移到 lruList_ 尾部）
+pr -> pr : prev = pin.entry().row\ncompareSortKeys(inputRow, prev) < 0\n（严格更优才替换）
+
+== 1. 新行：分配 ==
+
+pr -> rc : storeRow(inputRow)\ncontainer_->newRow()
+note right of rc
+  定长部分取自行池 rows_（AllocationPool），
+  优先复用容器空闲链表里的行
+  各列值写入行内；变长值超过 12 字节的部分
+  从 string heap（HashStringAllocator）分配
+end note
+rc --> pr : row（char*，裸指针）
+
+== 2. 状态与缓存：write-through ==
+
+pr -> vs : valueState_->update(key, ns_, row)
+pr -> vs : 内部：装箱 eraseType(row)，\n即 make_shared 一个装着 row 的 char* 对象
+note right of vs
+  StateMap::put：已有条目直接复用，
+  e->state_ = 新的装箱指针
+  旧装箱对象的最后一个 shared_ptr 被覆盖，
+  随即释放（malloc 堆）
+end note
+pr -> cache : pin.entry().row = row
+
+== 3. 旧行：排队，不立即释放 ==
+
+pr -> pend : pendingErases_.push_back(prev)
+opt generateUpdateBefore_ 为真
+  pr -> pend : emit(prev, UPDATE_BEFORE, 1)
+end opt
+pr -> pend : emit(row, UPDATE_AFTER, 1)
+pr -> pin : ~CachePin()
+pin -> cache : release(keyBytes_)：numPins 减 1
+
+== 批边界：输出物化之后才擦除 ==
+
+ai -> rc : buildEmitRowVector(emissions_)\nextractColumn 把每列拷进新的输出向量
+note right of rc
+  输出向量在 operator 叶子池上分配
+  字符串 memcpy 进输出向量自己的 string buffer
+  到这里输出里不再有任何指针指回容器行
+end note
+ai -> rc : eraseRows(pendingErases_)
+note right of rc
+  prev 行：变长数据进 string heap 的空闲链表，
+  行本体置 free 位并串进容器空闲链表
+  两者都不归还 velox 内存池
+end note
+ai -> pend : pendingErases_.clear()
+@enduml

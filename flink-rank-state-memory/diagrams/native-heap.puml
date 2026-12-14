@@ -1,0 +1,34 @@
+@startuml
+title 原生 Flink 1.19（HashMapStateBackend）：每个 key 在 Java 堆上有什么
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "Java 堆：HashMapStateBackend\nheap 对象之间直接引用，没有序列化字节" as heap #DCFCE7 {
+  rectangle "共同层：所有 keyed state" as common #DCFCE7 {
+    rectangle "每个 key group 一张 CopyOnWriteStateMap\n桶数组 StateMapEntry[]" as map
+    rectangle "StateMapEntry\nkey（引用）、namespace（引用）、state\nnext、entryVersion、stateVersion、hash" as entry
+    rectangle "key 对象\nBinaryRowDataKeySelector.getKey\nprojection.apply(value).copy()\n每条输入记录拷贝一份分区 key" as keyobj
+    map --> entry : 桶链
+    entry ..> keyobj : key（引用）
+  }
+  rectangle "FastTop1Function（Top-1）\n\ndataState：HeapValueState<RowData>\nstate = inputRowSer.copy(input) 的一份 RowData 深拷贝\n\nkvCache：Guava Cache<RowData, RowData>，maximumSize(lruCacheSize)\n条目的 key 是当前 key 的引用，value 是同一个 RowData 拷贝\nwrite-behind：最新的 Top-1 行只在 snapshotState\n或条目被 SIZE 淘汰时才写进 dataState" as t1
+  rectangle "AppendOnlyTopNFunction（Top-N）\n\ndataState：HeapMapState\nMap<sortKey, List<RowData>> = HashMap\n每个不同的 sort key 一个条目，加一个 ArrayList<RowData>\n每行一份 inputRowSer.copy 拷贝；每次写入再浅拷贝一份 ArrayList\n\nkvSortedMap：Guava Cache<RowData, TopNBuffer>，maximumSize(lruCacheSize)\nTopNBuffer = TreeMap<sortKey, Collection<RowData>>\n每个 sort key 一个 TreeMap 条目，加一个 ArrayList\n树与状态共享同一批 RowData 拷贝对象" as tn
+  rectangle "AppendOnlyFirstNFunction（FirstN）\n\ncounterState：HeapValueState<Integer>\nstate = 一个 Integer 装箱对象\n没有缓存" as fn
+  common -[hidden]down- t1
+  t1 -[hidden]down- tn
+  tn -[hidden]down- fn
+}
+
+note bottom of heap
+  三个函数的 state 值都挂在共同层
+  StateMapEntry 的 state 字段上；
+  两个 Guava 缓存的 maximumSize
+  都以 key 的个数为单位。
+end note
+@enduml

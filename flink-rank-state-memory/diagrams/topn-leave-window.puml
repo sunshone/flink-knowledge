@@ -1,0 +1,46 @@
+@startuml
+title Top-N：一行离开名次窗口时——先出树、重写列表、排队，批边界才擦除行
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "processTopNWithRowNumber\nAppendOnlyTopNRanker" as pr
+participant "CachePin\nBuffer（multiset）" as buf
+participant "container_\nRowContainer\n（operator 叶子池）" as rc
+participant "listState_\n→ StateTable" as ls
+participant "HeapStateKeySpace\nkey 行的引用计数" as ks
+participant "pendingErases_\nemissions_" as pend
+participant "addInput\n批边界" as ai
+
+pr -> buf : CachePin pin(*this, key)\ncheckRange(inputRow, buffer)
+pr -> rc : storeRow(inputRow) → row
+pr -> ls : listState_->add(key, ns_, row)
+note right of ls
+  首次 add：getOrCreate 建一个 List
+  （make_shared<std::vector<…>>）并登记新条目
+  每行一个装箱对象 make_shared<const char*>(row)
+  追加到 List 尾部：List 保持到达顺序
+end note
+pr -> buf : TopNBuffer::insert(buffer, row)\nupper_bound 提示插入：一个红黑树节点
+pr -> pend : 位移链：对窗口内的每个后继行\nemit(prevRow, UPDATE_BEFORE, rank)\nemit(currentRow, UPDATE_AFTER, rank)
+
+== 树中行数超过 rankEnd：截断 ==
+
+pr -> buf : truncateOutOfWindow(key, buffer)
+pr -> pend : 第 rankEnd + 1 行起的每一行\npendingErases_.push_back(*it)
+pr -> buf : buffer.erase(firstErased, buffer.end())
+note right of buf : 树节点随 erase 释放（malloc 堆）；\n行本体此时不动
+pr -> ls : rewriteListState(key, buffer)
+pr -> ks : remove(key, ns_) → onEntryRemoved\n引用计数减 1，减到 0 时行进入 dirtyRows_
+pr -> ks : 按树的顺序逐个 add → onEntryAdded\n引用计数加 1
+note right of ks
+  同一批内先归零又回升的 key 行
+  在 advance() 的复核中存活
+end note
+pr -> buf : ~CachePin() → release
+
+== 批边界：输出物化之后才擦除 ==
+
+ai -> rc : buildEmitRowVector(emissions_)\n把本批发出的行（包括即将擦除的行）\n拷贝进新的输出向量
+ai -> rc : eraseRows(pendingErases_)\n离开窗口的行进入容器的空闲链表\n（不归还 velox 内存池）
+ai -> ks : rankBackend_->reclaim() → advance()\ndirtyRows_ 排序去重，计数仍为 0 的行才 eraseKey
+@enduml

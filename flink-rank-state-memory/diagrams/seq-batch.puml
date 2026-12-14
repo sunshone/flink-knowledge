@@ -1,0 +1,62 @@
+@startuml
+title 一个输入批的时间线：从 Java 侧 processElement 到批边界（每条记录一批）
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "GlutenOneInputOperator\n（Java）" as java
+participant "BlockingQueue\n（velox4j）" as q
+participant "addInput\nAbstractTopNRanker" as ai
+participant "keySelector_ / rankBackend_\nHeapStateKeySpace" as ks
+participant "processRow\n（派生类）" as pr
+participant "container_\nRowContainer" as rc
+participant "缓存与状态表\n（malloc 堆）" as st
+
+java -> q : processElement：一行输入转成 Arrow 向量\ninputQueue.put(rowVector)
+q -> ai : 驱动读走队列里的一个向量\n交给 addInput（每个向量 1 行）
+
+== 第 1、2 步：检查与清空 ==
+
+ai -> ai : checkInputRowKinds（只接受 INSERT）\nemissions_.clear()（保留容量）
+
+== 第 3 步：key probe ==
+
+ai -> ks : keySelector_->probe(inputVector)
+note right of ks
+  稳定哈希 → prepareForGroupProbe → groupProbe
+  未命中的 key 插入新 key 行（operator 叶子池）
+  registerNewRows：引用计数置 0，行进入 dirtyRows_
+  keys_ 每批重建：clear 后 reserve(numInput)
+end note
+
+== 第 4 步：解码 ==
+
+ai -> ai : decodeInputBatch\n每列一个 DecodedVector（首批分配，之后复用）
+
+== 第 5 步：逐行处理 ==
+
+loop 批中的每一行
+  ai -> pr : checkPartitionKeyNotNull(i)\nprocessRow(keys[i], i)
+  pr -> st : CachePin：命中则 pin\n未命中则读状态重放，可能淘汰别的条目
+  pr -> st : 读 / 写状态（write-through）
+  pr -> rc : 需要保存时 storeRow：newRow 并写入各列
+  pr -> ai : emit(...) 放入 emissions_\n退役的行放入 pendingErases_
+end
+
+== 第 6 步：输出物化 ==
+
+ai -> rc : buildEmitRowVector\n每列新建输出向量（operator 叶子池）\nextractColumn 把发出的行拷贝进去
+ai -> java : pushOutput → drainTaskOutput\n转成 RowData 发往下游
+
+== 第 7 步：批边界（三段顺序不能换） ==
+
+ai -> rc : container_->eraseRows(pendingErases_)\npendingErases_.clear()
+ai -> ai : keyBytes_.clear()
+ai -> ks : rankBackend_->reclaim()\n→ HeapStateKeySpace::advance()
+note right of ks
+  dirtyRows_ 排序去重
+  引用计数仍为 0 的 key 行才 eraseKey
+  （hashTable_->erase → key 行容器的 eraseRows）
+end note
+
+java -> q : 下一条记录：再完整走一遍以上七步
+@enduml

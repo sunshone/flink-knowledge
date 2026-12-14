@@ -1,0 +1,43 @@
+@startuml
+title 共享布局（二）：C++ 侧的两个内存域与各结构落在哪里
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 45
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "算子对象：AbstractTopNRanker 的派生类（Top-1 / Top-N / FirstN）\n只持有指针，自身不计费。成员：container_（unique_ptr<RowContainer>）、rankBackend_（unique_ptr<HeapKeyedStateBackend>）、\nkeySelector_（unique_ptr<KeySelector>）、cache_（unique_ptr<SimpleLRUCache>，只有 Top-1 与 Top-N 有）、\n状态句柄 valueState_ / listState_ / counterState_（shared_ptr<TypedValueState / TypedListState>）、\n批内临时成员 decodedInput_、pendingErases_、emissions_、keyBytes_" as op #FFFFFF
+
+rectangle "进程堆 malloc\n标准库容器、make_shared、new：不经任何 velox 内存池" as malloc #FEF3C7 {
+  rectangle "HeapKeyedStateBackend\n拥有者 rankBackend_\nStateRegistry registry_、keySerializer_" as backend
+  rectangle "HeapStateKeySpace\n拥有者 backend 的 keySpace_\nkey ops、key serializer、\nprobeKeyLookup_、dirtyRows_" as keyspace
+  rectangle "KeySelector 的 result_、keys_\n拥有者 keySelector_\nHeapProbeScratch：HashLookup、\nstableHashes、rowToDistinct" as scratch
+  rectangle "状态表\n拥有者：状态句柄 → storage 的 stateTable_\nHeapValueStateStorage / HeapListStateStorage\n→ StateTable → buckets_[key group]\n→ StateMap（默认 128 槽）→ StateMapEntry\n→ 状态值（装箱的 char*、List、计数器）" as state
+  rectangle "SimpleLRUCache\n拥有者 cache_\nkeys_（F14FastMap）、lruList_\n→ Element → Top1Entry / Buffer（multiset）" as lru
+  rectangle "批内临时成员\n拥有者：算子对象\ndecodedInput_、pendingErases_、\nemissions_、keyBytes_" as tmp
+  backend -[hidden]right- keyspace
+  backend -[hidden]down- state
+  state -[hidden]right- scratch
+  state -[hidden]down- lru
+  lru -[hidden]right- tmp
+}
+
+rectangle "operator 叶子池（velox）\n计入 velox 的内存统计与仲裁" as pool #DBEAFE {
+  database "行存储的定长行池\n拥有者 container_ 的 rows_\nRowContainer::rows_（AllocationPool）\n每个被存储的输入行占一行" as rows
+  rectangle "行存储的变长堆\n拥有者 container_ 的 stringAllocator_\n（HashStringAllocator）" as heap
+  database "key 表的 key 行\n拥有者 keyspace_ 的 HashTable::rows_\n（另一个 RowContainer）\nkey 列 + 尾部 BIGINT 引用计数" as keyrows
+  rectangle "key 表的哈希结构\n拥有者 keyspace_ 的 HashTable\nhashers、桶、HashLookup" as ht
+  rectangle "输出向量\n每批由算子在池上新建\nbuildEmitRowVector、buildEmitRowKinds\n随下游消费释放" as outvec
+  rows -[hidden]right- keyrows
+  rows -[hidden]down- heap
+  heap -[hidden]right- ht
+  ht -[hidden]down- outvec
+}
+
+op --> malloc : rankBackend_、keySelector_、cache_、\n状态句柄（shared_ptr）拥有其中的对象
+op --> pool : container_ 拥有行存储；\n输出向量每批在池上分配
+malloc ..> pool : key space 拥有 key 表；状态表与缓存里的\n char* 指向行存储的行（裸指针，不拥有）
+@enduml

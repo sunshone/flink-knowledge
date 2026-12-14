@@ -1,0 +1,37 @@
+@startuml
+title Top-1 内存模型：多个分区键时，有上限的只有缓存条目
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 40
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "同一个运行中的 Top-1 算子：每个写入过的分区键都留下 4 份常驻分配（key 行、状态条目、装箱指针、容器行），缓存条目另算" as all #FFFFFF {
+  rectangle "缓存中有条目的 key\n这一类 key 的个数不超过 maxSize_ = lruCapacity_\n（Top-1 的 rankEnd = 1，所以 lruCapacity_ = cacheSize）" as hot {
+    rectangle "key 表里的 key 行\n引用计数 = 1（一个状态条目）\n[ key 列 ][ int64 引用计数 ]" as kr1 #DBEAFE
+    rectangle "状态表里的 StateMapEntry\nkey_ 指向上面的 key 行\nstate_ → 装箱的 char*" as e1 #FEF3C7
+    rectangle "LRU 缓存里的 Element\nkey = 序列化后的 key 字节\nvalue → Top1Entry{ row }" as c1 #FEF3C7
+    database "container_ 里的一行\n这个 key 当前的 Top-1 行\n（旧 Top-1 行已被替换并回收）" as r1 #DBEAFE
+    kr1 -[hidden]right- e1
+    e1 -[hidden]right- c1
+    e1 -[hidden]down- r1
+    e1 ..> kr1 : key_
+    e1 ..> r1 : 装箱的 char*
+    c1 ..> r1 : Top1Entry.row
+  }
+  rectangle "缓存条目已被淘汰的 key\n这一类 key 的个数没有上限：\n随写入过的 key 数增长" as cold {
+    rectangle "key 表里的 key 行\n引用计数 = 1\n（状态条目还在，所以不会被回收）" as kr2 #DBEAFE
+    rectangle "状态表里的 StateMapEntry\n与缓存中有条目的 key 相同\nstate_ → 装箱的 char*" as e2 #FEF3C7
+    rectangle "没有 Element\nTop1Entry 与 Element 已被 delete\n下次触达这个 key 时从状态重放" as c2 #FFFFFF
+    database "container_ 里的一行\n与缓存中有条目的 key 相同\n（淘汰不释放任何行）" as r2 #DBEAFE
+    kr2 -[hidden]right- e2
+    e2 -[hidden]right- c2
+    e2 -[hidden]down- r2
+    e2 ..> kr2 : key_
+    e2 ..> r2 : 装箱的 char*
+  }
+}
+@enduml

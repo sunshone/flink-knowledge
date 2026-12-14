@@ -1,0 +1,70 @@
+@startuml
+title 所有权（二）：从状态句柄到状态表条目，再到行字节与 key 行
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 36
+skinparam ranksep 50
+
+class "TypedValueState<N, V> / TypedListState<N, T>" as TypedState {
+  - storage_ : shared_ptr<ValueStateStorage / ListStateStorage>
+}
+class "ValueStateStorage / ListStateStorage" as Storage <<abstract>> {
+  + value() / update() / get() / add()
+}
+class "HeapValueStateStorage / HeapListStateStorage" as HeapStorage {
+  - stateTable_ : shared_ptr<StateTable<...>>
+  - valueSerializer_ / elementSerializer_
+  - keySerializer_
+}
+class "StateTable<S>" as StateTable {
+  - buckets_ : vector<StateMap<S>>
+  - startKeyGroup_
+  + get(key, ns) : S
+  + put(key, ns, state)
+  + remove(key, ns)
+}
+class "StateMap<S>" as StateMap {
+  - primaryTable_ : vector<shared_ptr<StateMapEntry<S>>>
+  - incrementalRehashTable_
+  - observer_ : KeyRowLifecycleObserver*
+  + get() / putEntry() / remove()
+}
+class "StateMapEntry<S>" as Entry {
+  + key_ : StateKeyHandle
+  + namespace_ : shared_ptr<const Namespace>
+  + state_ : S
+  + hash_ : uint64_t
+  + next_ : shared_ptr<StateMapEntry<S>>
+  + entryVersion_ / stateVersion_
+}
+class StateKeyHandle {
+  - ops_ : const StateKeyOps*
+  - handle_ : const void*
+  - hash_ : uint64_t
+  - keyGroup_ : uint32_t
+}
+class VoidNamespace <<singleton>>
+class HeapStateKeyOps
+class "shared_ptr<const void>\n装箱的值" as Box
+class "container_ 的一行\nchar* 行字节" as Row
+class "key 表的一行\nkey 列 + int64 引用计数" as KeyRow
+class KeyRowLifecycleObserver <<interface>> {
+  + onEntryAdded(key)
+  + onEntryRemoved(key)
+}
+
+TypedState --> Storage : storage_
+Storage <|.. HeapStorage
+HeapStorage --> StateTable : stateTable_
+StateTable *-- "numKeyGroups" StateMap : buckets_[keyGroup - startKeyGroup_]
+StateMap o-- "*" Entry : 桶槽与 next_（shared_ptr）
+Entry *-- "1" StateKeyHandle : key_（值）
+Entry --> VoidNamespace : namespace_
+Entry --> Box : state_（Top-1 / Top-N：\nmake_shared<const char*>；\nFirstN：shared_ptr<int64_t> 的别名）
+StateKeyHandle ..> KeyRow : handle_（行地址，裸指针）
+StateKeyHandle --> HeapStateKeyOps : ops_（裸指针）
+Box ..> Row : 装箱的 char*（裸指针，不拥有）
+StateMap ..> KeyRowLifecycleObserver : observer_（条目增删时回调）
+@enduml

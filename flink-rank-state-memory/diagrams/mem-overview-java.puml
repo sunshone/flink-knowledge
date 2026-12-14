@@ -1,0 +1,44 @@
+@startuml
+title 共享布局（一）：Java 侧、JNI 边界与 C++ 侧的输入
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 40
+skinparam ranksep 55
+
+rectangle "Java 堆（JVM）" as jvm #DCFCE7 {
+  rectangle "GlutenOneInputOperator（每个算子一个）" as op {
+    rectangle "sessionResource_ : GlutenSessionResource\nMemoryManager（velox 根池 + 仲裁器）、Session\nArrow RootAllocator(Long.MAX_VALUE)\n不计入 Flink managed memory" as sr
+    rectangle "输入：FieldVector × (列数 + 1)\n每条输入记录一组，只有 1 行\n多出的一列是 $row_kind（TinyInt）\n分配自 RootAllocator" as fv
+    rectangle "inputBridge_ / outputBridge_\nRowDataInputBridge / RowDataOutputBridge\n（复用 1 个 StreamRecord 对象）" as bridges
+    rectangle "inputQueue_ : ExternalStreams.BlockingQueue\n（只是句柄，不含数据）" as qh
+    sr -[hidden]down- fv
+    fv -[hidden]down- bridges
+    bridges -[hidden]down- qh
+  }
+  rectangle "输出 List<GenericRowData>\n每输出行 1 个对象，每字段 1 个装箱对象\n发往下游后随网络缓冲释放" as out
+  qh -[hidden]down- out
+}
+
+rectangle "JNI 边界：每次 processElement 一行" as jni #FFFFFF {
+  rectangle "inputQueue.put(rowVector)\n然后 StatefulRecord.close()\n只释放 Java 侧的对象仓库句柄" as put
+}
+
+rectangle "C++ 进程" as cpp {
+  rectangle "velox4j 会话对象（malloc）" as v4j #FEF3C7 {
+    queue "BlockingQueue：std::queue<RowVectorPtr>\n无容量上限" as bq
+    rectangle "RowVector\nimportFromArrowAsOwner：零拷贝接管 Arrow 缓冲区\nimport 池是会话的 Arrow Import 叶子池" as rv
+    bq -[hidden]down- rv
+  }
+  rectangle "算子：AbstractTopNRanker 的派生类\nTop-1 / Top-N / FirstN\n（本站其余各图的对象）" as ranker #FFFFFF {
+    rectangle "container_、rankBackend_、keySelector_\n状态句柄、cache_、批内临时变量" as members
+  }
+  rv -[hidden]down- ranker
+}
+
+fv --> put : 一行输入
+put ..> bq : JNI blockingQueuePut
+bq *-- rv : 队列元素是 shared_ptr<RowVector>
+rv ..> ranker : 被读走后交给 addInput\n（Velox 处理完该批、引用归零时释放）
+op ..> out : drainTaskOutput：outputBridge.collect
+@enduml

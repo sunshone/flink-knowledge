@@ -1,0 +1,95 @@
+@startuml
+title 所有权（三）：私有 backend 拥有 key 表、状态登记表与 key 序列化器
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 36
+skinparam ranksep 50
+
+class HeapKeyedStateBackend {
+  - keySpace_ : unique_ptr<HeapStateKeySpace>
+  - keySerializer_ : shared_ptr<TypeSerializer<StateKeyHandle>>
+  - registry_ : StateRegistry
+  - maxParallelism_ / startKeyGroup_ / numKeyGroups_
+  + reclaim()
+  + onClose()
+}
+class StateRegistry {
+  - states_ : 按名字登记的 shared_ptr<StateStorage>
+  + getOrCreate()
+  + clear()
+}
+class "ValueStateStorage / ListStateStorage" as Storage <<abstract>>
+class HeapStateKeySpace {
+  - hashTable_ : unique_ptr<HashTable<false>>
+  - stableHashers_ : vector<unique_ptr<VectorHasher>>
+  - ops_ : unique_ptr<HeapStateKeyOps>
+  - keySerializer_ : shared_ptr<StateKeySerializer>
+  - probeKeyLookup_ : unique_ptr<HashLookup>
+  - refcountOffset_ : int32_t
+  - dirtyRows_ : vector<char*>
+  + probe(numInput, keyColumns, out)
+  + advance()
+}
+class "HashTable<false>" as HashTable {
+  - hashers_、哈希桶
+  - rows_ : unique_ptr<RowContainer>
+  + prepareForGroupProbe()
+  + groupProbe()
+  + erase(rows)
+}
+class "key 行容器 RowContainer" as KeyRows {
+  - rows_ : AllocationPool
+  - stringAllocator_ : unique_ptr<HashStringAllocator>
+  + newRow() : char*
+  + eraseRows(rows)
+}
+class HeapStateKeyOps {
+  - rows : RowContainer*
+  + equalHandles(lhs, rhs)
+  + serialize(handle) / deserialize(bytes)
+  + extractKeyColumn(...)
+}
+class StateKeySerializer {
+  - targetOps_ : const StateKeyOps*
+}
+class HashLookup {
+  - hashes、hits、newGroups
+}
+class KeySelector {
+  - keySpace_ : StateKeySpace*
+  - result_ : ProbeResult
+  - keys_ : vector<StateKeyHandle>
+}
+class ProbeResult {
+  - distinctKeys、distinctOf、repRow
+  - scratch : shared_ptr<ProbeScratch>
+}
+class HeapProbeScratch {
+  - lookup : unique_ptr<HashLookup>
+  - stableHashes : raw_vector<uint64_t>
+  - rowToDistinct : unordered_map<const char*, vector_size_t>
+}
+class KeyRowLifecycleObserver <<interface>> {
+  + onEntryAdded(key)
+  + onEntryRemoved(key)
+}
+
+HeapKeyedStateBackend *-- "1" HeapStateKeySpace : keySpace_
+HeapKeyedStateBackend *-- "1" StateRegistry : registry_
+HeapKeyedStateBackend --> StateKeySerializer : keySerializer_（shared_ptr，\n取自 key space）
+StateRegistry o--> Storage : states_（shared_ptr）
+HeapStateKeySpace *-- "1" HashTable : hashTable_
+HeapStateKeySpace *-- "1" HeapStateKeyOps : ops_
+HeapStateKeySpace *-- "1" StateKeySerializer : keySerializer_
+HeapStateKeySpace *-- "1" HashLookup : probeKeyLookup_
+HeapStateKeySpace ..|> KeyRowLifecycleObserver
+HashTable *-- "1" KeyRows : rows_
+HeapStateKeyOps --> KeyRows : rows（裸指针）
+StateKeySerializer --> HeapStateKeyOps : targetOps_（裸指针）
+KeySelector --> HeapStateKeySpace : keySpace_（裸指针）
+KeySelector *-- "1" ProbeResult : result_
+ProbeResult o-- "1" HeapProbeScratch : scratch
+HeapProbeScratch *-- "1" HashLookup : lookup
+@enduml

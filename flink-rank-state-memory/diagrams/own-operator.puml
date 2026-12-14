@@ -1,0 +1,80 @@
+@startuml
+title 所有权（一）：算子持有行存储、私有 backend、key 选择器、缓存与状态句柄
+set namespaceSeparator none
+hide circle
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 36
+skinparam ranksep 55
+
+class AbstractTopNRanker <<abstract>> {
+  - lruCapacity_ : size_t
+  - container_ : unique_ptr<RowContainer>
+  - decodedInput_ : vector<DecodedVector>
+  - rankBackend_ : unique_ptr<KeyedStateBackend>
+  - keySelector_ : unique_ptr<KeySelector>
+  - pendingErases_ : vector<char*>
+  - keySerializer_ : shared_ptr<TypeSerializer<StateKeyHandle>>
+  - keyBytes_ : unordered_map<StateKeyHandle, string>
+  - emissions_ : vector<EmitRow>
+}
+class FastTop1Ranker {
+  - valueState_ : shared_ptr<TypedValueState<VoidNamespace, char*>>
+  - cache_ : unique_ptr<Cache<string, Top1Entry>>
+}
+class AppendOnlyTopNRanker {
+  - sortKeyLess_ : TopNBuffer::SortKeyLess
+  - listState_ : shared_ptr<TypedListState<VoidNamespace, char*>>
+  - cache_ : unique_ptr<Cache<string, Buffer>>
+}
+class AppendOnlyFirstNRanker {
+  - counterState_ : shared_ptr<TypedValueState<VoidNamespace, shared_ptr<int64_t>>>
+}
+class RowContainer {
+  - rows_ : AllocationPool
+  - stringAllocator_ : unique_ptr<HashStringAllocator>
+  + newRow() : char*
+  + eraseRows(rows)
+}
+class HashStringAllocator {
+  - string heap 的空闲链表
+}
+class KeySelector {
+  - keySpace_ : StateKeySpace*
+  - result_ : ProbeResult
+  - keys_ : vector<StateKeyHandle>
+}
+class KeyedStateBackend <<abstract>> {
+  + keySpace() : StateKeySpace&
+  + reclaim()
+  + close()
+}
+class "SimpleLRUCache<Key, Value>" as Cache {
+  - keys_ : F14FastMap<Key, Element*>
+  - lruList_ : IntrusiveList<Element>
+  + get(key) : Value*
+  + addPinned(key, value, size) : bool
+  + release(key)
+}
+class "TypedValueState<N, V> / TypedListState<N, T>" as TypedState {
+  - storage_ : shared_ptr<ValueStateStorage / ListStateStorage>
+  + value(key, ns) / update(key, ns, v)
+  + get(key, ns) / add(key, ns, v)
+}
+
+AbstractTopNRanker <|-- FastTop1Ranker
+AbstractTopNRanker <|-- AppendOnlyTopNRanker
+AbstractTopNRanker <|-- AppendOnlyFirstNRanker
+FastTop1Ranker -[hidden]down- AppendOnlyTopNRanker
+AppendOnlyTopNRanker -[hidden]down- AppendOnlyFirstNRanker
+AbstractTopNRanker *-- "1" RowContainer : container_
+AbstractTopNRanker *-- "1" KeyedStateBackend : rankBackend_
+AbstractTopNRanker *-- "1" KeySelector : keySelector_
+RowContainer *-- "1" HashStringAllocator : stringAllocator_
+KeySelector --> KeyedStateBackend : keySpace_（裸指针，\n指向 backend 拥有的 key space）
+FastTop1Ranker *-- "1" Cache : cache_
+AppendOnlyTopNRanker *-- "1" Cache : cache_
+FastTop1Ranker --> TypedState : valueState_（shared_ptr）
+AppendOnlyTopNRanker --> TypedState : listState_（shared_ptr）
+AppendOnlyFirstNRanker --> TypedState : counterState_（shared_ptr）
+@enduml

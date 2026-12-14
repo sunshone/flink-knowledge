@@ -1,0 +1,33 @@
+@startuml
+title key 行的生命周期：引用计数从 0 开始，批边界只回收计数仍为 0 的行
+skinparam shadowing false
+skinparam ArrowColor #475569
+skinparam state {
+  RoundCorner 6
+  BackgroundColor #ffffff
+}
+
+state "批之外\nkey 表里没有这个 key 的行" as absent
+state "计数 0：刚被 probe 插入\n已在 dirtyRows_ 中" as zero #DBEAFE
+state "计数 n（n ≥ 1）\n有 n 个状态条目以它为 key" as live #DBEAFE
+state "计数 0：最后一个条目被删除\n再次进入 dirtyRows_" as dead #DBEAFE
+state "批结束\n行已被 eraseKey 回收" as gone
+
+[*] --> absent
+absent --> zero : probe 未命中\ngroupProbe 插入新行，\nregisterNewRows 把计数置 0\n并把行放进 dirtyRows_
+zero --> live : 状态写入\nStateMap 新增条目 → onEntryAdded\n计数 +1
+live --> live : 同一 key 再写入\n计数 +1
+live --> dead : 状态条目被删除\nonEntryRemoved：计数 -1，\n减到 0 时行进入 dirtyRows_
+dead --> live : 同一批内又被写入\nonEntryAdded：计数 +1
+zero --> gone : reclaim() → advance()\n计数仍为 0 → eraseKey\n（只被 probe、没有写状态的 key）
+dead --> gone : reclaim() → advance()\n去重后复核：计数仍为 0 → eraseKey
+gone --> [*]
+note right of gone
+  eraseKey：hashTable_->erase(row)
+  key 行进入 key 行容器的空闲链表
+end note
+note bottom of dead
+  advance() 先对 dirtyRows_ 排序去重，再逐行复核计数：
+  同一批内先归零后又回升的 key 行因此存活。
+end note
+@enduml

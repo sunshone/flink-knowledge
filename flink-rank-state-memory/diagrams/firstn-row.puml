@@ -1,0 +1,49 @@
+@startuml
+title FirstN：一条被计数的输入行——每行分配什么，何时擦除
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "processRow\nAppendOnlyFirstNRanker" as pr
+participant "counterState_\n→ StateTable" as cs
+participant "container_\nRowContainer\n（operator 叶子池）" as rc
+participant "pendingErases_\nemissions_" as pend
+participant "addInput\n批边界" as ai
+
+pr -> cs : counterState_->value(key, ns_)
+cs --> pr : 计数器的 shared_ptr，或 nullopt
+pr -> pr : currentRank = 计数（没有计数器则为 0）
+opt currentRank >= rankEnd_
+  pr --> pr : 直接返回\n不写状态、不存行、不输出
+end
+pr -> cs : update(key, ns_, make_shared<int64_t>(currentRank + 1))
+note right of cs
+  每次递增都新建一个 int64 对象（不是就地修改）
+  eraseType 对 shared_ptr 不装箱：
+  条目的 state_ 是这个 shared_ptr 的别名
+  旧计数器对象随 state_ 被覆盖而释放
+end note
+
+== 瞬态行：只为输出而存 ==
+
+pr -> rc : storeRow(inputRow) → row
+note right of rc
+  newRow 取一行（优先复用空闲链表里的行）
+  各列值写入行内，超过 12 字节的字符串进 string heap
+end note
+pr -> pend : emit(row, INSERT, rank)
+pr -> pend : pendingErases_.push_back(row)
+note right of pend
+  无条件入队：即使输出被名次范围
+  丢弃，行也已经存过，必须回收
+end note
+
+== 批边界 ==
+
+ai -> rc : buildEmitRowVector(emissions_)\n把发出的行拷贝进新的输出向量
+ai -> rc : eraseRows(pendingErases_)\n瞬态行进入容器空闲链表（不归还内存池）
+ai -> pend : pendingErases_.clear()
+note over rc, pend
+  常驻的只有每个 key 的计数器、状态条目与 key 行；
+  容器里每一批用到的行数等于这一批被计数的输入行数
+end note
+@enduml

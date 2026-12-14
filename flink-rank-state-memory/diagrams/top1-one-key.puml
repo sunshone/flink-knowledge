@@ -1,0 +1,54 @@
+@startuml
+title Top-1 内存模型：一个分区键的两条指针链指向同一行
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "进程堆 malloc（不计入任何 velox 内存池）" as malloc #FEF3C7 {
+  rectangle "状态链：事实源\n状态里有什么，缓存未命中时才能重放出什么" as chain1 #FEF3C7 {
+    rectangle "FastTop1Ranker::valueState_\nshared_ptr<TypedValueState<VoidNamespace, char*>>" as handle
+    rectangle "TypedValueState::storage_\nshared_ptr<HeapValueStateStorage>\n它的 stateTable_：StateTable<shared_ptr<const void>>" as storage
+    rectangle "buckets_[key.keyGroup() - startKeyGroup_]\n→ StateMap::primaryTable_[hash & (size - 1)]" as bucket
+    rectangle "StateMapEntry<shared_ptr<const void>>\nstate_ : shared_ptr<const void>" as entry #FFFFFF {
+      rectangle "key_ : StateKeyHandle\n{ ops_, handle_, hash_, keyGroup_ }" as kh
+      rectangle "namespace_\nshared_ptr<const VoidNamespace>\n（单例，不占每个 key 的内存）" as ns
+      rectangle "hash_、next_\nentryVersion_、stateVersion_" as meta
+      kh -[hidden]right- ns
+      ns -[hidden]down- meta
+    }
+    rectangle "state_ 指向的对象：\nmake_shared<const char*>\neraseType 对 char* 的装箱\n（控制块 + 8 字节行指针）" as box
+    handle --> storage
+    storage --> bucket
+    bucket --> entry
+    entry --> box : state_
+  }
+  rectangle "缓存链：派生镜像\n与状态链并列，不是嵌套" as chain2 #FEF3C7 {
+    rectangle "FastTop1Ranker::cache_\nunique_ptr<SimpleLRUCache<string, Top1Entry>>" as cache
+    rectangle "SimpleLRUCache\nmaxSize_ = lruCapacity_（key 的个数）\nkeys_ : F14FastMap<string, Element*>\nlruList_：侵入式链表，头部最先淘汰" as lru
+    rectangle "Element\nkey : string（keyBytes 的副本）\nvalue : Top1Entry*，size = 1\nnumPins，两个侵入链钩" as elem
+    rectangle "Top1Entry\n{ const char* row }\n不拥有任何东西" as ent
+    cache --> lru
+    lru --> elem : keys_[key]、lruList_
+    elem --> ent : value\n（淘汰时 delete）
+  }
+  chain1 -[hidden]right- chain2
+}
+
+rectangle "operator 叶子池（velox，计入内存统计）" as pool #DBEAFE {
+  database "key 表的一行\nHashTable<false>::rows_\n[ key 列的值 ][ int64 引用计数 ]" as keyrow
+  database "container_ 的一行\n输入行的一份拷贝\n[ 各列的定长值 ][ null 位图：列数 + 1 位 ]\n[ uint32 行大小 ][ 每个变长列一个 StringView ]" as row
+  rectangle "行存储的 string heap\nHashStringAllocator\n长度超过 12 字节的字符串" as heap
+  keyrow -[hidden]right- row
+  row -[hidden]right- heap
+}
+
+kh ..> keyrow : handle_ = key 行的地址
+box ..> row : *ptr = row
+ent ..> row : row（同一条行字节）
+row ..> heap : 超过 12 字节的 StringView\n指向堆上的块
+@enduml

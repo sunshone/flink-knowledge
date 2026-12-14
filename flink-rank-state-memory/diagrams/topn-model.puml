@@ -1,0 +1,46 @@
+@startuml
+title Top-N 内存模型：状态列表与缓存里的树缓冲共享同一组行指针
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "进程堆 malloc（不计入任何 velox 内存池）" as malloc #FEF3C7 {
+  rectangle "状态链：事实源，保持到达顺序（并列顺序由它决定）" as chain1 #FEF3C7 {
+    rectangle "AppendOnlyTopNRanker::listState_\nshared_ptr<TypedListState<VoidNamespace, char*>>" as handle
+    rectangle "TypedListState::storage_\nshared_ptr<HeapListStateStorage>\n它的 stateTable_：StateTable<shared_ptr<List>>" as storage
+    rectangle "StateMapEntry<shared_ptr<List>>\nkey_ → key 行；state_ → 右边的 List" as entry
+    rectangle "List\nshared_ptr<std::vector<shared_ptr<const void>>>\n首次 add 时在 getOrCreate 里 make_shared\n长度 ≤ rankEnd" as list
+    rectangle "List 的每个元素\nmake_shared<const char*>（eraseType 装箱）\n每行一个独立的堆对象" as box
+    handle --> storage
+    storage --> entry
+    entry --> list : state_
+    list --> box : [i]
+  }
+  rectangle "缓存链：派生镜像\n保持排序键顺序（并列时按到达顺序）" as chain2 #FEF3C7 {
+    rectangle "AppendOnlyTopNRanker::cache_\nunique_ptr<SimpleLRUCache<string, Buffer>>" as cache
+    rectangle "SimpleLRUCache\nmaxSize_ = lruCapacity_ = cacheSize / rankEnd\nkeys_、lruList_ → Element" as lru
+    rectangle "Buffer\nstd::multiset<const char*, SortKeyLess>\n每个被存储的行占一个红黑树节点\n比较器持有一份 container_ 的裸指针" as buf
+    cache --> lru
+    lru --> buf : Element.value\n（淘汰时 delete）
+  }
+  chain1 -[hidden]right- chain2
+}
+
+rectangle "operator 叶子池（velox，计入内存统计）" as pool #DBEAFE {
+  database "key 表的一行\n[ key 列的值 ][ int64 引用计数 ]" as keyrow
+  database "container_ 里的行 r1、r2、…（不超过 rankEnd 行）\n每行是一份输入行的拷贝：\n[ 各列定长值 ][ null 位图 ][ uint32 行大小 ][ StringView … ]" as rows
+  rectangle "行存储的 string heap\n长度超过 12 字节的字符串" as heap
+  keyrow -[hidden]right- rows
+  rows -[hidden]right- heap
+}
+
+entry ..> keyrow : key_.handle_
+box ..> rows : 每个元素的 char*\n指向一行
+buf ..> rows : 每个树节点的 const char*\n指向同一组行（零拷贝）
+rows ..> heap
+@enduml

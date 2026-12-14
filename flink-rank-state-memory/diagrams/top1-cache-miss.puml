@@ -1,0 +1,57 @@
+@startuml
+title Top-1：缓存未命中时发生了什么——重放状态，可能淘汰另一个 key 的条目
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+participant "processRow\nFastTop1Ranker" as pr
+participant "CachePin" as pin
+participant "keyBytes_\n本批的 key 备忘" as memo
+participant "SimpleLRUCache" as cache
+participant "lruList_ 头部的\n其它条目" as victim
+participant "valueState_\n→ StateTable" as vs
+
+pr -> pin : CachePin pin(*this, key)
+pin -> memo : keyBytesFor(key)
+alt 本批已经序列化过这个 key
+  memo --> pin : 备忘里的 std::string
+else 本批第一次触达这个 key
+  pin -> memo : keySerializer_->serialize(key)\nemplace(key, bytes)
+  memo --> pin : 序列化后的 key 字节
+end
+note right of pin
+  CachePin 的 keyBytes_ 是这份字符串的
+  一份拷贝，get 与 release 必须用同一个 key
+end note
+pin -> cache : get(keyBytes_)
+cache --> pin : nullptr（未命中）
+pin -> vs : value(key, ns_)
+alt 这个 key 还没有状态行
+  vs --> pin : nullopt
+  pin -> pin : Top1Entry{ nullptr }
+else 这个 key 已有状态行
+  vs --> pin : 装箱的 char*
+  pin -> pin : Top1Entry{ *box }
+end
+pin -> pin : make_unique<Top1Entry>（8 字节）
+pin -> cache : addPinned(keyBytes_, raw, 1)
+opt curSize_ + 1 > maxSize_（缓存已满）
+  cache -> victim : free(1)：淘汰 lruList_ 头部\n第一个未 pin 的 Element
+  note right of victim
+    freeEntry：keys_.erase(e->key)、
+    delete e->value（Top1Entry）、delete e
+    只释放缓存自己的两个小对象；
+    被淘汰条目指向的行与状态条目都不动
+  end note
+end
+cache -> cache : new Element{ key = keyBytes_, value,\nsize = 1, numPins = 1 }\nkeys_.emplace；lruList_.push_back\npinnedSize_ += 1；curSize_ += 1
+cache --> pin : true
+pin --> pr : entry_ 指向新条目
+
+== processRow 结束 ==
+
+pr -> cache : ~CachePin() → release(keyBytes_)
+note right of cache
+  numPins 减 1；减到 0 时
+  pinnedSize_ -= 1
+end note
+@enduml

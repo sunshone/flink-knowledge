@@ -1,0 +1,42 @@
+@startuml
+title FirstN 内存模型：每个 key 只有一个计数器，行是批内瞬态的
+skinparam shadowing false
+skinparam linetype ortho
+skinparam ArrowColor #475569
+skinparam nodesep 30
+skinparam ranksep 40
+skinparam rectangle {
+  RoundCorner 6
+}
+
+rectangle "进程堆 malloc（不计入任何 velox 内存池）" as malloc #FEF3C7 {
+  rectangle "常驻部分：每个 key 一个计数器\n（算子里没有 cache_）" as perm #FEF3C7 {
+    rectangle "AppendOnlyFirstNRanker::counterState_\nshared_ptr<TypedValueState<VoidNamespace, shared_ptr<int64_t>>>" as handle
+    rectangle "TypedValueState::storage_\nshared_ptr<HeapValueStateStorage>\n它的 stateTable_：StateTable<shared_ptr<const void>>" as storage
+    rectangle "StateMapEntry<shared_ptr<const void>>\nkey_ → key 行" as entry
+    rectangle "int64_t 计数器\nmake_shared<int64_t>(currentRank)\n每次递增都新建一个对象" as counter
+    handle --> storage
+    storage --> entry
+    entry --> counter : state_\n（shared_ptr 的别名，eraseType 不装箱）
+  }
+  rectangle "瞬态部分：只活到批边界" as trans #FEF3C7 {
+    rectangle "emissions_\nvector<EmitRow>\n本批要发出的行" as emissions
+    rectangle "pendingErases_\nvector<char*>\n本批存过的瞬态行" as pending
+    emissions -[hidden]down- pending
+  }
+  perm -[hidden]down- trans
+}
+
+rectangle "operator 叶子池（velox，计入内存统计）" as pool #DBEAFE {
+  database "key 表的一行\n[ key 列的值 ][ int64 引用计数 = 1 ]" as keyrow
+  database "container_ 里的瞬态行\n每条被计数的输入行一行\n批边界擦除后进入空闲链表\n下一批优先复用" as row
+  rectangle "行存储的 string heap" as heap
+  keyrow -[hidden]right- row
+  row -[hidden]right- heap
+}
+
+entry ..> keyrow : key_.handle_
+emissions ..> row : EmitRow.row
+pending ..> row : char*
+row ..> heap
+@enduml

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>总览 · GFV Rank / Top-N 算子族的状态后端内存模型</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">GFV Rank / Top-N 内存模型</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-shared-layout.html">1 共享布局</a>
+    <a href="2-top1.html">2 Top-1</a>
+    <a href="3-topn.html">3 Top-N</a>
+    <a href="4-firstn.html">4 FirstN</a>
+    <a href="5-lifetime.html">5 生命周期</a>
+    <a href="6-native-compare.html">6 原生 Flink 对比</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>GFV Rank / Top-N 算子族的状态后端内存模型</h1>
+<p class="lead">一个运行中的 GFV 排名算子在内存里持有哪些结构，谁拥有它们，每个结构装着什么，它们如何互相指向，内存记在哪个池的账上，以及内存在什么时候分配、什么时候释放。本站按三个算子分别说明：Top-1（<code>FastTop1Ranker</code>）、Top-N（<code>AppendOnlyTopNRanker</code>）与 FirstN（<code>AppendOnlyFirstNRanker</code>）。</p>
+<p class="meta">源码依据：velox 分支 <code>rank-firstn</code>（<code>ffe5879ed</code>）、velox4j 分支 <code>rank-firstn</code>（<code>7d6ebc6</code>），位于 <code>/root/gfv/repos/</code>；gluten 的检出是 <code>main</code> 分支，本站引用的运行期文件在两个分支上内容相同，<code>StreamExecRank.java</code> 的行号按 <code>main</code> 的检出给出；原生 Flink 为 <code>release-1.19</code>（<code>46cbe8bc9d9</code>）。所有结论都来自阅读源码，页面中的灰色代码小标签是指向本地源码的链接；本站没有运行任何作业。</p>
+
+<h2 id="facts">应当记住的结论</h2>
+<ol>
+  <li><b>有上限的只有 LRU 缓存，它的单位是 key 的个数。</b>缓存容量是 <code>lruCapacity_ = max(1, cacheSize / rankEnd)</code>（<!--SNIPPET:s:rank-c-lru-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp">AbstractTopNRanker.cpp:170-175</a>
+<!--/SNIPPET:s:rank-c-lru-->），每个缓存条目登记的大小固定为 1（<!--SNIPPET:s:top1-c-pin-miss-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp" title="velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp">FastTop1Ranker.cpp:113-132</a>
+<!--/SNIPPET:s:top1-c-pin-miss-->、<!--SNIPPET:s:topn-c-pin-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp">AppendOnlyTopNRanker.cpp:91-125</a>
+<!--/SNIPPET:s:topn-c-pin-->），所以 <code>maxSize_</code> 就是能同时缓存的 key 的个数（<!--SNIPPET:s:lru-pinned-check-->
+<a class="src" href="../../repos/velox/velox/common/caching/SimpleLRUCache.h" title="velox/velox/common/caching/SimpleLRUCache.h">SimpleLRUCache.h:307-316</a>
+<!--/SNIPPET:s:lru-pinned-check-->）。<code>cacheSize</code> 是 Flink 配置 <code>table.exec.rank.topn-cache-size</code>，默认 10000（<!--SNIPPET:s:gl-cache-size-->
+<a class="src" href="../../repos/gluten/gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java" title="gluten/gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecRank.java">StreamExecRank.java:211</a>
+<!--/SNIPPET:s:gl-cache-size-->、<!--SNIPPET:s:fl-cache-size-default-->
+<a class="src" href="../../repos/flink/flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java" title="flink/flink-table/flink-table-api-java/src/main/java/org/apache/flink/table/api/config/ExecutionConfigOptions.java">ExecutionConfigOptions.java:501-504</a>
+<!--/SNIPPET:s:fl-cache-size-default-->）：Top-1 的 <code>rankEnd</code> 为 1，容量是 10000 个 key；Top-N 的 <code>rankEnd</code> 为 100 时容量只有 100 个 key。FirstN 没有缓存（<!--SNIPPET:s:firstn-h-state-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.h" title="velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.h">AppendOnlyFirstNRanker.h:44-48</a>
+<!--/SNIPPET:s:firstn-h-state-->）。详见 <a href="2-top1.html#capacity">2.3 节</a>与 <a href="3-topn.html#capacity">3.3 节</a>。</li>
+  <li><b>行存储、key 表与状态表都随不同的 key 数增长，而且不能溢写。</b>每个被保存的输入行在算子的 <code>RowContainer</code> 里占一行（<!--SNIPPET:s:rank-c-store-row-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp">AbstractTopNRanker.cpp:403-413</a>
+<!--/SNIPPET:s:rank-c-store-row-->），行池按需向内存池申请新的块（<!--SNIPPET:s:ap-new-run-->
+<a class="src" href="../../repos/velox/velox/common/memory/AllocationPool.cpp" title="velox/velox/common/memory/AllocationPool.cpp">AllocationPool.cpp:92-139</a>
+<!--/SNIPPET:s:ap-new-run-->）；每个被 probe 过的 key 在 key 表里占一行，写过状态的 key 的这一行会一直留着（<!--SNIPPET:s:ks-register-new-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/state/heap/HeapStateKeySpace.h" title="velox/velox/experimental/stateful/state/heap/HeapStateKeySpace.h">HeapStateKeySpace.h:542-554</a>
+<!--/SNIPPET:s:ks-register-new-->）；状态表按 key 数扩容，直到 2<sup>30</sup> 个槽（<!--SNIPPET:s:sm-double-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/state/heap/StateMap.h" title="velox/velox/experimental/stateful/state/heap/StateMap.h">StateMap.h:559-587</a>
+<!--/SNIPPET:s:sm-double-->）。<code>RowContainer</code> 自己没有溢写路径，排名算子与 heap 状态目录的代码里也没有（检索结论，依据见 <a href="5-lifetime.html#spill">5.6 节</a>）。</li>
+  <li><b>有两个内存池，而大多数状态不在这两个池的任何一个上。</b>行存储、key 表与输出向量记在 velox 的 operator 叶子池上（<!--SNIPPET:s:so-memory-pool-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/StatefulOperator.h" title="velox/velox/experimental/stateful/StatefulOperator.h">StatefulOperator.h:137-139</a>
+<!--/SNIPPET:s:so-memory-pool-->、<!--SNIPPET:s:opctx-ctor-->
+<a class="src" href="../../repos/velox/velox/exec/Operator.cpp" title="velox/velox/exec/Operator.cpp">Operator.cpp:30-39</a>
+<!--/SNIPPET:s:opctx-ctor-->）；输入的 Arrow 向量记在 Java 侧的 Arrow <code>RootAllocator</code> 上（<!--SNIPPET:s:gl-session-resource-->
+<a class="src" href="../../repos/gluten/gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSessionResource.java" title="gluten/gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenSessionResource.java">GlutenSessionResource.java:36-40</a>
+<!--/SNIPPET:s:gl-session-resource-->）。状态表、状态条目、装箱的行指针与 LRU 缓存都是标准库容器、<code>make_shared</code> 与 <code>new</code>，直接从进程堆分配，不经过任何 velox 内存池（<!--SNIPPET:s:st-ctor-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/state/heap/StateTable.h" title="velox/velox/experimental/stateful/state/heap/StateTable.h">StateTable.h:37-52</a>
+<!--/SNIPPET:s:st-ctor-->、<!--SNIPPET:s:sm-add-new-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/state/heap/StateMap.h" title="velox/velox/experimental/stateful/state/heap/StateMap.h">StateMap.h:442-465</a>
+<!--/SNIPPET:s:sm-add-new-->、<!--SNIPPET:s:lru-new-element-->
+<a class="src" href="../../repos/velox/velox/common/caching/SimpleLRUCache.h" title="velox/velox/common/caching/SimpleLRUCache.h">SimpleLRUCache.h:318-332</a>
+<!--/SNIPPET:s:lru-new-element-->）。详见 <a href="1-shared-layout.html#pools">1.3 节</a>。</li>
+  <li><b><code>eraseRows</code> 不把内存归还给内存池。</b>被擦除的行只是被置上 free 位、串进容器的空闲链表，下一次 <code>newRow</code> 优先复用（<!--SNIPPET:s:rc-erase-rows-->
+<a class="src" href="../../repos/velox/velox/exec/RowContainer.cpp" title="velox/velox/exec/RowContainer.cpp">RowContainer.cpp:355-366</a>
+<!--/SNIPPET:s:rc-erase-rows-->、<!--SNIPPET:s:rc-newrow-->
+<a class="src" href="../../repos/velox/velox/exec/RowContainer.cpp" title="velox/velox/exec/RowContainer.cpp">RowContainer.cpp:291-308</a>
+<!--/SNIPPET:s:rc-newrow-->）；行里的变长数据进入 string heap 自己的空闲链表，只有直接从内存池分配的大块才归还（<!--SNIPPET:s:hsa-free-->
+<a class="src" href="../../repos/velox/velox/common/memory/HashStringAllocator.cpp" title="velox/velox/common/memory/HashStringAllocator.cpp">HashStringAllocator.cpp:442-487</a>
+<!--/SNIPPET:s:hsa-free-->、<!--SNIPPET:s:hsa-free-to-pool-->
+<a class="src" href="../../repos/velox/velox/common/memory/HashStringAllocator.cpp" title="velox/velox/common/memory/HashStringAllocator.cpp">HashStringAllocator.cpp:155-166</a>
+<!--/SNIPPET:s:hsa-free-to-pool-->）。所以行存储占用的内存是高水位，直到 <code>clear()</code> 或析构才释放（<!--SNIPPET:s:rc-clear-->
+<a class="src" href="../../repos/velox/velox/exec/RowContainer.cpp" title="velox/velox/exec/RowContainer.cpp">RowContainer.cpp:1017-1040</a>
+<!--/SNIPPET:s:rc-clear-->）。详见 <a href="5-lifetime.html#boundary">5.2 节</a>。</li>
+  <li><b>没有任何东西被 checkpoint。</b>排名状态放在算子私有的 <code>rankBackend_</code> 里，基类用来做快照走查的槽 <code>keyedBackend_</code> 故意留空（<!--SNIPPET:s:rank-h-backend-slot-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AbstractTopNRanker.h" title="velox/velox/experimental/stateful/rank/AbstractTopNRanker.h">AbstractTopNRanker.h:125-130</a>
+<!--/SNIPPET:s:rank-h-backend-slot-->、<!--SNIPPET:s:so-owned-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/StatefulOperator.h" title="velox/velox/experimental/stateful/StatefulOperator.h">StatefulOperator.h:123-127</a>
+<!--/SNIPPET:s:so-owned-->、<!--SNIPPET:s:so-snapshot-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/StatefulOperator.cpp" title="velox/velox/experimental/stateful/StatefulOperator.cpp">StatefulOperator.cpp:348-366</a>
+<!--/SNIPPET:s:so-snapshot-->）；行指针的序列化器在任何实际使用时直接报错（<!--SNIPPET:s:rank-h-rowptr-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AbstractTopNRanker.h" title="velox/velox/experimental/stateful/rank/AbstractTopNRanker.h">AbstractTopNRanker.h:159-184</a>
+<!--/SNIPPET:s:rank-h-rowptr-->）。详见 <a href="5-lifetime.html#checkpoint">5.5 节</a>。</li>
+</ol>
+
+<h2 id="toc">目录</h2>
+<div class="cards">
+  <a class="card" href="1-shared-layout.html"><b>1 共享布局</b><span>Java 侧、JNI 边界、C++ 侧的算子、两个内存域、所有权、key 行的生命周期、结构清单</span></a>
+  <a class="card" href="2-top1.html"><b>2 Top-1</b><span>FastTop1Ranker：一个 key 的两条指针链、多个 key、缓存未命中、行被替换、尺寸</span></a>
+  <a class="card" href="3-topn.html"><b>3 Top-N</b><span>AppendOnlyTopNRanker：状态列表与树缓冲、离开名次窗口的行、缓存容量公式与算例</span></a>
+  <a class="card" href="4-firstn.html"><b>4 FirstN</b><span>AppendOnlyFirstNRanker：每个 key 一个计数器、瞬态行、每行分配与擦除的时机</span></a>
+  <a class="card" href="5-lifetime.html"><b>5 生命周期</b><span>一个输入批的时间线、批边界、缓存淘汰释放什么、close() 的销毁顺序、没有 checkpoint 的后果</span></a>
+  <a class="card" href="6-native-compare.html"><b>6 原生 Flink 对比</b><span>HashMapStateBackend 与 RocksDB 下每个 key 的状态，以及与 GFV 的对照表</span></a>
+</div>
+
+<h2 id="three">三个算子各持有什么</h2>
+<p>三个算子共享同一个基类 <code>AbstractTopNRanker</code>：行存储、私有的 keyed backend 与批处理骨架都在基类里，派生类只注册一个状态句柄，并实现每行的算法（<!--SNIPPET:s:rank-c-init-state-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AbstractTopNRanker.cpp">AbstractTopNRanker.cpp:235-261</a>
+<!--/SNIPPET:s:rank-c-init-state-->）。</p>
+<table class="grid">
+<thead><tr><th>算子</th><th>状态句柄（每个算子只有一个）</th><th>每个 key 常驻的状态</th><th>每个 key 的缓存条目</th><th>淘汰缓存条目会丢事实吗</th></tr></thead>
+<tbody>
+<tr><td>Top-1<br><code>FastTop1Ranker</code></td><td><code>TypedValueState&lt;VoidNamespace, char*&gt;</code>，状态名 <code>rank-top-1</code>（<!--SNIPPET:s:top1-c-register-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp" title="velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp">FastTop1Ranker.cpp:40-55</a>
+<!--/SNIPPET:s:top1-c-register-->）</td><td>一个装箱的行指针；行本体在算子的 <code>container_</code> 里（<!--SNIPPET:s:top1-c-process-row-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp" title="velox/velox/experimental/stateful/rank/FastTop1Ranker.cpp">FastTop1Ranker.cpp:57-93</a>
+<!--/SNIPPET:s:top1-c-process-row-->）</td><td><code>Top1Entry{ const char* row }</code>，一个指针（<!--SNIPPET:s:top1-h-entry-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/FastTop1Ranker.h" title="velox/velox/experimental/stateful/rank/FastTop1Ranker.h">FastTop1Ranker.h:76-83</a>
+<!--/SNIPPET:s:top1-h-entry-->）</td><td>不会：状态是事实源，下次触达该 key 时重放（<!--SNIPPET:s:top1-h-write-through-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/FastTop1Ranker.h" title="velox/velox/experimental/stateful/rank/FastTop1Ranker.h">FastTop1Ranker.h:41-49</a>
+<!--/SNIPPET:s:top1-h-write-through-->）</td></tr>
+<tr><td>Top-N<br><code>AppendOnlyTopNRanker</code></td><td><code>TypedListState&lt;VoidNamespace, char*&gt;</code>，状态名 <code>rank-top-n</code>（<!--SNIPPET:s:topn-c-register-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp">AppendOnlyTopNRanker.cpp:54-67</a>
+<!--/SNIPPET:s:topn-c-register-->）</td><td>一个列表，长度不超过 <code>rankEnd</code>，每个元素是一个装箱的行指针（<!--SNIPPET:s:ls-list-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/state/heap/HeapStateStorage.h" title="velox/velox/experimental/stateful/state/heap/HeapStateStorage.h">HeapStateStorage.h:131-158</a>
+<!--/SNIPPET:s:ls-list-->）</td><td>一个 <code>std::multiset</code>，每个被存储的行占一个红黑树节点（<!--SNIPPET:s:topnbuffer-tree-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/TopNBuffer.h" title="velox/velox/experimental/stateful/rank/TopNBuffer.h">TopNBuffer.h:75-83</a>
+<!--/SNIPPET:s:topnbuffer-tree-->）</td><td>不会：列表状态是事实源，缓存未命中时重放（<!--SNIPPET:s:topn-c-replay-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp" title="velox/velox/experimental/stateful/rank/AppendOnlyTopNRanker.cpp">AppendOnlyTopNRanker.cpp:100-108</a>
+<!--/SNIPPET:s:topn-c-replay-->）</td></tr>
+<tr><td>FirstN<br><code>AppendOnlyFirstNRanker</code></td><td><code>TypedValueState&lt;VoidNamespace, shared_ptr&lt;int64_t&gt;&gt;</code>，状态名 <code>rank-first-n-counter</code>（<!--SNIPPET:s:firstn-c-register-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.cpp" title="velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.cpp">AppendOnlyFirstNRanker.cpp:42-60</a>
+<!--/SNIPPET:s:firstn-c-register-->）</td><td>一个 64 位计数器；不保存任何行（<!--SNIPPET:s:firstn-c-counter-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.cpp" title="velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.cpp">AppendOnlyFirstNRanker.cpp:68-79</a>
+<!--/SNIPPET:s:firstn-c-counter-->）</td><td>没有缓存（<!--SNIPPET:s:firstn-h-state-->
+<a class="src" href="../../repos/velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.h" title="velox/velox/experimental/stateful/rank/AppendOnlyFirstNRanker.h">AppendOnlyFirstNRanker.h:44-48</a>
+<!--/SNIPPET:s:firstn-h-state-->）</td><td>不适用</td></tr>
+</tbody>
+</table>
+
+<h2 id="reproduce">如何复现</h2>
+<p>页面与图都由脚本生成：PlantUML 图的源文件在 <code>diagrams/*.puml</code>，流程图与源码链接定义在 <code>tools/build.py</code>。构建只读取本地源码仓库，不修改它们。</p>
+<pre><code>python3 tools/build.py                                   # 渲染 19 张图，并把图与源码链接写回页面
+python3 "$SKILL_SCRIPTS/check_html.py" .                    # 页面结构、链接与锚点检查，应输出 problems: 0</code></pre>
+<p>页面不依赖网络，用浏览器打开 <code>index.html</code> 即可。完整的命令与目录说明见 <code>README.md</code>。</p>
+
+<h2 id="limits">本站没有做的事</h2>
+<ul>
+  <li><b>没有运行作业，也没有逐步推演。</b>本站描述的是数据结构，没有“每处理一条记录之后的内部状态”可以逐步核对；所有结论都来自阅读源码。</li>
+  <li><b>没有测量内存。</b>页面给出的是结构、分配点与增长单位，没有实测字节数；每个对象的确切大小取决于编译器与标准库实现。</li>
+  <li><b>没有追踪内存耗尽时的失败形态。</b>velox 根池的容量没有上限（<!--SNIPPET:s:v4j-root-pool-->
+<a class="src" href="../../repos/velox4j/src/main/cpp/main/velox4j/memory/MemoryManager.cc" title="velox4j/src/main/cpp/main/velox4j/memory/MemoryManager.cc">MemoryManager.cc:254-257</a>
+<!--/SNIPPET:s:v4j-root-pool-->），对无限容量的池调用 <code>grow</code> 会直接失败（<!--SNIPPET:s:mp-grow-->
+<a class="src" href="../../repos/velox/velox/common/memory/MemoryPool.cpp" title="velox/velox/common/memory/MemoryPool.cpp">MemoryPool.cpp:1111-1120</a>
+<!--/SNIPPET:s:mp-grow-->）；但内存真正耗尽时先出现的是哪一种错误，没有追踪到底。</li>
+  <li><b>少量对象没有核实计入哪个内存池。</b>probe 用的 <code>HashLookup</code>、解码输入用的 <code>DecodedVector</code> 的缓冲区从哪里分配，没有逐行核对，页面中已标明。</li>
+  <li><b>页面没有在浏览器中实际渲染。</b>构建机器上没有浏览器，请打开页面确认中文排版。</li>
+</ul>
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>
