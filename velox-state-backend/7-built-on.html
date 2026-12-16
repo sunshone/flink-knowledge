@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7 基于这套框架的算子 · velox 状态后端框架分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 状态后端框架分析</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-architecture.html">1 状态存储层的整体结构</a>
+    <a href="2-state-api.html">2 状态类型与读写路径</a>
+    <a href="3-key-namespace.html">3 键、命名空间与键的编码</a>
+    <a href="4-operator-framework.html">4 有状态算子框架</a>
+    <a href="5-timers.html">5 定时器与水位线</a>
+    <a href="6-checkpoint.html">6 检查点与恢复</a>
+    <a href="7-built-on.html">7 基于这套框架的算子</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>7 基于这套框架的算子</h1>
+<p class="lead">本页讲建立在前述框架上的算子：哪些类继承 <code>StatefulOperator</code>、哪些类实现 <code>KeyedProcessFunction</code>，它们各自的职责，共用的处理骨架，并以 Rank 为例走一遍调用链。所有算子都由 <code>StatefulPlanner</code> 按计划节点创建（<code>V/StatefulPlanner.cpp:123-178</code>）。涉及文件：<code>V/StatefulPlanner.cpp</code>、<code>V/GroupWindowAggregator.h</code> 与 <code>.cpp</code>、<code>V/WindowAggregator.h</code> 与 <code>.cpp</code>、<code>V/LocalWindowAggregator.h</code> 与 <code>.cpp</code>、<code>V/StreamJoin.h</code> 与 <code>.cpp</code>、<code>V/WindowJoin.h</code> 与 <code>.cpp</code>、<code>V/rank/AppendOnlyTopNRanker.h</code> 与 <code>.cpp</code>、<code>V/rank/RowTimeDeduplicateRanker.h</code> 与 <code>.cpp</code>、<code>V/agg/GroupAggregator.h</code> 与 <code>.cpp</code>、<code>V/StatefulCalcOperator.h</code> 与 <code>.cpp</code>。</p>
+
+<h2 id="s1">1. 哪些算子建立在这套框架上</h2>
+<p>框架有两种接入方式。窗口聚合与 Join 直接继承 <code>StatefulOperator</code>，自己持有 <code>KeySelector</code>、状态和定时器服务（<code>V/GroupWindowAggregator.h:34-36</code>、<code>V/WindowJoin.h:31-32</code>）；Rank、去重和分组聚合实现 <code>KeyedProcessFunction</code>，由 <code>StreamKeyedOperator</code> 包装后接入（<code>V/rank/AppendOnlyTopNRanker.h:27-28</code>、<code>V/StatefulPlanner.cpp:414-430</code>）。需要定时器的算子另外实现 <code>Triggerable</code>。Calc 算子只用 <code>StatefulOperator</code> 基类，不持有状态（<code>V/StatefulCalcOperator.h:39-59</code>）。</p>
+<figure class="diagram" id="fig-users-classes">
+<div class="frame">
+<!--DIAGRAM:users-classes-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="CLASS" viewBox="0 0 1504 940" style="background:#FFFFFF" id="svg-users-classes" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><!--class StatefulOperator--><g class="entity" data-qualified-name="StatefulOperator" id="users-classes-ent0001" data-source-line="8"><rect x="6" y="427.5" width="380.136" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="133.111" cy="443.5" rx="11" ry="11" fill="#A9DCDF" style="stroke:#181818;stroke-width:1;"/><path d="M133.22,438.844 L132.064,443.922 L134.392,443.922 L133.22,438.844 Z M131.736,436.609 L134.72,436.609 L138.08,449 L135.626,449 L134.861,445.938 L131.58,445.938 L130.83,449 L128.392,449 L131.736,436.609 Z " fill="#000"/><text x="153.611" y="448.347" fill="#000" font-size="14" textLength="117.414" font-style="italic">StatefulOperator</text><line x1="7" y1="459.5" x2="385.136" y2="459.5" style="stroke:#181818;stroke-width:0.5;"/><text x="12" y="476.495" fill="#000" font-size="14" textLength="368.136">-keyedBackend_ : unique_ptr&lt;KeyedStateBackend></text><line x1="7" y1="483.797" x2="385.136" y2="483.797" style="stroke:#181818;stroke-width:0.5;"/><text x="12" y="500.792" fill="#000" font-size="14" textLength="121.27">+addInput(input)</text><text x="12" y="517.089" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="12" y="533.386" fill="#000" font-size="14" textLength="58.714">+close()</text><text x="12" y="549.683" fill="#000" font-size="14" textLength="151.389">#pushOutput(output)</text></g><!--class KeyedProcessFunction--><g class="entity" data-qualified-name="KeyedProcessFunction" id="users-classes-ent0002" data-source-line="15"><rect x="888" y="724.5" width="332.681" height="72.594" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="971.313" cy="740.5" rx="11" ry="11" fill="#B4A7E5" style="stroke:#181818;stroke-width:1;"/><path d="M967.235,736.266 L967.235,734.109 L974.625,734.109 L974.625,736.266 L972.157,736.266 L972.157,744.344 L974.625,744.344 L974.625,746.5 L967.235,746.5 L967.235,744.344 L969.704,744.344 L969.704,736.266 L967.235,736.266 Z " fill="#000"/><text x="991.813" y="745.347" fill="#000" font-size="14" textLength="157.555" font-style="italic">KeyedProcessFunction</text><line x1="889" y1="756.5" x2="1219.681" y2="756.5" style="stroke:#181818;stroke-width:0.5;"/><text x="894" y="773.495" fill="#000" font-size="14" textLength="197.518">+open(keyedStateBackend)</text><text x="894" y="789.792" fill="#000" font-size="14" textLength="320.681">+processElements(key, input) : RowVectorPtr</text></g><!--class Triggerable--><g class="entity" data-qualified-name="Triggerable" id="users-classes-ent0003" data-source-line="19"><rect x="96.5" y="204.5" width="199.482" height="72.594" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="137.915" cy="220.5" rx="11" ry="11" fill="#B4A7E5" style="stroke:#181818;stroke-width:1;"/><path d="M133.837,216.266 L133.837,214.109 L141.227,214.109 L141.227,216.266 L138.758,216.266 L138.758,224.344 L141.227,224.344 L141.227,226.5 L133.837,226.5 L133.837,224.344 L136.305,224.344 L136.305,216.266 L133.837,216.266 Z " fill="#000"/><text x="157.785" y="225.347" fill="#000" font-size="14" textLength="80.309" font-style="italic">Triggerable</text><rect x="272.508" y="201.5" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="273.508" y="213.639" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="97.5" y1="236.5" x2="294.982" y2="236.5" style="stroke:#181818;stroke-width:0.5;"/><text x="102.5" y="253.495" fill="#000" font-size="14" textLength="152.277">+onEventTime(timer)</text><text x="102.5" y="269.792" fill="#000" font-size="14" textLength="187.482">+onProcessingTime(timer)</text></g><!--class StreamKeyedOperator--><g class="entity" data-qualified-name="StreamKeyedOperator" id="users-classes-ent0004" data-source-line="23"><rect x="449.5" y="724.5" width="302.377" height="72.594" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="517.835" cy="740.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M520.804,746.141 Q520.226,746.438 519.585,746.578 Q518.945,746.734 518.242,746.734 Q515.742,746.734 514.414,745.094 Q513.101,743.438 513.101,740.313 Q513.101,737.188 514.414,735.531 Q515.742,733.875 518.242,733.875 Q518.945,733.875 519.585,734.031 Q520.242,734.188 520.804,734.484 L520.804,737.203 Q520.179,736.625 519.585,736.359 Q518.992,736.078 518.367,736.078 Q517.023,736.078 516.335,737.156 Q515.648,738.219 515.648,740.313 Q515.648,742.406 516.335,743.484 Q517.023,744.547 518.367,744.547 Q518.992,744.547 519.585,744.281 Q520.179,744 520.804,743.422 L520.804,746.141 Z " fill="#000"/><text x="538.335" y="745.347" fill="#000" font-size="14" textLength="157.206">StreamKeyedOperator</text><line x1="450.5" y1="756.5" x2="750.877" y2="756.5" style="stroke:#181818;stroke-width:0.5;"/><text x="455.5" y="773.495" fill="#000" font-size="14" textLength="290.377">-keySelector_ : unique_ptr&lt;KeySelector></text><text x="455.5" y="789.792" fill="#000" font-size="14" textLength="258.651">-processor_ : KeyedProcessFunction*</text></g><!--class AppendOnlyTopNRanker--><g class="entity" data-qualified-name="AppendOnlyTopNRanker" id="users-classes-ent0005" data-source-line="27"><rect x="1261" y="597.5" width="223.935" height="96.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1285.005" cy="613.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M1287.974,619.141 Q1287.395,619.438 1286.755,619.578 Q1286.114,619.734 1285.411,619.734 Q1282.911,619.734 1281.583,618.094 Q1280.27,616.438 1280.27,613.313 Q1280.27,610.188 1281.583,608.531 Q1282.911,606.875 1285.411,606.875 Q1286.114,606.875 1286.755,607.031 Q1287.411,607.188 1287.974,607.484 L1287.974,610.203 Q1287.349,609.625 1286.755,609.359 Q1286.161,609.078 1285.536,609.078 Q1284.192,609.078 1283.505,610.156 Q1282.817,611.219 1282.817,613.313 Q1282.817,615.406 1283.505,616.484 Q1284.192,617.547 1285.536,617.547 Q1286.161,617.547 1286.755,617.281 Q1287.349,617 1287.974,616.422 L1287.974,619.141 Z " fill="#000"/><text x="1301.006" y="618.347" fill="#000" font-size="14" textLength="171.924">AppendOnlyTopNRanker</text><line x1="1262" y1="629.5" x2="1483.935" y2="629.5" style="stroke:#181818;stroke-width:0.5;"/><text x="1267" y="646.495" fill="#000" font-size="14" textLength="160.863">-dataState_ : MapState</text><line x1="1262" y1="653.797" x2="1483.935" y2="653.797" style="stroke:#181818;stroke-width:0.5;"/><text x="1267" y="670.792" fill="#000" font-size="14" textLength="197.518">+open(keyedStateBackend)</text><text x="1267" y="687.089" fill="#000" font-size="14" textLength="211.935">+processElements(key, input)</text></g><!--class RowTimeDeduplicateRanker--><g class="entity" data-qualified-name="RowTimeDeduplicateRanker" id="users-classes-ent0006" data-source-line="32"><rect x="1258" y="712.5" width="230.29" height="96.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1273" cy="728.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M1275.969,734.141 Q1275.391,734.438 1274.75,734.578 Q1274.109,734.734 1273.406,734.734 Q1270.906,734.734 1269.578,733.094 Q1268.266,731.438 1268.266,728.313 Q1268.266,725.188 1269.578,723.531 Q1270.906,721.875 1273.406,721.875 Q1274.109,721.875 1274.75,722.031 Q1275.406,722.188 1275.969,722.484 L1275.969,725.203 Q1275.344,724.625 1274.75,724.359 Q1274.156,724.078 1273.531,724.078 Q1272.188,724.078 1271.5,725.156 Q1270.813,726.219 1270.813,728.313 Q1270.813,730.406 1271.5,731.484 Q1272.188,732.547 1273.531,732.547 Q1274.156,732.547 1274.75,732.281 Q1275.344,732 1275.969,731.422 L1275.969,734.141 Z " fill="#000"/><text x="1287" y="733.347" fill="#000" font-size="14" textLength="198.29">RowTimeDeduplicateRanker</text><line x1="1259" y1="744.5" x2="1487.29" y2="744.5" style="stroke:#181818;stroke-width:0.5;"/><text x="1264" y="761.495" fill="#000" font-size="14" textLength="137.724">-state_ : ValueState</text><line x1="1259" y1="768.797" x2="1487.29" y2="768.797" style="stroke:#181818;stroke-width:0.5;"/><text x="1264" y="785.792" fill="#000" font-size="14" textLength="197.518">+open(keyedStateBackend)</text><text x="1264" y="802.089" fill="#000" font-size="14" textLength="211.935">+processElements(key, input)</text></g><!--class GroupAggregator--><g class="entity" data-qualified-name="GroupAggregator" id="users-classes-ent0007" data-source-line="37"><rect x="1261" y="827.5" width="223.935" height="96.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1307.754" cy="843.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M1310.723,849.141 Q1310.145,849.438 1309.504,849.578 Q1308.864,849.734 1308.161,849.734 Q1305.661,849.734 1304.333,848.094 Q1303.02,846.438 1303.02,843.313 Q1303.02,840.188 1304.333,838.531 Q1305.661,836.875 1308.161,836.875 Q1308.864,836.875 1309.504,837.031 Q1310.161,837.188 1310.723,837.484 L1310.723,840.203 Q1310.098,839.625 1309.504,839.359 Q1308.911,839.078 1308.286,839.078 Q1306.942,839.078 1306.254,840.156 Q1305.567,841.219 1305.567,843.313 Q1305.567,845.406 1306.254,846.484 Q1306.942,847.547 1308.286,847.547 Q1308.911,847.547 1309.504,847.281 Q1310.098,847 1310.723,846.422 L1310.723,849.141 Z " fill="#000"/><text x="1328.254" y="848.347" fill="#000" font-size="14" textLength="121.926">GroupAggregator</text><line x1="1262" y1="859.5" x2="1483.935" y2="859.5" style="stroke:#181818;stroke-width:0.5;"/><text x="1267" y="876.495" fill="#000" font-size="14" textLength="163.29">-accState_ : ValueState</text><line x1="1262" y1="883.797" x2="1483.935" y2="883.797" style="stroke:#181818;stroke-width:0.5;"/><text x="1267" y="900.792" fill="#000" font-size="14" textLength="197.518">+open(keyedStateBackend)</text><text x="1267" y="917.089" fill="#000" font-size="14" textLength="211.935">+processElements(key, input)</text></g><!--class GroupWindowAggregator--><g class="entity" data-qualified-name="GroupWindowAggregator" id="users-classes-ent0008" data-source-line="42"><rect x="449.5" y="176.5" width="302.377" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="507.722" cy="192.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M510.69,198.141 Q510.112,198.438 509.472,198.578 Q508.831,198.734 508.128,198.734 Q505.628,198.734 504.3,197.094 Q502.987,195.438 502.987,192.313 Q502.987,189.188 504.3,187.531 Q505.628,185.875 508.128,185.875 Q508.831,185.875 509.472,186.031 Q510.128,186.188 510.69,186.484 L510.69,189.203 Q510.065,188.625 509.472,188.359 Q508.878,188.078 508.253,188.078 Q506.909,188.078 506.222,189.156 Q505.534,190.219 505.534,192.313 Q505.534,194.406 506.222,195.484 Q506.909,196.547 508.253,196.547 Q508.878,196.547 509.472,196.281 Q510.065,196 510.69,195.422 L510.69,198.141 Z " fill="#000"/><text x="528.222" y="197.347" fill="#000" font-size="14" textLength="177.434">GroupWindowAggregator</text><line x1="450.5" y1="208.5" x2="750.877" y2="208.5" style="stroke:#181818;stroke-width:0.5;"/><text x="455.5" y="225.495" fill="#000" font-size="14" textLength="290.377">-keySelector_ : unique_ptr&lt;KeySelector></text><text x="455.5" y="241.792" fill="#000" font-size="14" textLength="192.432">-windowState_ : ValueState</text><text x="455.5" y="258.089" fill="#000" font-size="14" textLength="157.356">-windowTimerService_</text><line x1="450.5" y1="265.391" x2="750.877" y2="265.391" style="stroke:#181818;stroke-width:0.5;"/><text x="455.5" y="282.386" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="455.5" y="298.683" fill="#000" font-size="14" textLength="152.277">+onEventTime(timer)</text></g><!--class WindowAggregator--><g class="entity" data-qualified-name="WindowAggregator" id="users-classes-ent0009" data-source-line="49"><rect x="449.5" y="12" width="302.377" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="529.187" cy="28" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M532.155,33.641 Q531.577,33.938 530.937,34.078 Q530.296,34.234 529.593,34.234 Q527.093,34.234 525.765,32.594 Q524.452,30.938 524.452,27.813 Q524.452,24.688 525.765,23.031 Q527.093,21.375 529.593,21.375 Q530.296,21.375 530.937,21.531 Q531.593,21.688 532.155,21.984 L532.155,24.703 Q531.53,24.125 530.937,23.859 Q530.343,23.578 529.718,23.578 Q528.374,23.578 527.687,24.656 Q526.999,25.719 526.999,27.813 Q526.999,29.906 527.687,30.984 Q528.374,32.047 529.718,32.047 Q530.343,32.047 530.937,31.781 Q531.53,31.5 532.155,30.922 L532.155,33.641 Z " fill="#000"/><text x="549.687" y="32.847" fill="#000" font-size="14" textLength="134.504">WindowAggregator</text><line x1="450.5" y1="44" x2="750.877" y2="44" style="stroke:#181818;stroke-width:0.5;"/><text x="455.5" y="60.995" fill="#000" font-size="14" textLength="290.377">-keySelector_ : unique_ptr&lt;KeySelector></text><text x="455.5" y="77.292" fill="#000" font-size="14" textLength="192.432">-windowState_ : ValueState</text><text x="455.5" y="93.589" fill="#000" font-size="14" textLength="157.356">-windowTimerService_</text><line x1="450.5" y1="100.891" x2="750.877" y2="100.891" style="stroke:#181818;stroke-width:0.5;"/><text x="455.5" y="117.886" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="455.5" y="134.183" fill="#000" font-size="14" textLength="152.277">+onEventTime(timer)</text><text x="455.5" y="150.479" fill="#000" font-size="14" textLength="187.482">+onProcessingTime(timer)</text></g><!--class WindowJoin--><g class="entity" data-qualified-name="WindowJoin" id="users-classes-ent0010" data-source-line="57"><rect x="488" y="323.5" width="224.659" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="555.597" cy="339.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M558.566,345.141 Q557.988,345.438 557.347,345.578 Q556.707,345.734 556.003,345.734 Q553.503,345.734 552.175,344.094 Q550.863,342.438 550.863,339.313 Q550.863,336.188 552.175,334.531 Q553.503,332.875 556.003,332.875 Q556.707,332.875 557.347,333.031 Q558.003,333.188 558.566,333.484 L558.566,336.203 Q557.941,335.625 557.347,335.359 Q556.753,335.078 556.128,335.078 Q554.785,335.078 554.097,336.156 Q553.41,337.219 553.41,339.313 Q553.41,341.406 554.097,342.484 Q554.785,343.547 556.128,343.547 Q556.753,343.547 557.347,343.281 Q557.941,343 558.566,342.422 L558.566,345.141 Z " fill="#000"/><text x="576.097" y="344.347" fill="#000" font-size="14" textLength="80.965">WindowJoin</text><line x1="489" y1="355.5" x2="711.659" y2="355.5" style="stroke:#181818;stroke-width:0.5;"/><text x="494" y="372.495" fill="#000" font-size="14" textLength="202.686">-leftWindowState_ : ListState</text><text x="494" y="388.792" fill="#000" font-size="14" textLength="212.659">-rightWindowState_ : ListState</text><text x="494" y="405.089" fill="#000" font-size="14" textLength="101.179">-timerService_</text><line x1="489" y1="412.391" x2="711.659" y2="412.391" style="stroke:#181818;stroke-width:0.5;"/><text x="494" y="429.386" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="494" y="445.683" fill="#000" font-size="14" textLength="152.277">+onEventTime(timer)</text></g><!--class StreamJoin--><g class="entity" data-qualified-name="StreamJoin" id="users-classes-ent0011" data-source-line="64"><rect x="423" y="470.5" width="355.376" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="558.229" cy="486.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M561.197,492.141 Q560.619,492.438 559.979,492.578 Q559.338,492.734 558.635,492.734 Q556.135,492.734 554.807,491.094 Q553.494,489.438 553.494,486.313 Q553.494,483.188 554.807,481.531 Q556.135,479.875 558.635,479.875 Q559.338,479.875 559.979,480.031 Q560.635,480.188 561.197,480.484 L561.197,483.203 Q560.572,482.625 559.979,482.359 Q559.385,482.078 558.76,482.078 Q557.416,482.078 556.729,483.156 Q556.041,484.219 556.041,486.313 Q556.041,488.406 556.729,489.484 Q557.416,490.547 558.76,490.547 Q559.385,490.547 559.979,490.281 Q560.572,490 561.197,489.422 L561.197,492.141 Z " fill="#000"/><text x="578.729" y="491.347" fill="#000" font-size="14" textLength="76.419">StreamJoin</text><line x1="424" y1="502.5" x2="777.376" y2="502.5" style="stroke:#181818;stroke-width:0.5;"/><text x="429" y="519.495" fill="#000" font-size="14" textLength="314.371">-leftKeySelector_ : unique_ptr&lt;KeySelector></text><text x="429" y="535.792" fill="#000" font-size="14" textLength="324.345">-rightKeySelector_ : unique_ptr&lt;KeySelector></text><text x="429" y="552.089" fill="#000" font-size="14" textLength="333.402">-leftRecordStateView_ : JoinRecordStateViewPtr</text><text x="429" y="568.386" fill="#000" font-size="14" textLength="343.376">-rightRecordStateView_ : JoinRecordStateViewPtr</text><line x1="424" y1="575.688" x2="777.376" y2="575.688" style="stroke:#181818;stroke-width:0.5;"/><text x="429" y="592.683" fill="#000" font-size="14" textLength="82.168">+advance()</text></g><!--class StatefulCalcOperator--><g class="entity" data-qualified-name="StatefulCalcOperator" id="users-classes-ent0012" data-source-line="71"><rect x="511" y="617.5" width="179.355" height="88.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="526" cy="633.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M528.969,639.141 Q528.391,639.438 527.75,639.578 Q527.109,639.734 526.406,639.734 Q523.906,639.734 522.578,638.094 Q521.266,636.438 521.266,633.313 Q521.266,630.188 522.578,628.531 Q523.906,626.875 526.406,626.875 Q527.109,626.875 527.75,627.031 Q528.406,627.188 528.969,627.484 L528.969,630.203 Q528.344,629.625 527.75,629.359 Q527.156,629.078 526.531,629.078 Q525.188,629.078 524.5,630.156 Q523.813,631.219 523.813,633.313 Q523.813,635.406 524.5,636.484 Q525.188,637.547 526.531,637.547 Q527.156,637.547 527.75,637.281 Q528.344,637 528.969,636.422 L528.969,639.141 Z " fill="#000"/><text x="540" y="638.347" fill="#000" font-size="14" textLength="147.355">StatefulCalcOperator</text><line x1="512" y1="649.5" x2="689.355" y2="649.5" style="stroke:#181818;stroke-width:0.5;"/><text x="517" y="666.495" fill="#000" font-size="14" textLength="121.27">+addInput(input)</text><text x="517" y="682.792" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="517" y="699.089" fill="#000" font-size="14" textLength="60.402">+finish()</text></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0005" id="users-classes-lnk13" data-link-type="extension"><polygon points="1156.077,724.455,1175.044,723.947,1170.946,712.669,1156.077,724.455" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1172.995,718.308 C1206.391,706.174 1226.839,698.744 1260.977,686.34" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0006" id="users-classes-lnk14" data-link-type="extension"><polygon points="1221.166,761,1239.166,767,1239.166,755,1221.166,761" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1239.166,761 C1251.579,761 1245.932,761 1257.918,761" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0007" id="users-classes-lnk15" data-link-type="extension"><polygon points="1156.077,797.545,1170.946,809.331,1175.044,798.053,1156.077,797.545" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1172.995,803.692 C1206.391,815.826 1226.839,823.256 1260.977,835.66" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0004" id="users-classes-lnk16" data-link-type="extension"><polygon points="245.957,556.708,252.763,574.419,262.028,566.793,245.957,556.708" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M257.396,570.606 C299.094,621.267 351.977,675.777 423,716 C431.392,720.753 440.291,725.012 449.455,728.828" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0004" data-entity-2="ent0002" id="users-classes-lnk17" data-link-type="aggregation"><polygon points="751.695,761,757.695,765,763.695,761,757.695,757,751.695,761" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M763.695,761 C807.368,761 843.311,761 887.875,761" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="798" y="756.067" fill="#000" font-size="13" textLength="70.04">processor_</text><text x="878.875" y="774.067" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0008" id="users-classes-lnk18" data-link-type="extension"><polygon points="268.623,427.224,286.212,420.109,278.425,410.979,268.623,427.224" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M282.318,415.544 C325.026,379.119 367.831,346.299 423,314 C431.442,309.058 440.282,304.285 449.316,299.709" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0009" id="users-classes-lnk19" data-link-type="extension"><polygon points="270.594,427.147,287.697,418.932,279.347,410.313,270.594,427.147" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M283.522,414.622 C322.545,376.817 355.633,338.803 386,286 C413.613,237.987 386.535,208.689 423,167 C430.786,158.099 439.742,150.099 449.403,142.92" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0010" id="users-classes-lnk20" data-link-type="extension"><polygon points="386.17,443.121,405.098,444.428,402.096,432.809,386.17,443.121" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M403.597,438.618 C438.392,429.628 456.242,425.016 487.823,416.856" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0011" id="users-classes-lnk21" data-link-type="extension"><polygon points="386.17,512.209,403.43,520.088,404.705,508.155,386.17,512.209" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M404.068,514.122 C416.312,515.43 410.718,514.832 422.9,516.133" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0012" id="users-classes-lnk22" data-link-type="extension"><polygon points="311.477,556.506,324.651,570.16,330.209,559.525,311.477,556.506" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M327.43,564.843 C362.573,583.208 385.835,593.953 423,609 C451.024,620.347 482.41,630.538 510.856,638.882" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0008" id="users-classes-lnk23" data-link-type="extension"><polygon points="295.72,241,313.72,247,313.72,235,295.72,241" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M313.72,241 C359.921,241 397.959,241 449.261,241" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0009" id="users-classes-lnk24" data-link-type="extension"><polygon points="291.368,204.425,310.32,203.515,305.984,192.326,291.368,204.425" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M308.152,197.92 C355.204,179.684 396.454,163.696 449.422,143.167" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0010" id="users-classes-lnk25" data-link-type="extension"><polygon points="295.72,277.054,310.57,288.865,314.686,277.593,295.72,277.054" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M312.628,283.229 C370.816,304.48 427.698,325.255 487.982,347.272" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/></g></g></svg>
+<a class="zoom" href="diagrams/users-classes.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:users-classes-->
+</div>
+<figcaption><b>图 7-1</b> 框架的使用者：<code>StatefulOperator</code> 的子类与 <code>KeyedProcessFunction</code> 的实现类</figcaption>
+</figure>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>图中的关系</th>
+      <th>源码中的声明</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>KeyedProcessFunction &lt;|.. AppendOnlyTopNRanker</code></td>
+      <td><code>class AppendOnlyTopNRanker : public exec::Operator, public KeyedProcessFunction</code></td>
+      <td><code>V/rank/AppendOnlyTopNRanker.h:27-28</code></td>
+    </tr>
+    <tr>
+      <td><code>KeyedProcessFunction &lt;|.. RowTimeDeduplicateRanker</code></td>
+      <td><code>class RowTimeDeduplicateRanker : public exec::Operator, public KeyedProcessFunction</code></td>
+      <td><code>V/rank/RowTimeDeduplicateRanker.h:25-26</code></td>
+    </tr>
+    <tr>
+      <td><code>KeyedProcessFunction &lt;|.. GroupAggregator</code></td>
+      <td><code>class GroupAggregator : public exec::Operator, public KeyedProcessFunction</code></td>
+      <td><code>V/agg/GroupAggregator.h:26</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- StreamKeyedOperator</code></td>
+      <td><code>class StreamKeyedOperator : public StatefulOperator</code></td>
+      <td><code>V/StreamKeyedOperator.h:26</code></td>
+    </tr>
+    <tr>
+      <td><code>StreamKeyedOperator o-- KeyedProcessFunction</code></td>
+      <td>裸指针成员 <code>KeyedProcessFunction* processor_</code></td>
+      <td><code>V/StreamKeyedOperator.h:56</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- GroupWindowAggregator</code></td>
+      <td><code>class GroupWindowAggregator : public StatefulOperator, public Triggerable&lt;int64_t, TimeWindow&gt;</code></td>
+      <td><code>V/GroupWindowAggregator.h:34-35</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- WindowAggregator</code></td>
+      <td><code>class WindowAggregator : public StatefulOperator, public Triggerable&lt;int64_t, int64_t&gt;</code></td>
+      <td><code>V/WindowAggregator.h:35-36</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- WindowJoin</code></td>
+      <td><code>class WindowJoin : public StatefulOperator, public Triggerable&lt;int64_t, int64_t&gt;</code></td>
+      <td><code>V/WindowJoin.h:31-32</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- StreamJoin</code></td>
+      <td><code>class StreamJoin : public StatefulOperator</code></td>
+      <td><code>V/StreamJoin.h:27</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- StatefulCalcOperator</code></td>
+      <td><code>class StatefulCalcOperator : public StatefulOperator</code></td>
+      <td><code>V/StatefulCalcOperator.h:39</code></td>
+    </tr>
+    <tr>
+      <td><code>Triggerable &lt;|.. GroupWindowAggregator</code>、<code>WindowAggregator</code>、<code>WindowJoin</code></td>
+      <td>即上面三个类声明里的第二个基类</td>
+      <td><code>V/GroupWindowAggregator.h:35</code>、<code>V/WindowAggregator.h:36</code>、<code>V/WindowJoin.h:32</code></td>
+    </tr>
+  </tbody>
+</table>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>算子</th>
+      <th>对应的计划节点与创建入口</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>AppendOnlyTopNRanker</code></td>
+      <td><code>StreamTopNNode</code>，由 <code>transformOperator</code> 创建，再被 <code>StreamRankNode</code> 的 <code>transformStreamRankOperator</code> 包进 <code>StreamKeyedOperator</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:683-699</code>、<code>414-430</code></td>
+    </tr>
+    <tr>
+      <td><code>RowTimeDeduplicateRanker</code></td>
+      <td><code>DeduplicateNode</code>，由 <code>transformOperator</code> 创建，同样由 <code>transformStreamRankOperator</code> 包装。</td>
+      <td><code>V/StatefulPlanner.cpp:671-682</code>、<code>414-430</code></td>
+    </tr>
+    <tr>
+      <td><code>GroupAggregator</code></td>
+      <td><code>GroupAggsHandlerNode</code>，由 <code>transformOperator</code> 创建。但 <code>GroupAggregationNode</code> 对应的 <code>transformGroupAggregationOperator</code> 是 <code>VELOX_NYI</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:660-670</code>、<code>432-435</code></td>
+    </tr>
+    <tr>
+      <td><code>GroupWindowAggregator</code></td>
+      <td><code>GroupWindowAggregationNode</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:375-412</code></td>
+    </tr>
+    <tr>
+      <td><code>WindowAggregator</code>、<code>LocalWindowAggregator</code></td>
+      <td><code>StreamWindowAggregationNode</code>：<code>isLocalAgg()</code> 为真时建 <code>LocalWindowAggregator</code>，否则建 <code>WindowAggregator</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:322-373</code></td>
+    </tr>
+    <tr>
+      <td><code>StreamJoin</code></td>
+      <td><code>StreamJoinNode</code>，要求恰好两个输入。</td>
+      <td><code>V/StatefulPlanner.cpp:249-282</code></td>
+    </tr>
+    <tr>
+      <td><code>WindowJoin</code></td>
+      <td><code>StreamWindowJoinNode</code>，要求恰好两个输入。</td>
+      <td><code>V/StatefulPlanner.cpp:284-320</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulCalcOperator</code></td>
+      <td>通用路径里的 <code>FilterNode</code> 与 <code>ProjectNode</code>（含两者的相邻组合）。</td>
+      <td><code>V/StatefulPlanner.cpp:462-489</code></td>
+    </tr>
+    <tr>
+      <td>未画入图中的其他子类</td>
+      <td><code>LocalWindowAggregator</code>、<code>WatermarkSource</code>、<code>StreamRecordTimestampInserter</code>、<code>StatefulSourceOperator</code>、<code>StatefulSinkOperator</code>；其他节点直接用 <code>StatefulOperator</code> 基类包装。</td>
+      <td><code>V/LocalWindowAggregator.h:29</code>、<code>V/WatermarkSource.h:31</code>、<code>V/StreamRecordTimestampInserter.h:30</code>、<code>V/StatefulSourceOperator.h:27</code>、<code>V/StatefulSinkOperator.h:30</code>、<code>V/StatefulPlanner.cpp:506</code></td>
+    </tr>
+  </tbody>
+</table>
+<p><strong>带状态的算子目前都停在初始化入口。</strong><code>StreamKeyedOperator</code>、<code>GroupWindowAggregator</code>、<code>WindowAggregator</code>、<code>StreamJoin</code>、<code>WindowJoin</code> 的 <code>initializeState()</code> 第一条语句都是 <code>VELOX_NYI</code>，注释写明原因：尚未迁移到“算子拥有键控状态”的模式（<code>V/StreamKeyedOperator.cpp:34-44</code>、<code>V/GroupWindowAggregator.cpp:50-58</code>、<code>V/WindowAggregator.cpp:59-67</code>、<code>V/StreamJoin.cpp:41-49</code>、<code>V/WindowJoin.cpp:47-55</code>）。下文对这些算子处理逻辑的描述，是 <code>VELOX_NYI</code> 之后代码的内容。</p>
+
+<h2 id="s2">2. 它们各自的职责</h2>
+<p>这些算子的差别集中在“对每个键做什么”：排序、去重、累加、按窗口累加或连接。它们读写的状态都取自键控状态后端，输出都经 <code>pushOutput</code> 发出。</p>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>算子</th>
+      <th>职责</th>
+      <th>持有的状态或依赖</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>AppendOnlyTopNRanker</code></td>
+      <td>对每个键按排序键再分组，把新数据与该排序键下已存的数据合并后交给 velox 的排序算子，取回 Top-N 结果。</td>
+      <td><code>dataState_</code>（<code>MapState</code>）、<code>sortKeySelector_</code>、<code>veloxRanker_</code></td>
+      <td><code>V/rank/AppendOnlyTopNRanker.cpp:76-100</code></td>
+    </tr>
+    <tr>
+      <td><code>RowTimeDeduplicateRanker</code></td>
+      <td>对每个键按 rowtime 去重：没有历史行时取第一行；否则 <code>keepLastRow_</code> 为真时保留时间戳不早于上一条的那一行，为假时保留时间戳早于上一条的那一行，并更新状态。</td>
+      <td><code>state_</code>（<code>ValueState</code>）</td>
+      <td><code>V/rank/RowTimeDeduplicateRanker.cpp:53-86</code></td>
+    </tr>
+    <tr>
+      <td><code>GroupAggregator</code></td>
+      <td>对每个键取出累加器（没有就新建），执行 <code>accumulate</code> 后把累加器写回。</td>
+      <td><code>accState_</code>（<code>ValueState</code>）、<code>aggsFunction_</code></td>
+      <td><code>V/agg/GroupAggregator.cpp:48-71</code></td>
+    </tr>
+    <tr>
+      <td><code>GroupWindowAggregator</code></td>
+      <td>按键、再按切片分配窗口；为每个状态窗口累加并写回 <code>windowState_</code>；对实际窗口询问触发器，命中就发射结果，并登记清理定时器。</td>
+      <td><code>windowState_</code>、<code>windowTimerService_</code>、<code>triggerContext_</code>、<code>windowContext_</code></td>
+      <td><code>V/GroupWindowAggregator.cpp:92-136</code></td>
+    </tr>
+    <tr>
+      <td><code>WindowAggregator</code></td>
+      <td>按键与切片把数据放进 <code>windowBuffer_</code>；处理时间模式下为切片登记处理时间定时器；定时器触发时合并数据、更新窗口状态并输出。</td>
+      <td><code>windowBuffer_</code>、<code>windowState_</code>、<code>windowTimerService_</code></td>
+      <td><code>V/WindowAggregator.cpp:80-128</code>、<code>240-308</code></td>
+    </tr>
+    <tr>
+      <td><code>LocalWindowAggregator</code></td>
+      <td>按键与切片把数据放进缓冲区；水位线到达时把到期的切片交给被包装的聚合算子，并在输出末尾追加一列切片结束时间。</td>
+      <td><code>windowBuffer_</code>、<code>sliceAssigner_</code></td>
+      <td><code>V/LocalWindowAggregator.cpp:48-92</code></td>
+    </tr>
+    <tr>
+      <td><code>StreamJoin</code></td>
+      <td>双输入。左右输入各自按键分组写入本侧的记录视图，再与另一侧同键的记录做连接。</td>
+      <td><code>leftRecordStateView_</code>、<code>rightRecordStateView_</code>、<code>probe_</code></td>
+      <td><code>V/StreamJoin.cpp:78-131</code></td>
+    </tr>
+    <tr>
+      <td><code>WindowJoin</code></td>
+      <td>双输入。按窗口把数据写入 <code>ListState</code> 并登记事件时间定时器；定时器触发时取出该键该窗口的左右数据做连接。</td>
+      <td><code>leftWindowState_</code>、<code>rightWindowState_</code>、<code>timerService_</code></td>
+      <td><code>V/WindowJoin.cpp:102-163</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulCalcOperator</code></td>
+      <td>包装 <code>FilterProject</code>，在投影末尾追加恒等列 <code>$row_kind</code>，让每行的 <code>RowKind</code> 穿过过滤和投影。</td>
+      <td>被包装的 <code>FilterProject</code></td>
+      <td><code>V/StatefulCalcOperator.h:27-39</code>、<code>V/StatefulCalcOperator.cpp:114-139</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="s3">3. 共有的处理骨架</h2>
+<p>除 Calc 外，这些算子的处理流程一致：<code>addInput</code> 只暂存输入，<code>advance</code> 才真正处理，处理时先用 <code>KeySelector</code> 按键分组，再逐键读写状态；需要定时器的算子在 <code>onEventTime</code> 或 <code>onProcessingTime</code> 里完成触发后的工作。</p>
+<figure class="diagram" id="fig-users-flow">
+<div class="frame">
+<!--DIAGRAM:users-flow-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="ACTIVITY" viewBox="0 0 607 1139" style="background:#FFFFFF" id="svg-users-flow" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><ellipse cx="298.548" cy="25" rx="10" ry="10" fill="#222" style="stroke:#222;stroke-width:1;"/><rect x="117.743" y="45" width="361.61" height="164.172" fill="none" style="stroke:#000;stroke-width:1.5;"/><path d="M309.742,45 L309.742,54.297 L299.742,64.297 L117.743,64.297" style="stroke:#000;stroke-width:1.5;" fill="none"/><text x="120.743" y="58.995" fill="#000" font-size="14" textLength="181.999">初始化：任务启动时执行一次</text><rect x="136.588" y="81.297" width="323.921" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="146.588" y="102.436" fill="#000" font-size="12" textLength="59.379">initialize()</text><text x="146.588" y="116.404" fill="#000" font-size="12" textLength="303.921">先调 StatefulOperator::initialize()，再初始化自有成员</text><rect x="127.743" y="149.234" width="341.61" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="137.743" y="170.373" fill="#000" font-size="12" textLength="91.143">initializeState()</text><text x="137.743" y="184.342" fill="#000" font-size="12" textLength="321.61">向 ownedKeyedStateBackend() 取状态、创建定时器服务</text><polygon points="273.629,229.172,323.468,229.172,335.468,241.172,323.468,253.172,273.629,253.172,261.629,241.172,273.629,229.172" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="273.629" y="244.98" fill="#000" font-size="11" textLength="49.838">触发来源?</text><text x="217.63" y="238.578" fill="#000" font-size="11" textLength="44">记录到达</text><text x="335.468" y="238.578" fill="#000" font-size="11" textLength="55">定时器触发</text><rect x="16" y="263.172" width="277.02" height="814.468" fill="none" style="stroke:#000;stroke-width:1.5;"/><path d="M207.999,263.172 L207.999,272.469 L197.999,282.469 L16,282.469" style="stroke:#000;stroke-width:1.5;" fill="none"/><text x="19" y="277.167" fill="#000" font-size="14" textLength="181.999">记录路径：每批记录执行一次</text><rect x="45.146" y="299.469" width="203.727" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="55.146" y="320.607" fill="#000" font-size="12" textLength="148.916">addInput(StreamRecord)</text><text x="55.146" y="334.576" fill="#000" font-size="12" textLength="183.727">暂存 input_ = record->record()</text><rect x="106.822" y="367.406" width="80.375" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="116.822" y="388.545" fill="#000" font-size="12" textLength="60.375">advance()</text><rect x="113.01" y="469.777" width="68" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="123.01" y="490.916" fill="#000" font-size="12" textLength="48">直接返回</text><ellipse cx="147.01" cy="549.746" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="147.01" cy="549.746" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><polygon points="114.445,421.375,179.575,421.375,191.575,433.375,179.575,445.375,114.445,445.375,102.445,433.375,114.445,421.375" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="151.01" y="455.585" fill="#000" font-size="11">是</text><text x="114.445" y="437.183" fill="#000" font-size="11" textLength="65.13">input_ 为空?</text><text x="191.575" y="430.781" fill="#000" font-size="11">否</text><rect x="42.873" y="602.746" width="208.273" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="52.873" y="623.885" fill="#000" font-size="12" textLength="188.273">keySelector_->partition(input_)</text><text x="52.873" y="637.854" fill="#000" font-size="12" textLength="163.923">得到 键 到 RowVector 的映射</text><rect x="79.588" y="726.394" width="134.844" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="89.588" y="747.533" fill="#000" font-size="12" textLength="114.844">取出该键的数据 data</text><rect x="59.009" y="780.363" width="176.001" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="69.009" y="801.501" fill="#000" font-size="12" textLength="84.001">算子自定义处理</text><text x="69.009" y="815.47" fill="#000" font-size="12" textLength="156.001">读写状态、累加或注册定时器</text><rect x="54" y="911.703" width="186.02" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="64" y="932.841" fill="#000" font-size="12" textLength="166.02">pushOutput(StreamRecord)</text><polygon points="116.591,863.3,177.429,863.3,189.429,875.3,177.429,887.3,116.591,887.3,104.591,875.3,116.591,863.3" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="151.01" y="897.511" fill="#000" font-size="11">是</text><text x="116.591" y="879.108" fill="#000" font-size="11" textLength="60.838">产生了结果?</text><text x="189.429" y="872.706" fill="#000" font-size="11">否</text><polygon points="147.01,965.671,159.01,977.671,147.01,989.671,135.01,977.671,147.01,965.671" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><polygon points="105.591,670.684,188.429,670.684,200.429,682.684,188.429,694.684,105.591,694.684,93.591,682.684,105.591,670.684" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="151.01" y="704.894" fill="#000" font-size="11">是</text><text x="105.591" y="686.492" fill="#000" font-size="11" textLength="82.838">还有未处理的键?</text><text x="82.591" y="680.089" fill="#000" font-size="11">否</text><rect x="96.659" y="1031.671" width="100.701" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="106.659" y="1052.81" fill="#000" font-size="12" textLength="80.701">input_.reset()</text><ellipse cx="147.01" cy="1108.64" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="147.01" cy="1108.64" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><rect x="313.02" y="263.172" width="274.135" height="212.172" fill="none" style="stroke:#000;stroke-width:1.5;"/><path d="M519.019,263.172 L519.019,272.469 L509.019,282.469 L313.02,282.469" style="stroke:#000;stroke-width:1.5;" fill="none"/><text x="316.02" y="277.167" fill="#000" font-size="14" textLength="195.999">定时器路径：定时器到期时执行</text><rect x="356.858" y="299.469" width="186.459" height="47.938" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="366.858" y="320.607" fill="#000" font-size="12" textLength="120.469">onEventTime(timer)</text><text x="366.858" y="334.576" fill="#000" font-size="12" textLength="166.459">或 onProcessingTime(timer)</text><rect x="323.02" y="367.406" width="254.135" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="333.02" y="388.545" fill="#000" font-size="12" textLength="234.135">按 timer->key() 与 timer->ns() 定位状态</text><rect x="357.077" y="421.375" width="186.02" height="33.969" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="12.5" ry="12.5"/><text x="367.077" y="442.514" fill="#000" font-size="12" textLength="166.02">pushOutput(StreamRecord)</text><ellipse cx="450.087" cy="521.344" rx="11" ry="11" fill="none" style="stroke:#222;stroke-width:1;"/><ellipse cx="450.087" cy="521.344" rx="6" ry="6" fill="#222" style="stroke:#222;stroke-width:1;"/><line x1="298.548" y1="129.234" x2="298.548" y2="149.234" style="stroke:#181818;stroke-width:1;"/><polygon points="294.548,139.234,298.548,149.234,302.548,139.234,298.548,143.234" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="298.548" y1="35" x2="298.548" y2="81.297" style="stroke:#181818;stroke-width:1;"/><polygon points="294.548,71.297,298.548,81.297,302.548,71.297,298.548,75.297" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="347.406" x2="147.01" y2="367.406" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,357.406,147.01,367.406,151.01,357.406,147.01,361.406" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="503.746" x2="147.01" y2="538.746" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,528.746,147.01,538.746,151.01,528.746,147.01,532.746" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="445.375" x2="147.01" y2="469.777" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,459.777,147.01,469.777,151.01,459.777,147.01,463.777" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="191.575" y1="433.375" x2="203.575" y2="433.375" style="stroke:#181818;stroke-width:1;"/><polygon points="199.575,502.262,203.575,512.262,207.575,502.262,203.575,506.262" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="203.575" y1="433.375" x2="203.575" y2="582.746" style="stroke:#181818;stroke-width:1;"/><line x1="203.575" y1="582.746" x2="147.01" y2="582.746" style="stroke:#181818;stroke-width:1;"/><line x1="147.01" y1="582.746" x2="147.01" y2="602.746" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,592.746,147.01,602.746,151.01,592.746,147.01,596.746" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="401.375" x2="147.01" y2="421.375" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,411.375,147.01,421.375,151.01,411.375,147.01,415.375" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="760.363" x2="147.01" y2="780.363" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,770.363,147.01,780.363,151.01,770.363,147.01,774.363" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="887.3" x2="147.01" y2="911.703" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,901.703,147.01,911.703,151.01,901.703,147.01,905.703" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="189.429" y1="875.3" x2="250.02" y2="875.3" style="stroke:#181818;stroke-width:1;"/><polygon points="246.02,918.687,250.02,928.687,254.02,918.687,250.02,922.687" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="250.02" y1="875.3" x2="250.02" y2="977.671" style="stroke:#181818;stroke-width:1;"/><line x1="250.02" y1="977.671" x2="159.01" y2="977.671" style="stroke:#181818;stroke-width:1;"/><polygon points="169.01,973.671,159.01,977.671,169.01,981.671,165.01,977.671" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="945.671" x2="147.01" y2="965.671" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,955.671,147.01,965.671,151.01,955.671,147.01,959.671" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="828.3" x2="147.01" y2="863.3" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,853.3,147.01,863.3,151.01,853.3,147.01,857.3" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="694.684" x2="147.01" y2="726.394" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,716.394,147.01,726.394,151.01,716.394,147.01,720.394" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="989.671" x2="147.01" y2="999.671" style="stroke:#181818;stroke-width:1;"/><line x1="147.01" y1="999.671" x2="274.02" y2="999.671" style="stroke:#181818;stroke-width:1;"/><polygon points="270.02,844.332,274.02,834.332,278.02,844.332,274.02,840.332" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="274.02" y1="682.684" x2="274.02" y2="999.671" style="stroke:#181818;stroke-width:1;"/><line x1="274.02" y1="682.684" x2="200.429" y2="682.684" style="stroke:#181818;stroke-width:1;"/><polygon points="210.429,678.684,200.429,682.684,210.429,686.684,206.429,682.684" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="93.591" y1="682.684" x2="32" y2="682.684" style="stroke:#181818;stroke-width:1;"/><polygon points="28,830.332,32,840.332,36,830.332,32,834.332" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="32" y1="682.684" x2="32" y2="1011.671" style="stroke:#181818;stroke-width:1;"/><line x1="32" y1="1011.671" x2="147.01" y2="1011.671" style="stroke:#181818;stroke-width:1;"/><line x1="147.01" y1="1011.671" x2="147.01" y2="1031.671" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,1021.671,147.01,1031.671,151.01,1021.671,147.01,1025.671" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="650.684" x2="147.01" y2="670.684" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,660.684,147.01,670.684,151.01,660.684,147.01,664.684" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="147.01" y1="1065.64" x2="147.01" y2="1097.64" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,1087.64,147.01,1097.64,151.01,1087.64,147.01,1091.64" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="450.087" y1="347.406" x2="450.087" y2="367.406" style="stroke:#181818;stroke-width:1;"/><polygon points="446.087,357.406,450.087,367.406,454.087,357.406,450.087,361.406" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="450.087" y1="401.375" x2="450.087" y2="421.375" style="stroke:#181818;stroke-width:1;"/><polygon points="446.087,411.375,450.087,421.375,454.087,411.375,450.087,415.375" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="450.087" y1="455.344" x2="450.087" y2="510.344" style="stroke:#181818;stroke-width:1;"/><polygon points="446.087,500.344,450.087,510.344,454.087,500.344,450.087,504.344" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="261.629" y1="241.172" x2="147.01" y2="241.172" style="stroke:#181818;stroke-width:1;"/><line x1="147.01" y1="241.172" x2="147.01" y2="299.469" style="stroke:#181818;stroke-width:1;"/><polygon points="143.01,289.469,147.01,299.469,151.01,289.469,147.01,293.469" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="335.468" y1="241.172" x2="450.087" y2="241.172" style="stroke:#181818;stroke-width:1;"/><line x1="450.087" y1="241.172" x2="450.087" y2="299.469" style="stroke:#181818;stroke-width:1;"/><polygon points="446.087,289.469,450.087,299.469,454.087,289.469,450.087,293.469" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="298.548" y1="197.172" x2="298.548" y2="229.172" style="stroke:#181818;stroke-width:1;"/><polygon points="294.548,219.172,298.548,229.172,302.548,219.172,298.548,223.172" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/></g></svg>
+<a class="zoom" href="diagrams/users-flow.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:users-flow-->
+</div>
+<figcaption><b>图 7-2</b> 这些算子共有的处理骨架（活动图）</figcaption>
+</figure>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>骨架步骤</th>
+      <th>典型实现</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>初始化</td>
+      <td><code>initialize()</code> 先调 <code>StatefulOperator::initialize()</code>，再初始化自有成员，例如 <code>WindowAggregator</code> 初始化本地聚合算子。</td>
+      <td><code>V/WindowAggregator.cpp:52-57</code>、<code>V/StreamJoin.cpp:35-39</code></td>
+    </tr>
+    <tr>
+      <td>取状态与定时器</td>
+      <td><code>initializeState()</code> 向 <code>ownedKeyedStateBackend()</code> 取状态并创建定时器服务，例如 <code>WindowJoin</code> 取两个 <code>ListState</code> 并调 <code>createTimerService(this)</code>。</td>
+      <td><code>V/WindowJoin.cpp:47-63</code>、<code>V/WindowAggregator.cpp:59-71</code></td>
+    </tr>
+    <tr>
+      <td>暂存输入</td>
+      <td><code>addInput</code> 把 <code>record-&gt;record()</code> 存入 <code>input_</code>，不立即处理。</td>
+      <td><code>V/StreamKeyedOperator.cpp:50-55</code>、<code>V/GroupWindowAggregator.cpp:85-90</code></td>
+    </tr>
+    <tr>
+      <td>按键处理</td>
+      <td><code>advance</code> 在 <code>input_</code> 为空时直接返回；否则 <code>keySelector_&gt;partition(input_)</code>，对每个键执行自己的逻辑。</td>
+      <td><code>V/StreamKeyedOperator.cpp:61-71</code>、<code>V/GroupWindowAggregator.cpp:92-136</code>、<code>V/WindowAggregator.cpp:80-128</code></td>
+    </tr>
+    <tr>
+      <td>输出</td>
+      <td>有结果就 <code>pushOutput(StreamRecord)</code>。</td>
+      <td><code>V/StreamKeyedOperator.cpp:65-68</code>、<code>V/GroupWindowAggregator.cpp:187-204</code></td>
+    </tr>
+    <tr>
+      <td>定时器回调</td>
+      <td><code>onEventTime</code> 或 <code>onProcessingTime</code> 从定时器取出键与命名空间，定位状态并 <code>pushOutput</code>。</td>
+      <td><code>V/GroupWindowAggregator.cpp:138-153</code>、<code>V/WindowAggregator.cpp:240-273</code>、<code>V/WindowJoin.cpp:137-163</code></td>
+    </tr>
+    <tr>
+      <td>关闭</td>
+      <td><code>close()</code> 先调 <code>StatefulOperator::close()</code>，再清理自有状态与定时器服务。</td>
+      <td><code>V/WindowAggregator.cpp:318-336</code>、<code>V/GroupWindowAggregator.cpp:155-166</code></td>
+    </tr>
+    <tr>
+      <td>例外：Calc</td>
+      <td><code>StatefulCalcOperator::addInput</code> 直接调 <code>op()-&gt;addInput</code>，<code>advance</code> 直接取输出；不暂存 <code>input_</code>，不使用 <code>KeySelector</code> 和状态。</td>
+      <td><code>V/StatefulCalcOperator.cpp:114-139</code></td>
+    </tr>
+    <tr>
+      <td>例外：双输入 Join</td>
+      <td><code>StreamJoin</code> 与 <code>WindowJoin</code> 的 <code>numInputs()</code> 为 2，<code>addInput</code> 是 <code>VELOX_NYI</code>；数据直接取自左右两个被包装算子的 <code>getOutput()</code>。</td>
+      <td><code>V/StreamJoin.h:53-56</code>、<code>V/StreamJoin.cpp:60-62</code>、<code>78-106</code>、<code>V/WindowJoin.h:63-66</code>、<code>V/WindowJoin.cpp:69-71</code>、<code>87-100</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="s4">4. 以 Rank 为例看框架怎样被使用</h2>
+<p>Rank 走的是“处理函数”这条路：<code>AppendOnlyTopNRanker</code> 实现 <code>KeyedProcessFunction</code>，不处理链上的输入输出；分组、调用和输出都由 <code>StreamKeyedOperator</code> 代劳。</p>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>步骤</th>
+      <th>调用</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1 建链</td>
+      <td><code>transformStreamRankOperator</code> 用 <code>rankNode-&gt;keySelectorSpec()</code> 创建 <code>KeySelector</code>，再创建 <code>StreamKeyedOperator(op, keySelector, targets)</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:414-430</code></td>
+    </tr>
+    <tr>
+      <td>2 建处理函数</td>
+      <td><code>transformOperator</code> 遇到 <code>StreamTopNNode</code> 时创建 <code>AppendOnlyTopNRanker</code>。</td>
+      <td><code>V/StatefulPlanner.cpp:683-699</code></td>
+    </tr>
+    <tr>
+      <td>3 绑定</td>
+      <td><code>StreamKeyedOperator</code> 的构造函数用 <code>dynamic_cast&lt;KeyedProcessFunction*&gt;(op().get())</code> 得到 <code>processor_</code>。</td>
+      <td><code>V/StreamKeyedOperator.cpp:20-28</code></td>
+    </tr>
+    <tr>
+      <td>4 打开</td>
+      <td><code>initializeState()</code> 调 <code>processor_-&gt;open(ownedKeyedStateBackend())</code>；<code>open</code> 里用描述符 <code>data-state-with-append</code> 取 <code>MapState</code>。</td>
+      <td><code>V/StreamKeyedOperator.cpp:34-44</code>、<code>V/rank/AppendOnlyTopNRanker.cpp:53-74</code></td>
+    </tr>
+    <tr>
+      <td>5 分组</td>
+      <td><code>advance()</code> 调 <code>keySelector_&gt;partition(input_)</code>，对每个 <code>(key, data)</code> 调 <code>processor_-&gt;processElements(key, data)</code>。</td>
+      <td><code>V/StreamKeyedOperator.cpp:61-71</code></td>
+    </tr>
+    <tr>
+      <td>6 处理</td>
+      <td><code>processElements</code> 用 <code>sortKeySelector_&gt;partition(input)</code> 按排序键再分组；用 <code>dataState_-&gt;get(key, VOID_NAMESPACE, sortKey)</code> 取出该排序键下已存的数据并与新数据合并；交给 <code>veloxRanker_</code> 后取回输出。</td>
+      <td><code>V/rank/AppendOnlyTopNRanker.cpp:76-99</code></td>
+    </tr>
+    <tr>
+      <td>7 输出</td>
+      <td>各批输出用 <code>mergeVectors</code> 合并后返回；<code>StreamKeyedOperator</code> 把非空结果包成 <code>StreamRecord</code> 并 <code>pushOutput</code>。</td>
+      <td><code>V/rank/AppendOnlyTopNRanker.cpp:99</code>、<code>V/StreamKeyedOperator.cpp:65-68</code></td>
+    </tr>
+  </tbody>
+</table>
+<p><code>AppendOnlyTopNRanker</code> 作为 <code>exec::Operator</code> 的几个常规方法都是空实现：<code>needsInput()</code> 返回 false，<code>addInput</code> 不做任何事，<code>getOutput</code> 返回空（<code>V/rank/AppendOnlyTopNRanker.h:42-50</code>）。注释说明输入是通过 <code>StatefulOperator::addInput(StreamElementPtr)</code> 进入的。另外，<code>processElements</code> 的注释写明它和 Flink 不完全相同：Flink 可能每行都产生输出，这里一批只产生一次（<code>V/rank/AppendOnlyTopNRanker.cpp:79-80</code>）。</p>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

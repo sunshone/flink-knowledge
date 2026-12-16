@@ -1,0 +1,78 @@
+@startuml
+autonumber
+box "Flink" #E8F0FE
+participant "Flink 运行时" as FK
+participant "ListState<String>" as LS
+end box
+box "gluten-flink 运行时" #E6F4EA
+participant "GlutenStreamingFileWriterOperator" as GO
+end box
+box "velox4j Java 层" #FFF8E1
+participant "SerialTask" as ST
+participant "JniApi / JniWrapper.java" as JA
+end box
+box "velox4j C++ 层" #F3E8FD
+participant "JniWrapper.cc" as JN
+participant "StatefulSerialTask" as SS
+end box
+box "velox" #FCE8E6
+participant "StatefulTask" as TK
+participant "StatefulOperator" as SO
+participant "HeapKeyedStateBackend" as HB
+end box
+
+FK -> GO : initializeState(StateInitializationContext)
+GO -> GO : initializeNativeState(context)
+GO -> LS : getListState("gluten-native-file-writer-checkpoint")
+
+alt context.isRestored()
+  GO -> LS : checkpointState.get()
+  LS --> GO : List<String>
+  GO -> GO : restoredCheckpointRecords = records.toArray(...)
+else 没有可恢复的检查点
+  GO -> GO : restoredCheckpointRecords 保持空数组
+end
+
+opt task == null
+  GO -> GO : initSession()
+end
+
+GO -> ST : task.initializeState(0, null, restoredCheckpointRecords)
+ST -> JA : jniApi.initializeState(this, context, "{}", records)
+JA -> JN : jni.initializeState(id, context, "{}", records)  [JNI]
+JN -> SS : itr->initializeState(context, config, records)
+SS -> SS : parseJson; KeyedStateBackendParameters::create(obj)
+
+alt backendType == ROCKSDB
+  SS -> TK : task_->initializeState(rocksdbParams, records)
+else 其他情况（含参数为空）
+  SS -> TK : task_->initializeState(params, records)
+end
+
+TK -> TK : initStateBackend(parameters)
+TK -> SO : operatorChain_->initializeStateBackend(backend)
+SO -> SO : dynamic_cast<Snapshotable*>(op())，分支体为空
+TK -> SO : operatorChain_->beginRestore()
+SO -> HB : keyedBackend->beginRestore()
+
+opt checkpointRecords 非空
+  TK -> SO : operatorChain_->restoreState(records)
+  SO -> SO : operator_->restoreState(records)
+  loop 每条记录
+    SO -> SO : checkpointRecordPayload(record, planNodeId)
+    SO -> HB : keyedBackend->restore(source)
+    HB -> HB : restore(source) -> onRestore(source)
+    HB -> HB : readCheckpointHeader；校验 CRC
+    HB -> HB : restoreEntry(keyGroup, reader)
+  end
+end
+
+TK -> SO : operatorChain_->completeRestore()
+SO -> HB : keyedBackend->completeRestore()
+TK -> SO : operatorChain_->initializeState()
+SO --> TK
+JN --> JA : 返回
+JA --> ST
+ST --> GO
+GO --> FK : 之后执行 super.initializeState(context)
+@enduml

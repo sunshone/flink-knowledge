@@ -1,0 +1,77 @@
+@startuml
+!pragma layout smetana
+left to right direction
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+interface "State" as State {
+  +clear()
+}
+abstract class "StateStorage" as StateStorage {
+  +metadata() : StateMeta
+  +snapshotKeyGroup(keyGroupId, writer)
+  +restoreEntry(keyGroupId, reader)
+}
+abstract class "AggregatingState" as AggregatingState {
+  +rows(keys, ns, outRows, created)
+  +row(key, ns) : char*
+}
+abstract class "ValueStateStorage" as ValueStateStorage {
+  +value(key, ns) : shared_ptr&#60;const void&#62;
+  +update(key, ns, value)
+}
+abstract class "ListStateStorage" as ListStateStorage {
+  +get(key, ns) : vector&#60;handle&#62;
+  +add(key, ns, value)
+}
+abstract class "MapStateStorage" as MapStateStorage {
+  +get(key, ns, userKey) : optional&#60;handle&#62;
+  +put(key, ns, userKey, value)
+}
+class "TypedValueState&#60;N, V&#62;" as TypedValueState {
+  -storage_ : shared_ptr&#60;ValueStateStorage&#62;
+  +value(key, ns) : optional&#60;V&#62;
+  +update(key, ns, value)
+}
+class "TypedListState&#60;N, T&#62;" as TypedListState {
+  -storage_ : shared_ptr&#60;ListStateStorage&#62;
+  +get(key, ns) : vector&#60;T&#62;
+  +add(key, ns, value)
+}
+class "TypedMapState&#60;N, UK, UV&#62;" as TypedMapState {
+  -storage_ : shared_ptr&#60;MapStateStorage&#62;
+  +get(key, ns, userKey) : optional&#60;UV&#62;
+  +entries(key, ns) : map&#60;UK, UV&#62;
+}
+class "TypedAggregatingState&#60;N&#62;" as TypedAggregatingState {
+  -storage_ : shared_ptr&#60;AggregatingState&#62;
+  +rows(keys, ns, outRows, created)
+  +readOperatorColumn(row, column)
+}
+class "StateDescriptor" as StateDescriptor {
+  +name()
+}
+class "ValueStateDescriptor&#60;V&#62;" as ValueStateDescriptor {
+  +serializer()
+}
+
+State <|-- StateStorage
+StateStorage <|-- AggregatingState
+StateStorage <|-- ValueStateStorage
+StateStorage <|-- ListStateStorage
+StateStorage <|-- MapStateStorage
+State <|-- TypedValueState
+State <|-- TypedListState
+State <|-- TypedMapState
+State <|-- TypedAggregatingState
+TypedValueState o-- ValueStateStorage : storage_
+TypedListState o-- ListStateStorage : storage_
+TypedMapState o-- MapStateStorage : storage_
+TypedAggregatingState o-- AggregatingState : storage_
+StateDescriptor <|-- ValueStateDescriptor
+note bottom of ValueStateDescriptor
+  由 KeyedStateBackend::getOrCreateValueState 读取
+  （serializer 与 name 交给适配器）
+end note
+@enduml

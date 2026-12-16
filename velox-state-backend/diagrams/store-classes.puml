@@ -1,0 +1,80 @@
+@startuml
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+hide empty members
+
+abstract class "StateBackend" as StateBackend {
+  +createKeyedStateBackend(spec, pool)
+  #doCreateKeyedStateBackend(spec, pool)
+  #parameters_ : shared_ptr<const KeyedStateBackendParameters>
+}
+class "KeyedStateBackendParameters" as Params {
+  +getMaxParallelism()
+  +getStartKeyGroup()
+  +getNumKeyGroups()
+}
+interface "CheckpointListener" as CheckpointListener {
+  +notifyCheckpointComplete(checkpointId)
+  +notifyCheckpointAborted(checkpointId)
+}
+abstract class "KeyedStateBackend" as KeyedStateBackend {
+  +keySpace()
+  +getOrCreateValueState<N, V>(descriptor)
+  +snapshot(sink) / restore(source)
+  #getOrCreateValueStateStorage(descriptor, ...)
+}
+class "HeapKeyedStateBackend" as HeapKSB {
+  -keySpace_ : unique_ptr<HeapStateKeySpace>
+  -registry_ : StateRegistry
+  +getOrCreateValueStateStorage(descriptor, ...) {override}
+}
+class "StateRegistry" as StateRegistry {
+  +getOrCreate&#60;S&#62;(meta, factory)
+  +statesByName()
+  +find(name)
+  -states_ : map<string, shared_ptr<StateStorage>>
+}
+interface "StateKeySpace" as StateKeySpace {
+  +probe(numInput, keyColumns, out)
+  +ops()
+  +keySerializer()
+}
+interface "State" as State {
+  +clear()
+}
+abstract class "StateStorage" as StateStorage {
+  +metadata()
+  +snapshotKeyGroup(keyGroupId, writer)
+  +restoreEntry(keyGroupId, reader)
+  #nsSerializer_ : shared_ptr<NamespaceSerializer>
+}
+class "StateDescriptor" as StateDescriptor {
+  +name()
+  +operatorId()
+  +memoryPool()
+}
+class "ValueStateDescriptor<V>" as ValueStateDescriptor {
+  +serializer()
+}
+abstract class "NamespaceSerializer" as NamespaceSerializer {
+  +serialize(ns)
+  +deserialize(bytes)
+  +kind()
+  +check(ns)
+}
+
+StateBackend o-- Params : parameters_
+StateBackend ..> KeyedStateBackend : createKeyedStateBackend()
+CheckpointListener <|-- KeyedStateBackend
+KeyedStateBackend <|-- HeapKSB
+KeyedStateBackend ..> StateKeySpace : keySpace()
+KeyedStateBackend ..> StateDescriptor : getOrCreate*State(descriptor)
+HeapKSB *-- StateKeySpace : keySpace_（HeapStateKeySpace）
+HeapKSB *-- StateRegistry : registry_
+StateRegistry o-- StateStorage : states_
+State <|-- StateStorage
+StateStorage o-- NamespaceSerializer : nsSerializer_
+StateDescriptor <|-- ValueStateDescriptor
+@enduml

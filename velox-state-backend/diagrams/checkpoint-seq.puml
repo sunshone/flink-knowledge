@@ -1,0 +1,55 @@
+@startuml
+autonumber
+box "Flink" #E8F0FE
+participant "Flink 运行时" as FK
+participant "ListState<String>" as LS
+end box
+box "gluten-flink 运行时" #E6F4EA
+participant "GlutenStreamingFileWriterOperator" as GO
+end box
+box "velox4j Java 层" #FFF8E1
+participant "SerialTask" as ST
+participant "JniApi / JniWrapper.java" as JA
+end box
+box "velox4j C++ 层" #F3E8FD
+participant "JniWrapper.cc" as JN
+participant "StatefulSerialTask" as SS
+end box
+box "velox" #FCE8E6
+participant "StatefulTask" as TK
+participant "StatefulOperator" as SO
+participant "HeapKeyedStateBackend" as HB
+end box
+
+FK -> GO : snapshotState(StateSnapshotContext)
+GO -> GO : snapshotNativeState(context)
+GO -> LS : checkpointState.clear()
+GO -> ST : task.snapshotState(checkpointId)
+ST -> JA : jniApi.snapshotState(this, context)
+JA -> JN : jni.snapshotState(id, context)  [JNI]
+JN -> SS : itr->snapshotState(context)
+SS -> TK : task_->snapshotState(checkpointId)
+TK -> SO : operatorChain_->snapshotState(checkpointId)
+SO -> SO : operator_->snapshotState(checkpointId)
+
+opt 算子持有 KeyedStateBackend 时
+  SO -> HB : keyedBackend->snapshotBytes()
+  HB -> HB : snapshot(sink) -> onSnapshot(sink)
+  HB -> HB : commit(); reclaim()
+  HB -> HB : writeCheckpointHeader(writer, header)
+  HB -> HB : state->snapshotKeyGroup(keyGroup, writer)
+  HB -> HB : writeUInt32(checkpointCrc32); sink.append(bytes)
+  SO -> SO : frameCheckpointRecord(planNodeId, bytes)
+end
+
+SO --> TK : vector<string>
+JN --> JA : NewStringUTF -> String[]
+JA --> ST : String[]
+ST --> GO : String[]
+
+loop 每条记录
+  GO -> LS : checkpointState.add(record)
+end
+
+GO --> FK : 之后执行 super.snapshotState(context)
+@enduml

@@ -1,0 +1,101 @@
+@startuml
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageInfo none
+hide empty members
+
+class "InternalTimerService<K, N>" as ITS {
+  + registerEventTimeTimer(key, ns, time)
+  + registerProcessingTimeTimer(key, ns, time)
+  + advanceWatermark(time)
+  + currentWatermark()
+  - eventTimeService_ : EventTimeTimerService<K, N>
+  - processingTimeService_ : ProcessingTimeTimerService<K, N>
+}
+class "EventTimeTimerService<K, N>" as ETS {
+  + registerTimer(key, ns, time)
+  + deleteTimer(key, ns, time)
+  + advanceWatermark(time)
+  - triggerable_ : Triggerable<K, N>*
+  - timersQueue_ : HeapPriorityQueue<Timer>
+}
+class "ProcessingTimeTimerService<K, N>" as PTS {
+  + registerTimer(key, ns, time)
+  - onProcessingTime(time)
+  - triggerable_ : Triggerable<K, N>*
+  - scheduler_ : unique_ptr<ProcessingTimeScheduler>
+  - timersQueue_ : HeapPriorityQueue<Timer>
+  - nextTimer_ : optional<string>
+}
+interface ProcessingTimeScheduler {
+  + registerTimer(timestamp, task)
+  + cancel(task)
+  + unregister(task)
+}
+class SystemProcessingTimeScheduler {
+  + registerTimer(timestamp, task)
+  + cancel(task)
+  + close()
+  - executor_ : unique_ptr<FunctionScheduler>
+}
+interface "Triggerable<K, N>" as Triggerable {
+  + onEventTime(timer)
+  + onProcessingTime(timer)
+  + onProcessingTime(timestamp)
+  + getMutex()
+}
+interface "InternalPriorityQueue<T>" as IPQ {
+  + add(value)
+  + poll()
+  + peek()
+  + remove(value)
+}
+class "HeapPriorityQueue<T, PriorityFn>" as HPQ {
+  + add(value)
+  + poll()
+  + peek()
+  + remove(value)
+  - priorityFn_ : PriorityFn
+}
+class "TimerHeapInternalTimer<K, N>" as Timer {
+  + timestamp() : int64_t
+  + key() : K
+  + ns() : N
+  - timestamp_ : int64_t
+}
+abstract class StatefulOperator {
+  + addInput(input)
+  + advance()
+  + processWatermark(ts, index)
+  # emitWatermark(timestamp)
+}
+class WatermarkAssigner {
+  + addInput(input)
+  + advance()
+  + checkWatermarkStatus(now)
+  - idleTimerManager_ : IdleTimerManager
+}
+class IdleTimerManager {
+  + schedule(now, enabled, idle, idleDeadline, callback)
+  + shutdown()
+  - scheduler_ : unique_ptr<ProcessingTimeScheduler>
+  - timerPending_ : atomic<bool>
+}
+
+StatefulOperator <|-- WatermarkAssigner
+WatermarkAssigner *-- "1" IdleTimerManager : idleTimerManager_
+IdleTimerManager *-- "0..1" ProcessingTimeScheduler : scheduler_
+ProcessingTimeScheduler <|-- SystemProcessingTimeScheduler
+ITS *-- "1" ETS : eventTimeService_
+ITS *-- "1" PTS : processingTimeService_
+ITS ..> SystemProcessingTimeScheduler : 默认构造
+ETS o-- "1" Triggerable : triggerable_
+PTS o-- "1" Triggerable : triggerable_
+PTS *-- "1" ProcessingTimeScheduler : scheduler_
+ETS *-- "1" HPQ : timersQueue_
+PTS *-- "1" HPQ : timersQueue_
+IPQ <|-- HPQ
+HPQ ..> Timer : 元素类型 T
+Triggerable ..> Timer : 回调参数
+@enduml

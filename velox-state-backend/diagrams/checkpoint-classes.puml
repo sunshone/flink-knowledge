@@ -1,0 +1,96 @@
+@startuml
+!pragma layout smetana
+hide empty members
+
+package "CheckpointStream.h" as P1 {
+  interface CheckpointSink {
+    +append(bytes : string_view)
+  }
+  interface CheckpointSource {
+    +next(maxSize : size_t) : string_view
+  }
+  class BufferCheckpointSink {
+    -buffer_ : string
+    +append(bytes : string_view)
+    +finish() : string
+  }
+  class BufferCheckpointSource {
+    -bytes_ : string_view
+    -offset_ : size_t
+    +next(maxSize : size_t) : string_view
+  }
+  class CheckpointWriter {
+    +writeUInt8(value)
+    +writeUInt32(value)
+    +writeBytes(bytes)
+    +writeInt32Placeholder() : size_t
+    +patchInt32(position, value)
+  }
+  class CheckpointReader {
+    +readUInt8() : uint8_t
+    +readUInt32() : uint32_t
+    +readBytes() : string_view
+    +atEnd() : bool
+  }
+  struct CheckpointHeader {
+    +flags : uint8_t
+    +maxParallelism : uint32_t
+    +startKeyGroup : uint32_t
+    +numKeyGroups : uint32_t
+  }
+}
+
+package "Snapshotable.h / CheckpointOptions.h" as P2 {
+  interface Snapshotable {
+    +{abstract} snapshot(checkpointId, timestamp, checkpointOptions)
+  }
+  class CheckpointOptions {
+    -checkpointId : int64_t
+    -timestamp : int64_t
+    -isSavepoint : bool
+    +{static} defaultOptions() : CheckpointOptions
+  }
+}
+
+package "CheckpointListener.h / KeyedStateBackend.h" as P3 {
+  interface CheckpointListener {
+    +{abstract} notifyCheckpointComplete(checkpointId)
+    +{abstract} notifyCheckpointAborted(checkpointId)
+  }
+  abstract class KeyedStateBackend {
+    +beginRestore()
+    +restore(source : CheckpointSource)
+    +completeRestore()
+    +snapshot(sink : CheckpointSink)
+    #{abstract} onSnapshot(sink : CheckpointSink)
+    #{abstract} onRestore(source : CheckpointSource)
+  }
+}
+
+package "heap/HeapKeyedStateBackend.h" as P4 {
+  class HeapKeyedStateBackend {
+    -registry_ : StateRegistry
+    -restoreStream(bytes : string)
+    +onSnapshot(sink : CheckpointSink)
+    +onRestore(source : CheckpointSource)
+  }
+}
+
+note bottom of Snapshotable
+  V/ 中没有类实现它
+end note
+
+CheckpointSink <|.. BufferCheckpointSink
+CheckpointSource <|.. BufferCheckpointSource
+CheckpointListener <|.. KeyedStateBackend
+KeyedStateBackend <|-- HeapKeyedStateBackend
+Snapshotable ..> CheckpointOptions : snapshot() 入参
+KeyedStateBackend ..> CheckpointSink : snapshot() 入参
+KeyedStateBackend ..> CheckpointSource : restore() 入参
+KeyedStateBackend ..> BufferCheckpointSink : snapshotBytes()
+KeyedStateBackend ..> BufferCheckpointSource : restoreBytes()
+HeapKeyedStateBackend ..> CheckpointWriter : onSnapshot()
+HeapKeyedStateBackend ..> CheckpointReader : restoreStream()
+CheckpointWriter ..> CheckpointHeader : writeCheckpointHeader()
+CheckpointReader ..> CheckpointHeader : readCheckpointHeader()
+@enduml

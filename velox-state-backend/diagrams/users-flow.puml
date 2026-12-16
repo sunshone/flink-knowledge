@@ -1,0 +1,43 @@
+@startuml
+skinparam shadowing false
+start
+partition "初始化：任务启动时执行一次" {
+  :initialize()
+  先调 StatefulOperator::initialize()，再初始化自有成员;
+  :initializeState()
+  向 ownedKeyedStateBackend() 取状态、创建定时器服务;
+}
+if (触发来源?) then (记录到达)
+  partition "记录路径：每批记录执行一次" {
+    :addInput(StreamRecord)
+    暂存 input_ = record->record();
+    :advance();
+    if (input_ 为空?) then (是)
+      :直接返回;
+      stop
+    else (否)
+    endif
+    :keySelector_->partition(input_)
+    得到 键 到 RowVector 的映射;
+    while (还有未处理的键?) is (是)
+      :取出该键的数据 data;
+      :算子自定义处理
+      读写状态、累加或注册定时器;
+      if (产生了结果?) then (是)
+        :pushOutput(StreamRecord);
+      else (否)
+      endif
+    endwhile (否)
+    :input_.reset();
+  }
+  stop
+else (定时器触发)
+  partition "定时器路径：定时器到期时执行" {
+    :onEventTime(timer)
+    或 onProcessingTime(timer);
+    :按 timer->key() 与 timer->ns() 定位状态;
+    :pushOutput(StreamRecord);
+  }
+  stop
+endif
+@enduml

@@ -1,0 +1,90 @@
+@startuml
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam nodesep 30
+skinparam ranksep 40
+hide empty members
+
+class "StateKeyHandle" as StateKeyHandle {
+  -ops_ : const StateKeyOps*
+  -handle_ : const void*
+  -hash_ : uint64_t
+  -keyGroup_ : uint32_t
+  +hash() / keyGroup()
+  +equals(other)
+}
+interface "StateKeyOps" as StateKeyOps {
+  +equalHandles(lhs, rhs)
+  +serialize(handle)
+  +deserialize(bytes)
+  +extractKeyColumn(keys, rowNumbers, ...)
+}
+class "HeapStateKeyOps" as HeapStateKeyOps {
+  -rows_ : RowContainer*
+  -codec_ : KeyColumnCodec
+}
+class "StateKeySerializer" as StateKeySerializer {
+  -targetOps_ : const StateKeyOps*
+  +serialize(key)
+  +deserialize(bytes)
+}
+interface "TypeSerializer<D>" as TypeSerializer {
+  +schemaId()
+  +runtimeType()
+  +serialize(value : D)
+  +deserialize(bytes) : D
+}
+interface "TypeBaseSerializer" as TypeBaseSerializer {
+  +schemaId()
+  +runtimeType()
+  +serializeTypeErased(handle)
+}
+interface "StateKeySpace" as StateKeySpace {
+  +probe(numInput, keyColumns, out)
+  +ops()
+  +keySerializer()
+}
+interface "Namespace" as Namespace {
+  +equals(other)
+  +hash()
+  +kind()
+  +clone()
+}
+class "VoidNamespace" as VoidNamespace {
+  +kKind : uint32_t = 1
+  +instance()
+}
+abstract class "NamespaceSerializer" as NamespaceSerializer {
+  +serialize(ns)
+  +deserialize(bytes)
+  +kind()
+  +check(ns)
+}
+class "TypedNamespaceSerializer<N>" as TypedNamespaceSerializer {
+  -serializer_ : shared_ptr&#60;TypeSerializer&#60;N&#62;&#62;
+  +kind() : N::kKind
+}
+class "KeyColumnCodec" as KeyColumnCodec {
+  -keyTypes_ : vector&#60;TypePtr&#62;
+  -columnSerializers_ : vector&#60;TypeSerializerPtr&#62;
+  +encodeRow(keyColumns, row, bytes)
+  +encodeContainerRow(row, container)
+  +decodeToColumns(bytes)
+}
+
+StateKeyHandle --> StateKeyOps : ops_
+StateKeyOps <|-- HeapStateKeyOps
+HeapStateKeyOps *-- KeyColumnCodec : codec_
+TypeBaseSerializer <|-- TypeSerializer
+TypeSerializer <|-- StateKeySerializer
+StateKeySerializer --> StateKeyOps : targetOps_
+StateKeySpace ..> StateKeyOps : ops()
+StateKeySpace ..> StateKeySerializer : keySerializer()
+Namespace <|-- VoidNamespace
+TypeBaseSerializer <|-- NamespaceSerializer
+NamespaceSerializer <|-- TypedNamespaceSerializer
+NamespaceSerializer ..> Namespace : serialize(ns) / check(ns)
+TypedNamespaceSerializer o-- TypeSerializer : serializer_
+KeyColumnCodec o-- TypeBaseSerializer : columnSerializers_
+@enduml

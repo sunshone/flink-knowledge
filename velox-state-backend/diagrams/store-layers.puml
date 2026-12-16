@@ -1,0 +1,41 @@
+@startuml
+!pragma layout smetana
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam componentStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 70
+
+package "存储层" as L3 {
+  [StateStorage] as StateStorage
+  [NamespaceSerializer] as NamespaceSerializer
+  [CheckpointStream] as CheckpointStream
+}
+package "注册与查找层" as L2 {
+  [StateRegistry] as StateRegistry
+  [StateMeta] as StateMeta
+  [StateKeyHandle] as StateKeyHandle
+  [Namespace] as Namespace
+}
+package "接口层" as L1 {
+  [State] as State
+  [StateBackend] as StateBackend
+  [KeyedStateBackend] as KeyedStateBackend
+  [StateKeySpace] as StateKeySpace
+  [StateDescriptor] as StateDescriptor
+}
+
+StateBackend ..> KeyedStateBackend
+KeyedStateBackend ..> StateKeySpace
+KeyedStateBackend ..> StateDescriptor
+KeyedStateBackend ..> StateRegistry
+StateKeySpace ..> StateKeyHandle
+StateRegistry ..> StateMeta
+StateRegistry ..> StateStorage
+StateMeta ..> StateDescriptor
+StateStorage ..> State
+StateStorage ..> StateMeta
+StateStorage ..> NamespaceSerializer
+StateStorage ..> CheckpointStream
+NamespaceSerializer ..> Namespace
+@enduml

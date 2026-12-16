@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5 定时器与水位线 · velox 状态后端框架分析</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 状态后端框架分析</a>
+  <nav>
+    <a href="index.html">总览</a>
+    <a href="1-architecture.html">1 状态存储层的整体结构</a>
+    <a href="2-state-api.html">2 状态类型与读写路径</a>
+    <a href="3-key-namespace.html">3 键、命名空间与键的编码</a>
+    <a href="4-operator-framework.html">4 有状态算子框架</a>
+    <a href="5-timers.html">5 定时器与水位线</a>
+    <a href="6-checkpoint.html">6 检查点与恢复</a>
+    <a href="7-built-on.html">7 基于这套框架的算子</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>5 定时器与水位线</h1>
+<p class="lead">本页讲定时器与水位线。<code>InternalTimerService</code> 是一个门面，把处理时间定时器和事件时间定时器分给两个服务管理，两者都把定时器放在按时间戳排序的堆优先队列里。处理时间定时器由后台调度器按墙钟触发，事件时间定时器由 <code>advanceWatermark</code> 推进。水位线由 <code>WatermarkAssigner</code> 从 rowtime 列生成，经算子链向下游传递。涉及文件：<code>V/InternalTimerService.h</code>、<code>V/ProcessingTimeTimerService.h</code>、<code>V/EventTimeTimerService.h</code>、<code>V/ProcessingTimeScheduler.h</code>、<code>V/InternalPriorityQueue.h</code>、<code>V/TimerHeapInternalTimer.h</code>、<code>V/Triggerable.h</code>、<code>V/WatermarkAssigner.h</code> 与 <code>.cpp</code>、<code>V/WatermarkGenerator.h</code> 与 <code>.cpp</code>、<code>V/WatermarkSource.cpp</code>、<code>V/IdleTimerManager.h</code>。</p>
+
+<h2 id="s1">1. 两类定时器的差别</h2>
+<p>两类定时器用的是同一种队列和同一个定时器对象，差别在于谁来决定触发时刻。处理时间定时器额外持有一个 <code>ProcessingTimeScheduler</code>，只把队首的定时器登记到调度器（<code>V/ProcessingTimeTimerService.h:34-49</code>）；事件时间定时器不接触调度器，等外部调用 <code>advanceWatermark</code> 时一次性取出所有到期的定时器（<code>V/EventTimeTimerService.h:30-39</code>）。<code>WatermarkAssigner</code> 不使用定时器服务，它用 <code>IdleTimerManager</code> 借同一个调度器做输入空闲检测（<code>V/WatermarkAssigner.h:75-76</code>、<code>V/IdleTimerManager.h:28-38</code>）。</p>
+<figure class="diagram" id="fig-timer-classes">
+<div class="frame">
+<!--DIAGRAM:timer-classes-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="CLASS" viewBox="0 0 1407 869" style="background:#FFFFFF" id="svg-timer-classes" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><!--class ITS--><g class="entity" data-qualified-name="ITS" id="timer-classes-ent0001" data-source-line="7"><rect x="527" y="154" width="454.066" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="662.35" cy="170" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M665.319,175.641 Q664.741,175.938 664.1,176.078 Q663.459,176.234 662.756,176.234 Q660.256,176.234 658.928,174.594 Q657.616,172.938 657.616,169.813 Q657.616,166.688 658.928,165.031 Q660.256,163.375 662.756,163.375 Q663.459,163.375 664.1,163.531 Q664.756,163.688 665.319,163.984 L665.319,166.703 Q664.694,166.125 664.1,165.859 Q663.506,165.578 662.881,165.578 Q661.538,165.578 660.85,166.656 Q660.163,167.719 660.163,169.813 Q660.163,171.906 660.85,172.984 Q661.538,174.047 662.881,174.047 Q663.506,174.047 664.1,173.781 Q664.694,173.5 665.319,172.922 L665.319,175.641 Z " fill="#000"/><text x="682.85" y="174.847" fill="#000" font-size="14" textLength="146.392">InternalTimerService</text><rect x="957.592" y="151" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="958.592" y="163.139" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="528" y1="186" x2="980.066" y2="186" style="stroke:#181818;stroke-width:0.5;"/><text x="533" y="202.995" fill="#000" font-size="14" textLength="370.979">-eventTimeService_ : EventTimeTimerService&lt;K, N></text><text x="533" y="219.292" fill="#000" font-size="14" textLength="442.066">-processingTimeService_ : ProcessingTimeTimerService&lt;K, N></text><line x1="528" y1="226.594" x2="980.066" y2="226.594" style="stroke:#181818;stroke-width:0.5;"/><text x="533" y="243.589" fill="#000" font-size="14" textLength="282.803">+registerEventTimeTimer(key, ns, time)</text><text x="533" y="259.886" fill="#000" font-size="14" textLength="318.008">+registerProcessingTimeTimer(key, ns, time)</text><text x="533" y="276.183" fill="#000" font-size="14" textLength="192.158">+advanceWatermark(time)</text><text x="533" y="292.479" fill="#000" font-size="14" textLength="152.072">+currentWatermark()</text></g><!--class ETS--><g class="entity" data-qualified-name="ETS" id="timer-classes-ent0002" data-source-line="15"><rect x="218.5" y="363.5" width="324.922" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="278.979" cy="379.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M281.948,385.141 Q281.37,385.438 280.729,385.578 Q280.089,385.734 279.386,385.734 Q276.886,385.734 275.558,384.094 Q274.245,382.438 274.245,379.313 Q274.245,376.188 275.558,374.531 Q276.886,372.875 279.386,372.875 Q280.089,372.875 280.729,373.031 Q281.386,373.188 281.948,373.484 L281.948,376.203 Q281.323,375.625 280.729,375.359 Q280.136,375.078 279.511,375.078 Q278.167,375.078 277.479,376.156 Q276.792,377.219 276.792,379.313 Q276.792,381.406 277.479,382.484 Q278.167,383.547 279.511,383.547 Q280.136,383.547 280.729,383.281 Q281.323,383 281.948,382.422 L281.948,385.141 Z " fill="#000"/><text x="299.479" y="384.347" fill="#000" font-size="14" textLength="166.988">EventTimeTimerService</text><rect x="519.947" y="360.5" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="520.947" y="372.639" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="219.5" y1="395.5" x2="542.422" y2="395.5" style="stroke:#181818;stroke-width:0.5;"/><text x="224.5" y="412.495" fill="#000" font-size="14" textLength="242.238">-triggerable_ : Triggerable&lt;K, N>*</text><text x="224.5" y="428.792" fill="#000" font-size="14" textLength="312.922">-timersQueue_ : HeapPriorityQueue&lt;Timer></text><line x1="219.5" y1="436.094" x2="542.422" y2="436.094" style="stroke:#181818;stroke-width:0.5;"/><text x="224.5" y="453.089" fill="#000" font-size="14" textLength="208.004">+registerTimer(key, ns, time)</text><text x="224.5" y="469.386" fill="#000" font-size="14" textLength="197.812">+deleteTimer(key, ns, time)</text><text x="224.5" y="485.683" fill="#000" font-size="14" textLength="192.158">+advanceWatermark(time)</text></g><!--class PTS--><g class="entity" data-qualified-name="PTS" id="timer-classes-ent0003" data-source-line="22"><rect x="561.5" y="355" width="384.859" height="145.781" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="634.346" cy="371" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M637.314,376.641 Q636.736,376.938 636.096,377.078 Q635.455,377.234 634.752,377.234 Q632.252,377.234 630.924,375.594 Q629.611,373.938 629.611,370.813 Q629.611,367.688 630.924,366.031 Q632.252,364.375 634.752,364.375 Q635.455,364.375 636.096,364.531 Q636.752,364.688 637.314,364.984 L637.314,367.703 Q636.689,367.125 636.096,366.859 Q635.502,366.578 634.877,366.578 Q633.533,366.578 632.846,367.656 Q632.158,368.719 632.158,370.813 Q632.158,372.906 632.846,373.984 Q633.533,375.047 634.877,375.047 Q635.502,375.047 636.096,374.781 Q636.689,374.5 637.314,373.922 L637.314,376.641 Z " fill="#000"/><text x="654.846" y="375.847" fill="#000" font-size="14" textLength="202.193">ProcessingTimeTimerService</text><rect x="922.885" y="352" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="923.885" y="364.139" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="562.5" y1="387" x2="945.359" y2="387" style="stroke:#181818;stroke-width:0.5;"/><text x="567.5" y="403.995" fill="#000" font-size="14" textLength="242.238">-triggerable_ : Triggerable&lt;K, N>*</text><text x="567.5" y="420.292" fill="#000" font-size="14" textLength="372.859">-scheduler_ : unique_ptr&lt;ProcessingTimeScheduler></text><text x="567.5" y="436.589" fill="#000" font-size="14" textLength="312.922">-timersQueue_ : HeapPriorityQueue&lt;Timer></text><text x="567.5" y="452.886" fill="#000" font-size="14" textLength="217.766">-nextTimer_ : optional&lt;string></text><line x1="562.5" y1="460.188" x2="945.359" y2="460.188" style="stroke:#181818;stroke-width:0.5;"/><text x="567.5" y="477.183" fill="#000" font-size="14" textLength="208.004">+registerTimer(key, ns, time)</text><text x="567.5" y="493.479" fill="#000" font-size="14" textLength="175.048">-onProcessingTime(time)</text></g><!--class ProcessingTimeScheduler--><g class="entity" data-qualified-name="ProcessingTimeScheduler" id="timer-classes-ent0004" data-source-line="30"><rect x="1003.5" y="576" width="243.287" height="88.891" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1032.537" cy="592" rx="11" ry="11" fill="#B4A7E5" style="stroke:#181818;stroke-width:1;"/><path d="M1028.459,587.766 L1028.459,585.609 L1035.85,585.609 L1035.85,587.766 L1033.381,587.766 L1033.381,595.844 L1035.85,595.844 L1035.85,598 L1028.459,598 L1028.459,595.844 L1030.928,595.844 L1030.928,587.766 L1028.459,587.766 Z " fill="#000"/><text x="1049.657" y="596.847" fill="#000" font-size="14" textLength="180.093" font-style="italic">ProcessingTimeScheduler</text><line x1="1004.5" y1="608" x2="1245.787" y2="608" style="stroke:#181818;stroke-width:0.5;"/><text x="1009.5" y="624.995" fill="#000" font-size="14" textLength="231.287">+registerTimer(timestamp, task)</text><text x="1009.5" y="641.292" fill="#000" font-size="14" textLength="97.474">+cancel(task)</text><text x="1009.5" y="657.589" fill="#000" font-size="14" textLength="124.168">+unregister(task)</text></g><!--class SystemProcessingTimeScheduler--><g class="entity" data-qualified-name="SystemProcessingTimeScheduler" id="timer-classes-ent0005" data-source-line="35"><rect x="853.5" y="740" width="328.565" height="113.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="897.42" cy="756" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M900.389,761.641 Q899.811,761.938 899.17,762.078 Q898.529,762.234 897.826,762.234 Q895.326,762.234 893.998,760.594 Q892.686,758.938 892.686,755.813 Q892.686,752.688 893.998,751.031 Q895.326,749.375 897.826,749.375 Q898.529,749.375 899.17,749.531 Q899.826,749.688 900.389,749.984 L900.389,752.703 Q899.764,752.125 899.17,751.859 Q898.576,751.578 897.951,751.578 Q896.607,751.578 895.92,752.656 Q895.232,753.719 895.232,755.813 Q895.232,757.906 895.92,758.984 Q896.607,760.047 897.951,760.047 Q898.576,760.047 899.17,759.781 Q899.764,759.5 900.389,758.922 L900.389,761.641 Z " fill="#000"/><text x="917.847" y="760.847" fill="#000" font-size="14" textLength="232.299">SystemProcessingTimeScheduler</text><line x1="854.5" y1="772" x2="1181.065" y2="772" style="stroke:#181818;stroke-width:0.5;"/><text x="859.5" y="788.995" fill="#000" font-size="14" textLength="316.565">-executor_ : unique_ptr&lt;FunctionScheduler></text><line x1="854.5" y1="796.297" x2="1181.065" y2="796.297" style="stroke:#181818;stroke-width:0.5;"/><text x="859.5" y="813.292" fill="#000" font-size="14" textLength="231.287">+registerTimer(timestamp, task)</text><text x="859.5" y="829.589" fill="#000" font-size="14" textLength="97.474">+cancel(task)</text><text x="859.5" y="845.886" fill="#000" font-size="14" textLength="58.714">+close()</text></g><!--class Triggerable--><g class="entity" data-qualified-name="Triggerable" id="timer-classes-ent0006" data-source-line="41"><rect x="520" y="568" width="237.613" height="105.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="580.165" cy="584" rx="11" ry="11" fill="#B4A7E5" style="stroke:#181818;stroke-width:1;"/><path d="M576.087,579.766 L576.087,577.609 L583.478,577.609 L583.478,579.766 L581.009,579.766 L581.009,587.844 L583.478,587.844 L583.478,590 L576.087,590 L576.087,587.844 L578.556,587.844 L578.556,579.766 L576.087,579.766 Z " fill="#000"/><text x="600.665" y="588.847" fill="#000" font-size="14" textLength="80.309" font-style="italic">Triggerable</text><rect x="734.139" y="565" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="735.139" y="577.139" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="521" y1="600" x2="756.613" y2="600" style="stroke:#181818;stroke-width:0.5;"/><text x="526" y="616.995" fill="#000" font-size="14" textLength="152.277">+onEventTime(timer)</text><text x="526" y="633.292" fill="#000" font-size="14" textLength="187.482">+onProcessingTime(timer)</text><text x="526" y="649.589" fill="#000" font-size="14" textLength="225.613">+onProcessingTime(timestamp)</text><text x="526" y="665.886" fill="#000" font-size="14" textLength="88.983">+getMutex()</text></g><!--class IPQ--><g class="entity" data-qualified-name="IPQ" id="timer-classes-ent0007" data-source-line="47"><rect x="6" y="375.5" width="193.598" height="105.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="21" cy="391.5" rx="11" ry="11" fill="#B4A7E5" style="stroke:#181818;stroke-width:1;"/><path d="M16.922,387.266 L16.922,385.109 L24.313,385.109 L24.313,387.266 L21.844,387.266 L21.844,395.344 L24.313,395.344 L24.313,397.5 L16.922,397.5 L16.922,395.344 L19.391,395.344 L19.391,387.266 L16.922,387.266 Z " fill="#000"/><text x="35" y="396.347" fill="#000" font-size="14" textLength="150.268" font-style="italic">InternalPriorityQueue</text><rect x="193.268" y="372.5" width="9.33" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="194.268" y="384.639" fill="#000" font-size="12" font-style="italic">T</text><line x1="7" y1="407.5" x2="198.598" y2="407.5" style="stroke:#181818;stroke-width:0.5;"/><text x="12" y="424.495" fill="#000" font-size="14" textLength="87.247">+add(value)</text><text x="12" y="440.792" fill="#000" font-size="14" textLength="47.886">+poll()</text><text x="12" y="457.089" fill="#000" font-size="14" textLength="56.875">+peek()</text><text x="12" y="473.386" fill="#000" font-size="14" textLength="114.365">+remove(value)</text></g><!--class HPQ--><g class="entity" data-qualified-name="HPQ" id="timer-classes-ent0008" data-source-line="53"><rect x="260.5" y="556" width="241.059" height="129.484" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="275.5" cy="572" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M278.469,577.641 Q277.891,577.938 277.25,578.078 Q276.609,578.234 275.906,578.234 Q273.406,578.234 272.078,576.594 Q270.766,574.938 270.766,571.813 Q270.766,568.688 272.078,567.031 Q273.406,565.375 275.906,565.375 Q276.609,565.375 277.25,565.531 Q277.906,565.688 278.469,565.984 L278.469,568.703 Q277.844,568.125 277.25,567.859 Q276.656,567.578 276.031,567.578 Q274.688,567.578 274,568.656 Q273.313,569.719 273.313,571.813 Q273.313,573.906 274,574.984 Q274.688,576.047 276.031,576.047 Q276.656,576.047 277.25,575.781 Q277.844,575.5 278.469,574.922 L278.469,577.641 Z " fill="#000"/><text x="289.5" y="576.847" fill="#000" font-size="14" textLength="132.672">HeapPriorityQueue</text><rect x="430.172" y="553" width="74.387" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="431.172" y="565.139" fill="#000" font-size="12" textLength="72.387" font-style="italic">T, PriorityFn</text><line x1="261.5" y1="588" x2="500.559" y2="588" style="stroke:#181818;stroke-width:0.5;"/><text x="266.5" y="604.995" fill="#000" font-size="14" textLength="160.111">-priorityFn_ : PriorityFn</text><line x1="261.5" y1="612.297" x2="500.559" y2="612.297" style="stroke:#181818;stroke-width:0.5;"/><text x="266.5" y="629.292" fill="#000" font-size="14" textLength="87.247">+add(value)</text><text x="266.5" y="645.589" fill="#000" font-size="14" textLength="47.886">+poll()</text><text x="266.5" y="661.886" fill="#000" font-size="14" textLength="56.875">+peek()</text><text x="266.5" y="678.183" fill="#000" font-size="14" textLength="114.365">+remove(value)</text></g><!--class Timer--><g class="entity" data-qualified-name="Timer" id="timer-classes-ent0009" data-source-line="60"><rect x="436" y="740" width="232.18" height="113.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="451" cy="756" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M453.969,761.641 Q453.391,761.938 452.75,762.078 Q452.109,762.234 451.406,762.234 Q448.906,762.234 447.578,760.594 Q446.266,758.938 446.266,755.813 Q446.266,752.688 447.578,751.031 Q448.906,749.375 451.406,749.375 Q452.109,749.375 452.75,749.531 Q453.406,749.688 453.969,749.984 L453.969,752.703 Q453.344,752.125 452.75,751.859 Q452.156,751.578 451.531,751.578 Q450.188,751.578 449.5,752.656 Q448.813,753.719 448.813,755.813 Q448.813,757.906 449.5,758.984 Q450.188,760.047 451.531,760.047 Q452.156,760.047 452.75,759.781 Q453.344,759.5 453.969,758.922 L453.969,761.641 Z " fill="#000"/><text x="465" y="760.847" fill="#000" font-size="14" textLength="171.705">TimerHeapInternalTimer</text><rect x="644.705" y="737" width="26.475" height="15.969" fill="#FFF" style="stroke:#181818;stroke-width:1;stroke-dasharray:2,2;"/><text x="645.705" y="749.139" fill="#000" font-size="12" textLength="24.475" font-style="italic">K, N</text><line x1="437" y1="772" x2="667.18" y2="772" style="stroke:#181818;stroke-width:0.5;"/><text x="442" y="788.995" fill="#000" font-size="14" textLength="149.741">-timestamp_ : int64_t</text><line x1="437" y1="796.297" x2="667.18" y2="796.297" style="stroke:#181818;stroke-width:0.5;"/><text x="442" y="813.292" fill="#000" font-size="14" textLength="160.344">+timestamp() : int64_t</text><text x="442" y="829.589" fill="#000" font-size="14" textLength="70.458">+key() : K</text><text x="442" y="845.886" fill="#000" font-size="14" textLength="62.911">+ns() : N</text></g><!--class StatefulOperator--><g class="entity" data-qualified-name="StatefulOperator" id="timer-classes-ent0010" data-source-line="66"><rect x="1083.5" y="12" width="227.353" height="105.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1134.219" cy="28" rx="11" ry="11" fill="#A9DCDF" style="stroke:#181818;stroke-width:1;"/><path d="M1134.329,23.344 L1133.172,28.422 L1135.5,28.422 L1134.329,23.344 Z M1132.844,21.109 L1135.829,21.109 L1139.188,33.5 L1136.735,33.5 L1135.969,30.438 L1132.688,30.438 L1131.938,33.5 L1129.5,33.5 L1132.844,21.109 Z " fill="#000"/><text x="1154.719" y="32.847" fill="#000" font-size="14" textLength="117.414" font-style="italic">StatefulOperator</text><line x1="1084.5" y1="44" x2="1309.853" y2="44" style="stroke:#181818;stroke-width:0.5;"/><text x="1089.5" y="60.995" fill="#000" font-size="14" textLength="121.27">+addInput(input)</text><text x="1089.5" y="77.292" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="1089.5" y="93.589" fill="#000" font-size="14" textLength="215.353">+processWatermark(ts, index)</text><text x="1089.5" y="109.886" fill="#000" font-size="14" textLength="208.161">#emitWatermark(timestamp)</text></g><!--class WatermarkAssigner--><g class="entity" data-qualified-name="WatermarkAssigner" id="timer-classes-ent0011" data-source-line="72"><rect x="1051" y="170.5" width="292.096" height="113.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1123.526" cy="186.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M1126.495,192.141 Q1125.917,192.438 1125.276,192.578 Q1124.635,192.734 1123.932,192.734 Q1121.432,192.734 1120.104,191.094 Q1118.792,189.438 1118.792,186.313 Q1118.792,183.188 1120.104,181.531 Q1121.432,179.875 1123.932,179.875 Q1124.635,179.875 1125.276,180.031 Q1125.932,180.188 1126.495,180.484 L1126.495,183.203 Q1125.87,182.625 1125.276,182.359 Q1124.682,182.078 1124.057,182.078 Q1122.713,182.078 1122.026,183.156 Q1121.338,184.219 1121.338,186.313 Q1121.338,188.406 1122.026,189.484 Q1122.713,190.547 1124.057,190.547 Q1124.682,190.547 1125.276,190.281 Q1125.87,190 1126.495,189.422 L1126.495,192.141 Z " fill="#000"/><text x="1144.026" y="191.347" fill="#000" font-size="14" textLength="138.544">WatermarkAssigner</text><line x1="1052" y1="202.5" x2="1342.096" y2="202.5" style="stroke:#181818;stroke-width:0.5;"/><text x="1057" y="219.495" fill="#000" font-size="14" textLength="280.096">-idleTimerManager_ : IdleTimerManager</text><line x1="1052" y1="226.797" x2="1342.096" y2="226.797" style="stroke:#181818;stroke-width:0.5;"/><text x="1057" y="243.792" fill="#000" font-size="14" textLength="121.27">+addInput(input)</text><text x="1057" y="260.089" fill="#000" font-size="14" textLength="82.168">+advance()</text><text x="1057" y="276.386" fill="#000" font-size="14" textLength="215.503">+checkWatermarkStatus(now)</text></g><!--class IdleTimerManager--><g class="entity" data-qualified-name="IdleTimerManager" id="timer-classes-ent0012" data-source-line="78"><rect x="1003" y="371.5" width="388.236" height="113.188" fill="#F1F1F1" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><ellipse cx="1129.202" cy="387.5" rx="11" ry="11" fill="#ADD1B2" style="stroke:#181818;stroke-width:1;"/><path d="M1132.17,393.141 Q1131.592,393.438 1130.952,393.578 Q1130.311,393.734 1129.608,393.734 Q1127.108,393.734 1125.78,392.094 Q1124.467,390.438 1124.467,387.313 Q1124.467,384.188 1125.78,382.531 Q1127.108,380.875 1129.608,380.875 Q1130.311,380.875 1130.952,381.031 Q1131.608,381.188 1132.17,381.484 L1132.17,384.203 Q1131.545,383.625 1130.952,383.359 Q1130.358,383.078 1129.733,383.078 Q1128.389,383.078 1127.702,384.156 Q1127.014,385.219 1127.014,387.313 Q1127.014,389.406 1127.702,390.484 Q1128.389,391.547 1129.733,391.547 Q1130.358,391.547 1130.952,391.281 Q1131.545,391 1132.17,390.422 L1132.17,393.141 Z " fill="#000"/><text x="1149.702" y="392.347" fill="#000" font-size="14" textLength="127.333">IdleTimerManager</text><line x1="1004" y1="403.5" x2="1390.236" y2="403.5" style="stroke:#181818;stroke-width:0.5;"/><text x="1009" y="420.495" fill="#000" font-size="14" textLength="372.859">-scheduler_ : unique_ptr&lt;ProcessingTimeScheduler></text><text x="1009" y="436.792" fill="#000" font-size="14" textLength="220.746">-timerPending_ : atomic&lt;bool></text><line x1="1004" y1="444.094" x2="1390.236" y2="444.094" style="stroke:#181818;stroke-width:0.5;"/><text x="1009" y="461.089" fill="#000" font-size="14" textLength="376.236">+schedule(now, enabled, idle, idleDeadline, callback)</text><text x="1009" y="477.386" fill="#000" font-size="14" textLength="90.959">+shutdown()</text></g><g class="link" data-entity-1="ent0010" data-entity-2="ent0011" id="timer-classes-lnk13" data-link-type="extension"><polygon points="1197,117.167,1191,135.167,1203,135.167,1197,117.167" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1197,135.167 C1197,152.12 1197,153.031 1197,170.271" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0011" data-entity-2="ent0012" id="timer-classes-lnk14" data-link-type="composition"><polygon points="1197,283.697,1193,289.697,1197,295.697,1201,289.697,1197,283.697" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1197,295.697 C1197,323.063 1197,343.952 1197,371.316" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="1199" y="332.067" fill="#000" font-size="13" textLength="124.516">idleTimerManager_</text><text x="1188" y="367.383" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0012" data-entity-2="ent0004" id="timer-classes-lnk15" data-link-type="composition"><polygon points="1175.981,484.613,1170.118,488.811,1171.739,495.838,1177.601,491.639,1175.981,484.613" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1171.739,495.838 C1160.739,524.94 1151.711,548.827 1141.467,575.931" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="1163" y="533.067" fill="#000" font-size="13" textLength="70.104">scheduler_</text><text x="1116.467" y="571.998" fill="#000" font-size="13" textLength="24.807">0..1</text></g><g class="link" data-entity-1="ent0004" data-entity-2="ent0005" id="timer-classes-lnk16" data-link-type="extension"><polygon points="1097.999,665.408,1083.46,677.597,1093.682,683.883,1097.999,665.408" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M1088.571,680.74 C1074.703,703.292 1067.086,715.678 1052.297,739.727" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0002" id="timer-classes-lnk17" data-link-type="composition"><polygon points="618.811,300.125,611.634,299.42,608.224,305.773,615.4,306.478,618.811,300.125" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M608.224,305.773 C569.445,326.462 538.044,343.215 500.296,363.354" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="581" y="332.067" fill="#000" font-size="13" textLength="123.786">eventTimeService_</text><text x="491.296" y="359.421" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0003" id="timer-classes-lnk18" data-link-type="composition"><polygon points="754,300.125,750,306.125,754,312.125,758,306.125,754,300.125" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M754,312.125 C754,329.922 754,336.986 754,354.787" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="756" y="332.067" fill="#000" font-size="13" textLength="157.104">processingTimeService_</text><text x="745" y="350.854" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0001" data-entity-2="ent0005" id="timer-classes-lnk19" data-link-type="dependency"><polygon points="1005.403,739.746,1007.463,730.115,1004.373,734.854,999.634,731.764,1005.403,739.746" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M911.74,300.401 C929.968,315.673 945.697,333.754 956,355 C1020.441,487.887 971.263,539.233 995,685 C997.913,702.89 1000.693,717.386 1004.373,734.854" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="992" y="533.067" fill="#000" font-size="13" textLength="52">默认构造</text></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0006" id="timer-classes-lnk20" data-link-type="aggregation"><polygon points="454.198,492.599,456.268,499.507,463.44,500.253,461.37,493.345,454.198,492.599" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M463.44,500.253 C481.946,515.577 492.787,523.925 512,538 C525.737,548.064 540.686,558.271 555.345,567.9" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="514" y="533.067" fill="#000" font-size="13" textLength="78.229">triggerable_</text><text x="546.345" y="563.967" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0006" id="timer-classes-lnk21" data-link-type="aggregation"><polygon points="732.055,501.233,726.1,505.299,727.564,512.36,733.519,508.294,732.055,501.233" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M727.564,512.36 C722.452,525.024 720.929,526.643 714,538 C707.791,548.177 700.19,558.205 692.236,567.56" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="726" y="533.067" fill="#000" font-size="13" textLength="78.229">triggerable_</text><text x="683.236" y="563.626" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0004" id="timer-classes-lnk22" data-link-type="composition"><polygon points="826.993,501.06,829.037,507.976,836.206,508.749,834.162,501.833,826.993,501.06" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M836.206,508.749 C852.442,522.297 860.994,527.726 879,538 C917.296,559.852 962.321,576.917 1003.312,589.657" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="881" y="533.067" fill="#000" font-size="13" textLength="70.104">scheduler_</text><text x="994.312" y="585.724" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0002" data-entity-2="ent0008" id="timer-classes-lnk23" data-link-type="composition"><polygon points="381,492.699,377,498.699,381,504.699,385,498.699,381,492.699" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M381,504.699 C381,525.033 381,535.531 381,555.861" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="383" y="533.067" fill="#000" font-size="13" textLength="90.695">timersQueue_</text><text x="372" y="551.928" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0003" data-entity-2="ent0008" id="timer-classes-lnk24" data-link-type="composition"><polygon points="640.552,501.21,633.343,501.378,630.724,508.097,637.934,507.929,640.552,501.21" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M630.724,508.097 C622.323,513.984 623.885,513.066 616,519 C605.677,526.769 605.56,532.23 594,538 C560.227,554.857 546.661,543.627 511,556 C507.915,557.07 504.808,558.196 501.69,559.368" style="stroke:#181818;stroke-width:1;" fill="none"/><text x="618" y="533.067" fill="#000" font-size="13" textLength="90.695">timersQueue_</text><text x="502.69" y="555.435" fill="#000" font-size="13">1</text></g><g class="link" data-entity-1="ent0007" data-entity-2="ent0008" id="timer-classes-lnk25" data-link-type="extension"><polygon points="178.231,480.552,189.688,495.676,196.471,485.777,178.231,480.552" fill="none" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M193.079,490.727 C226.928,513.922 252.37,531.356 288.084,555.829" style="stroke:#181818;stroke-width:1;" fill="none"/></g><g class="link" data-entity-1="ent0008" data-entity-2="ent0009" id="timer-classes-lnk26" data-link-type="dependency"><polygon points="497.204,739.742,493.748,730.52,493.699,736.176,488.042,736.127,497.204,739.742" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M443.703,685.303 C461.242,703.15 476.656,718.835 493.699,736.176" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="479" y="717.067" fill="#000" font-size="13" textLength="64.073">元素类型 T</text></g><g class="link" data-entity-1="ent0006" data-entity-2="ent0009" id="timer-classes-lnk27" data-link-type="dependency"><polygon points="579.891,739.719,587.493,733.458,582.127,735.247,580.338,729.88,579.891,739.719" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><path d="M613.133,673.235 C602.664,694.172 592.792,713.916 582.127,735.247" style="stroke:#181818;stroke-width:1;stroke-dasharray:7,7;" fill="none"/><text x="601" y="717.067" fill="#000" font-size="13" textLength="52">回调参数</text></g></g></svg>
+<a class="zoom" href="diagrams/timer-classes.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:timer-classes-->
+</div>
+<figcaption><b>图 5-1</b> 定时器服务与水位线分配器的类关系</figcaption>
+</figure>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>类</th>
+      <th>职责</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>InternalTimerService&lt;K, N&gt;</code></td>
+      <td>门面。注释说明它是为兼容保留的外部接口：一个实例组合一个事件时间服务和一个处理时间服务，并把调用转发给它们。</td>
+      <td><code>V/InternalTimerService.h:27-96</code></td>
+    </tr>
+    <tr>
+      <td><code>EventTimeTimerService&lt;K, N&gt;</code></td>
+      <td>事件时间定时器队列。提供 <code>registerTimer</code>、<code>deleteTimer</code>、<code>advanceWatermark</code>；<code>currentWatermark</code> 返回队首定时器的时间戳，队列为空时返回 0。</td>
+      <td><code>V/EventTimeTimerService.h:30-104</code></td>
+    </tr>
+    <tr>
+      <td><code>ProcessingTimeTimerService&lt;K, N&gt;</code></td>
+      <td>处理时间定时器队列。注释说明：队首定时器登记到底层调度器，触发时把该时刻到期的定时器全部取出并转发给 <code>Triggerable</code>。</td>
+      <td><code>V/ProcessingTimeTimerService.h:34-196</code></td>
+    </tr>
+    <tr>
+      <td><code>ProcessingTimeScheduler</code></td>
+      <td>底层调度抽象。<code>registerTimer(timestamp, task)</code> 返回任务名；另有 <code>cancel</code>、<code>unregister</code>、<code>getCurrentProcessingTime</code>。</td>
+      <td><code>V/ProcessingTimeScheduler.h:49-87</code></td>
+    </tr>
+    <tr>
+      <td><code>SystemProcessingTimeScheduler</code></td>
+      <td>具体调度器，用 <code>folly::FunctionScheduler</code> 在后台线程执行任务。</td>
+      <td><code>V/ProcessingTimeScheduler.h:89-134</code></td>
+    </tr>
+    <tr>
+      <td><code>ProcessingTimerTask</code></td>
+      <td>携带时间戳和回调的函数对象，<code>operator()</code> 用保存的时间戳调用回调。</td>
+      <td><code>V/ProcessingTimeScheduler.h:35-47</code></td>
+    </tr>
+    <tr>
+      <td><code>Triggerable&lt;K, N&gt;</code></td>
+      <td>回调接口。构造函数创建互斥锁 <code>mtx_</code>，<code>getMutex()</code> 把它交给定时器服务加锁。</td>
+      <td><code>V/Triggerable.h:27-47</code></td>
+    </tr>
+    <tr>
+      <td><code>InternalPriorityQueue&lt;T&gt;</code></td>
+      <td>队列接口：<code>add</code>、<code>poll</code>、<code>peek</code>、<code>remove</code>、<code>contains</code> 等。</td>
+      <td><code>V/InternalPriorityQueue.h:30-52</code></td>
+    </tr>
+    <tr>
+      <td><code>HeapPriorityQueue&lt;T, PriorityFn&gt;</code></td>
+      <td>队列实现，同时继承 <code>velox::IndexedPriorityQueue</code>。<code>remove</code> 的做法是把该元素的优先级改成极值哨兵再弹出队首。</td>
+      <td><code>V/InternalPriorityQueue.h:74-159</code></td>
+    </tr>
+    <tr>
+      <td><code>TimerHeapInternalTimer&lt;K, N&gt;</code></td>
+      <td>定时器对象：时间戳、键、命名空间和 <code>keyGroupIndex_</code>（构造时固定为 0）。相等比较只比较前三项。</td>
+      <td><code>V/TimerHeapInternalTimer.h:24-56</code></td>
+    </tr>
+    <tr>
+      <td><code>HeapTimerPriorityFn</code> 等四个仿函数</td>
+      <td>以时间戳作为优先级，使队列成为最小堆，队首是最早到期的定时器。</td>
+      <td><code>V/TimerHeapInternalTimer.h:58-94</code></td>
+    </tr>
+    <tr>
+      <td><code>WatermarkAssigner</code></td>
+      <td>继承 <code>StatefulOperator</code>。从每行的 rowtime 列生成周期性水位线；配置了空闲超时时还负责发出 IDLE 与 ACTIVE 状态。</td>
+      <td><code>V/WatermarkAssigner.h:27-77</code></td>
+    </tr>
+    <tr>
+      <td><code>IdleTimerManager</code></td>
+      <td>一次性的空闲检测定时器助手。调度器在首次 <code>schedule</code> 时才创建，<code>timerPending_</code> 防止重复登记。</td>
+      <td><code>V/IdleTimerManager.h:28-78</code></td>
+    </tr>
+  </tbody>
+</table>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>图中的关系</th>
+      <th>源码中的声明</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>InternalTimerService *-- EventTimeTimerService</code>、<code>*-- ProcessingTimeTimerService</code></td>
+      <td>按值成员 <code>eventTimeService_</code> 与 <code>processingTimeService_</code></td>
+      <td><code>V/InternalTimerService.h:93-95</code></td>
+    </tr>
+    <tr>
+      <td><code>InternalTimerService ..&gt; SystemProcessingTimeScheduler</code></td>
+      <td>单参数构造函数用 <code>std::make_unique&lt;SystemProcessingTimeScheduler&gt;()</code> 作为默认调度器</td>
+      <td><code>V/InternalTimerService.h:40-44</code></td>
+    </tr>
+    <tr>
+      <td><code>EventTimeTimerService o-- Triggerable</code>、<code>ProcessingTimeTimerService o-- Triggerable</code></td>
+      <td>裸指针成员 <code>Triggerable&lt;K, N&gt;* triggerable_</code></td>
+      <td><code>V/EventTimeTimerService.h:95</code>、<code>V/ProcessingTimeTimerService.h:185</code></td>
+    </tr>
+    <tr>
+      <td><code>ProcessingTimeTimerService *-- ProcessingTimeScheduler</code></td>
+      <td><code>std::unique_ptr&lt;ProcessingTimeScheduler&gt; scheduler_</code></td>
+      <td><code>V/ProcessingTimeTimerService.h:186</code></td>
+    </tr>
+    <tr>
+      <td><code>ProcessingTimeScheduler &lt;|-- SystemProcessingTimeScheduler</code></td>
+      <td><code>class SystemProcessingTimeScheduler : public ProcessingTimeScheduler</code></td>
+      <td><code>V/ProcessingTimeScheduler.h:91</code></td>
+    </tr>
+    <tr>
+      <td>两个定时器服务各 <code>*-- HeapPriorityQueue</code></td>
+      <td>按值成员 <code>timersQueue_</code>，模板实参为 <code>TimerHeapInternalTimer&lt;K, N&gt;</code> 与 <code>HeapTimerPriorityFn&lt;K, N&gt;</code></td>
+      <td><code>V/EventTimeTimerService.h:96-103</code>、<code>V/ProcessingTimeTimerService.h:188-195</code></td>
+    </tr>
+    <tr>
+      <td><code>InternalPriorityQueue &lt;|-- HeapPriorityQueue</code></td>
+      <td><code>class HeapPriorityQueue : public InternalPriorityQueue&lt;T&gt;, public velox::IndexedPriorityQueue&lt;...&gt;</code></td>
+      <td><code>V/InternalPriorityQueue.h:81-84</code></td>
+    </tr>
+    <tr>
+      <td><code>HeapPriorityQueue ..&gt; TimerHeapInternalTimer</code></td>
+      <td>队列的元素类型 <code>T</code> 由上面的模板实参给出</td>
+      <td><code>V/EventTimeTimerService.h:96-103</code></td>
+    </tr>
+    <tr>
+      <td><code>Triggerable ..&gt; TimerHeapInternalTimer</code></td>
+      <td><code>onEventTime</code> 与 <code>onProcessingTime</code> 的参数类型是 <code>shared_ptr&lt;TimerHeapInternalTimer&lt;K, N&gt;&gt;</code></td>
+      <td><code>V/Triggerable.h:33-37</code></td>
+    </tr>
+    <tr>
+      <td><code>StatefulOperator &lt;|-- WatermarkAssigner</code></td>
+      <td><code>class WatermarkAssigner : public StatefulOperator</code></td>
+      <td><code>V/WatermarkAssigner.h:33</code></td>
+    </tr>
+    <tr>
+      <td><code>WatermarkAssigner *-- IdleTimerManager</code></td>
+      <td>按值成员 <code>idleTimerManager_</code></td>
+      <td><code>V/WatermarkAssigner.h:76</code></td>
+    </tr>
+    <tr>
+      <td><code>IdleTimerManager *-- "0..1" ProcessingTimeScheduler</code></td>
+      <td><code>std::unique_ptr&lt;ProcessingTimeScheduler&gt; scheduler_</code>，默认为空，在 <code>schedule</code> 中创建</td>
+      <td><code>V/IdleTimerManager.h:36-38</code>、<code>53-55</code>、<code>76</code></td>
+    </tr>
+  </tbody>
+</table>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>维度</th>
+      <th>处理时间定时器</th>
+      <th>事件时间定时器</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>注册入口</td>
+      <td><code>registerProcessingTimeTimer</code> 转给 <code>ProcessingTimeTimerService::registerTimer</code>（<code>V/InternalTimerService.h:60-62</code>）</td>
+      <td><code>registerEventTimeTimer</code> 转给 <code>EventTimeTimerService::registerTimer</code>（<code>V/InternalTimerService.h:52-54</code>）</td>
+    </tr>
+    <tr>
+      <td>注册时做什么</td>
+      <td>入队；若新定时器早于原队首，再取消旧调度任务并登记新任务（<code>V/ProcessingTimeTimerService.h:52-89</code>）</td>
+      <td>只入队（<code>V/EventTimeTimerService.h:41-44</code>）</td>
+    </tr>
+    <tr>
+      <td>由谁触发</td>
+      <td>调度器在墙钟到达时回调 <code>onProcessingTime(time)</code>（<code>V/ProcessingTimeTimerService.h:132-135</code>）</td>
+      <td>外部调用 <code>advanceWatermark(time)</code>（<code>V/EventTimeTimerService.h:30-32</code>）</td>
+    </tr>
+    <tr>
+      <td>到期判定</td>
+      <td>队首时间戳大于当前时刻就停止，否则弹出（<code>V/ProcessingTimeTimerService.h:145-154</code>）</td>
+      <td>队首时间戳小于等于水位线就弹出（<code>V/EventTimeTimerService.h:66-70</code>）</td>
+    </tr>
+    <tr>
+      <td>回调次数</td>
+      <td>每个到期定时器一次 <code>onProcessingTime(timer)</code>，最后再调一次 <code>onProcessingTime(time)</code>（<code>V/ProcessingTimeTimerService.h:151-156</code>）</td>
+      <td>每个到期定时器一次 <code>onEventTime(timer)</code>（<code>V/EventTimeTimerService.h:68-69</code>）</td>
+    </tr>
+    <tr>
+      <td>触发之后</td>
+      <td>注销已触发的任务名；若队列里还有更晚的队首，重新登记（<code>V/ProcessingTimeTimerService.h:157-182</code>）</td>
+      <td>无额外动作（<code>V/EventTimeTimerService.h:64-71</code>）</td>
+    </tr>
+    <tr>
+      <td>删除</td>
+      <td><code>deleteTimer</code> 只从队列移除，不调用 <code>scheduler_-&gt;cancel</code>（<code>V/ProcessingTimeTimerService.h:92-95</code>）</td>
+      <td><code>deleteTimer</code> 从队列移除（<code>V/EventTimeTimerService.h:46-49</code>）</td>
+    </tr>
+    <tr>
+      <td>额外成员</td>
+      <td><code>scheduler_</code> 与已登记的任务名 <code>nextTimer_</code>（<code>V/ProcessingTimeTimerService.h:186-187</code>）</td>
+      <td>只有 <code>triggerable_</code> 与队列（<code>V/EventTimeTimerService.h:95-103</code>）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="s2">2. 注册与触发的调用顺序</h2>
+<p>处理时间定时器的触发分成两步：调度器只负责在队首定时器的时刻唤醒 <code>onProcessingTime(time)</code>，真正的回调由该函数在锁内完成。事件时间定时器没有调度器这一步，<code>advanceWatermark</code> 在锁内直接弹出到期定时器。</p>
+<figure class="diagram" id="fig-timer-fire-seq">
+<div class="frame">
+<!--DIAGRAM:timer-fire-seq-->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" data-diagram-type="SEQUENCE" viewBox="0 0 1279 1063" style="background:#FFFFFF" id="svg-timer-fire-seq" class="diagram-svg" role="img" aria-label="PlantUML diagram"><defs/><g font-family="sans-serif" lengthAdjust="spacing"><rect x="579.034" y="213.125" width="582.552" height="85.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><rect x="64.379" y="532.32" width="682.055" height="98.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><rect x="579.034" y="706.984" width="582.552" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><rect x="64.379" y="882.648" width="957.331" height="98.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><g class="participant-lifeline" data-qualified-name="Op" data-entity-uid="part1" id="timer-fire-seq-part1-lifeline" data-source-line="2"><g><title>..</title><rect x="76.879" y="57.594" width="8" height="947.453" fill="#000" fill-opacity="0"/><line x1="80.379" y1="57.594" x2="80.379" y2="1005.047" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="ITS" data-entity-uid="part2" id="timer-fire-seq-part2-lifeline" data-source-line="3"><g><title>InternalTimerService</title><rect x="385.28" y="57.594" width="8" height="947.453" fill="#000" fill-opacity="0"/><line x1="388.78" y1="57.594" x2="388.78" y2="1005.047" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="PTS" data-entity-uid="part3" id="timer-fire-seq-part3-lifeline" data-source-line="4"><g><title>ProcessingTimeTimerService</title><rect x="591.534" y="57.594" width="8" height="947.453" fill="#000" fill-opacity="0"/><line x1="595.034" y1="57.594" x2="595.034" y2="1005.047" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="ETS" data-entity-uid="part4" id="timer-fire-seq-part4-lifeline" data-source-line="5"><g><title>EventTimeTimerService</title><rect x="866.809" y="57.594" width="8" height="947.453" fill="#000" fill-opacity="0"/><line x1="870.309" y1="57.594" x2="870.309" y2="1005.047" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant-lifeline" data-qualified-name="Sched" data-entity-uid="part5" id="timer-fire-seq-part5-lifeline" data-source-line="6"><g><title>ProcessingTimeScheduler</title><rect x="1142.085" y="57.594" width="8" height="947.453" fill="#000" fill-opacity="0"/><line x1="1145.585" y1="57.594" x2="1145.585" y2="1005.047" style="stroke:#181818;stroke-width:0.5;stroke-dasharray:5,5;"/></g></g><g class="participant participant-head" data-qualified-name="Op" data-entity-uid="part1" id="timer-fire-seq-part1-head" data-source-line="2"><rect x="10" y="10" width="140.759" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="66.379" y="29.995" fill="#000" font-size="14" textLength="28">算子</text><text x="17" y="46.292" fill="#000" font-size="14" textLength="126.759">Triggerable 实现者</text></g><g class="participant participant-head" data-qualified-name="ITS" data-entity-uid="part2" id="timer-fire-seq-part2-head" data-source-line="3"><rect x="308.584" y="26.297" width="160.392" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="315.584" y="46.292" fill="#000" font-size="14" textLength="146.392">InternalTimerService</text></g><g class="participant participant-head" data-qualified-name="PTS" data-entity-uid="part3" id="timer-fire-seq-part3-head" data-source-line="4"><rect x="486.937" y="26.297" width="216.193" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="493.937" y="46.292" fill="#000" font-size="14" textLength="202.193">ProcessingTimeTimerService</text></g><g class="participant participant-head" data-qualified-name="ETS" data-entity-uid="part4" id="timer-fire-seq-part4-head" data-source-line="5"><rect x="779.815" y="26.297" width="180.988" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="786.815" y="46.292" fill="#000" font-size="14" textLength="166.988">EventTimeTimerService</text></g><g class="participant participant-head" data-qualified-name="Sched" data-entity-uid="part5" id="timer-fire-seq-part5-head" data-source-line="6"><rect x="1022.436" y="10" width="246.299" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1055.539" y="29.995" fill="#000" font-size="14" textLength="180.093">ProcessingTimeScheduler</text><text x="1029.436" y="46.292" fill="#000" font-size="14" textLength="232.299">SystemProcessingTimeScheduler</text></g><g class="participant participant-tail" data-qualified-name="Op" data-entity-uid="part1" id="timer-fire-seq-part1-tail" data-source-line="2"><rect x="10" y="1005.047" width="140.759" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="66.379" y="1025.042" fill="#000" font-size="14" textLength="28">算子</text><text x="17" y="1041.339" fill="#000" font-size="14" textLength="126.759">Triggerable 实现者</text></g><g class="participant participant-tail" data-qualified-name="ITS" data-entity-uid="part2" id="timer-fire-seq-part2-tail" data-source-line="3"><rect x="308.584" y="1005.047" width="160.392" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="315.584" y="1025.042" fill="#000" font-size="14" textLength="146.392">InternalTimerService</text></g><g class="participant participant-tail" data-qualified-name="PTS" data-entity-uid="part3" id="timer-fire-seq-part3-tail" data-source-line="4"><rect x="486.937" y="1005.047" width="216.193" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="493.937" y="1025.042" fill="#000" font-size="14" textLength="202.193">ProcessingTimeTimerService</text></g><g class="participant participant-tail" data-qualified-name="ETS" data-entity-uid="part4" id="timer-fire-seq-part4-tail" data-source-line="5"><rect x="779.815" y="1005.047" width="180.988" height="30.297" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="786.815" y="1025.042" fill="#000" font-size="14" textLength="166.988">EventTimeTimerService</text></g><g class="participant participant-tail" data-qualified-name="Sched" data-entity-uid="part5" id="timer-fire-seq-part5-tail" data-source-line="6"><rect x="1022.436" y="1005.047" width="246.299" height="46.594" fill="#E2E2F0" style="stroke:#181818;stroke-width:0.5;" rx="2.5" ry="2.5"/><text x="1055.539" y="1025.042" fill="#000" font-size="14" textLength="180.093">ProcessingTimeScheduler</text><text x="1029.436" y="1041.339" fill="#000" font-size="14" textLength="232.299">SystemProcessingTimeScheduler</text></g><rect x="10" y="86.16" width="1258.735" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="86.16" x2="1268.735" y2="86.16" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="89.16" x2="1268.735" y2="89.16" style="stroke:#000;stroke-width:1;"/><rect x="571.604" y="75.594" width="135.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="577.604" y="91.661" fill="#000" font-size="13" textLength="117" font-weight="700">注册处理时间定时器</text><g class="message" data-entity-1="part1" data-entity-2="part2" id="timer-fire-seq-msg1" data-source-line="9"><polygon points="376.78,125.859,386.78,129.859,376.78,133.859,380.78,129.859" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="80.379" y1="129.859" x2="382.78" y2="129.859" style="stroke:#181818;stroke-width:1;"/><text x="87.379" y="124.793" fill="#000" font-size="13" textLength="284.4">registerProcessingTimeTimer(key, ns, time)</text></g><g class="message" data-entity-1="part2" data-entity-2="part3" id="timer-fire-seq-msg2" data-source-line="10"><polygon points="583.034,154.992,593.034,158.992,583.034,162.992,587.034,158.992" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="388.78" y1="158.992" x2="589.034" y2="158.992" style="stroke:#181818;stroke-width:1;"/><text x="395.78" y="153.926" fill="#000" font-size="13" textLength="182.254">registerTimer(key, ns, time)</text></g><g class="message" data-entity-1="part3" data-entity-2="part3" id="timer-fire-seq-msg3" data-source-line="11"><line x1="595.034" y1="188.125" x2="637.034" y2="188.125" style="stroke:#181818;stroke-width:1;"/><line x1="637.034" y1="188.125" x2="637.034" y2="201.125" style="stroke:#181818;stroke-width:1;"/><line x1="596.034" y1="201.125" x2="637.034" y2="201.125" style="stroke:#181818;stroke-width:1;"/><polygon points="606.034,197.125,596.034,201.125,606.034,205.125,602.034,201.125" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="602.034" y="183.059" fill="#000" font-size="13" textLength="261.276">timersQueue_.add(Timer(time, key, ns))</text></g><path d="M579.034,213.125 L648.485,213.125 L648.485,220.258 L638.485,230.258 L579.034,230.258 L579.034,213.125" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="579.034" y="213.125" width="582.552" height="85.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="594.034" y="226.192" fill="#000" font-size="13" textLength="24.451" font-weight="700">opt</text><text x="663.485" y="225.335" fill="#000" font-size="11" textLength="167.18" font-weight="700">[time 早于原堆顶 timestamp]</text><g class="message" data-entity-1="part3" data-entity-2="part5" id="timer-fire-seq-msg4" data-source-line="13"><polygon points="1133.585,257.391,1143.585,261.391,1133.585,265.391,1137.585,261.391" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="595.034" y1="261.391" x2="1139.585" y2="261.391" style="stroke:#181818;stroke-width:1;"/><text x="602.034" y="256.325" fill="#000" font-size="13" textLength="125.341">cancel(nextTimer_)</text></g><g class="message" data-entity-1="part3" data-entity-2="part5" id="timer-fire-seq-msg5" data-source-line="14"><polygon points="1133.585,286.523,1143.585,290.523,1133.585,294.523,1137.585,290.523" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="595.034" y1="290.523" x2="1139.585" y2="290.523" style="stroke:#181818;stroke-width:1;"/><text x="602.034" y="285.458" fill="#000" font-size="13" textLength="206">registerTimer(scheduleAt, task)</text></g><rect x="10" y="333.09" width="1258.735" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="333.09" x2="1268.735" y2="333.09" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="336.09" x2="1268.735" y2="336.09" style="stroke:#000;stroke-width:1;"/><rect x="571.604" y="322.523" width="135.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="577.604" y="338.59" fill="#000" font-size="13" textLength="117" font-weight="700">注册事件时间定时器</text><g class="message" data-entity-1="part1" data-entity-2="part2" id="timer-fire-seq-msg6" data-source-line="18"><polygon points="376.78,372.789,386.78,376.789,376.78,380.789,380.78,376.789" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="80.379" y1="376.789" x2="382.78" y2="376.789" style="stroke:#181818;stroke-width:1;"/><text x="87.379" y="371.723" fill="#000" font-size="13" textLength="251.71">registerEventTimeTimer(key, ns, time)</text></g><g class="message" data-entity-1="part2" data-entity-2="part4" id="timer-fire-seq-msg7" data-source-line="19"><polygon points="858.309,401.922,868.309,405.922,858.309,409.922,862.309,405.922" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="388.78" y1="405.922" x2="864.309" y2="405.922" style="stroke:#181818;stroke-width:1;"/><text x="395.78" y="400.856" fill="#000" font-size="13" textLength="182.254">registerTimer(key, ns, time)</text></g><g class="message" data-entity-1="part4" data-entity-2="part4" id="timer-fire-seq-msg8" data-source-line="20"><line x1="870.309" y1="435.055" x2="912.309" y2="435.055" style="stroke:#181818;stroke-width:1;"/><line x1="912.309" y1="435.055" x2="912.309" y2="448.055" style="stroke:#181818;stroke-width:1;"/><line x1="871.309" y1="448.055" x2="912.309" y2="448.055" style="stroke:#181818;stroke-width:1;"/><polygon points="881.309,444.055,871.309,448.055,881.309,452.055,877.309,448.055" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="877.309" y="429.989" fill="#000" font-size="13" textLength="261.276">timersQueue_.add(Timer(time, key, ns))</text></g><rect x="10" y="476.621" width="1258.735" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="476.621" x2="1268.735" y2="476.621" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="479.621" x2="1268.735" y2="479.621" style="stroke:#000;stroke-width:1;"/><rect x="539.104" y="466.055" width="200.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="545.104" y="482.122" fill="#000" font-size="13" textLength="182" font-weight="700">处理时间定时器触发：墙钟到达</text><g class="message" data-entity-1="part5" data-entity-2="part3" id="timer-fire-seq-msg9" data-source-line="23"><polygon points="606.034,516.32,596.034,520.32,606.034,524.32,602.034,520.32" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="600.034" y1="520.32" x2="1144.585" y2="520.32" style="stroke:#181818;stroke-width:1;"/><text x="612.034" y="515.254" fill="#000" font-size="13" textLength="316.818">ProcessingTimerTask 调 onProcessingTime(time)</text></g><path d="M64.379,532.32 L141.003,532.32 L141.003,539.453 L131.003,549.453 L64.379,549.453 L64.379,532.32" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="64.379" y="532.32" width="682.055" height="98.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="79.379" y="545.387" fill="#000" font-size="13" textLength="31.624" font-weight="700">loop</text><text x="156.003" y="544.531" fill="#000" font-size="11" textLength="156.444" font-weight="700">[堆顶 timestamp &lt;= time]</text><g class="message" data-entity-1="part3" data-entity-2="part3" id="timer-fire-seq-msg10" data-source-line="25"><line x1="595.034" y1="580.586" x2="637.034" y2="580.586" style="stroke:#181818;stroke-width:1;"/><line x1="637.034" y1="580.586" x2="637.034" y2="593.586" style="stroke:#181818;stroke-width:1;"/><line x1="596.034" y1="593.586" x2="637.034" y2="593.586" style="stroke:#181818;stroke-width:1;"/><polygon points="606.034,589.586,596.034,593.586,606.034,597.586,602.034,593.586" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="602.034" y="575.52" fill="#000" font-size="13" textLength="128.4">timersQueue_.poll()</text></g><g class="message" data-entity-1="part3" data-entity-2="part1" id="timer-fire-seq-msg11" data-source-line="26"><polygon points="91.379,618.719,81.379,622.719,91.379,626.719,87.379,622.719" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="85.379" y1="622.719" x2="594.034" y2="622.719" style="stroke:#181818;stroke-width:1;"/><text x="97.379" y="617.653" fill="#000" font-size="13" textLength="163.198">onProcessingTime(timer)</text></g><g class="message" data-entity-1="part3" data-entity-2="part1" id="timer-fire-seq-msg12" data-source-line="28"><polygon points="91.379,661.852,81.379,665.852,91.379,669.852,87.379,665.852" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="85.379" y1="665.852" x2="594.034" y2="665.852" style="stroke:#181818;stroke-width:1;"/><text x="97.379" y="660.786" fill="#000" font-size="13" textLength="157.854">onProcessingTime(time)</text></g><g class="message" data-entity-1="part3" data-entity-2="part5" id="timer-fire-seq-msg13" data-source-line="29"><polygon points="1133.585,690.984,1143.585,694.984,1133.585,698.984,1137.585,694.984" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="595.034" y1="694.984" x2="1139.585" y2="694.984" style="stroke:#181818;stroke-width:1;"/><text x="602.034" y="689.918" fill="#000" font-size="13" textLength="142.759">unregister(taskName)</text></g><path d="M579.034,706.984 L648.485,706.984 L648.485,714.117 L638.485,724.117 L579.034,724.117 L579.034,706.984" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="579.034" y="706.984" width="582.552" height="56.266" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="594.034" y="720.051" fill="#000" font-size="13" textLength="24.451" font-weight="700">opt</text><text x="663.485" y="719.195" fill="#000" font-size="11" textLength="87.054" font-weight="700">[还有更晚的堆顶]</text><g class="message" data-entity-1="part3" data-entity-2="part5" id="timer-fire-seq-msg14" data-source-line="31"><polygon points="1133.585,751.25,1143.585,755.25,1133.585,759.25,1137.585,755.25" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="595.034" y1="755.25" x2="1139.585" y2="755.25" style="stroke:#181818;stroke-width:1;"/><text x="602.034" y="750.184" fill="#000" font-size="13" textLength="269.737">registerTimer(nextHeadTimestamp, task)</text></g><rect x="10" y="797.816" width="1258.735" height="3" fill="#EEE" style="stroke:#EEE;stroke-width:1;"/><line x1="10" y1="797.816" x2="1268.735" y2="797.816" style="stroke:#000;stroke-width:1;"/><line x1="10" y1="800.816" x2="1268.735" y2="800.816" style="stroke:#000;stroke-width:1;"/><rect x="532.604" y="787.25" width="213.526" height="23.133" fill="#EEE" style="stroke:#000;stroke-width:2;"/><text x="538.604" y="803.317" fill="#000" font-size="13" textLength="195" font-weight="700">事件时间定时器触发：水位线推进</text><g class="message" data-entity-1="part1" data-entity-2="part2" id="timer-fire-seq-msg15" data-source-line="35"><polygon points="376.78,837.516,386.78,841.516,376.78,845.516,380.78,841.516" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="80.379" y1="841.516" x2="382.78" y2="841.516" style="stroke:#181818;stroke-width:1;"/><text x="87.379" y="836.45" fill="#000" font-size="13" textLength="167.54">advanceWatermark(time)</text></g><g class="message" data-entity-1="part2" data-entity-2="part4" id="timer-fire-seq-msg16" data-source-line="36"><polygon points="858.309,866.648,868.309,870.648,858.309,874.648,862.309,870.648" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="388.78" y1="870.648" x2="864.309" y2="870.648" style="stroke:#181818;stroke-width:1;"/><text x="395.78" y="865.583" fill="#000" font-size="13" textLength="167.54">advanceWatermark(time)</text></g><path d="M64.379,882.648 L141.003,882.648 L141.003,889.781 L131.003,899.781 L64.379,899.781 L64.379,882.648" style="stroke:#000;stroke-width:1.5;" fill="#EEE"/><rect x="64.379" y="882.648" width="957.331" height="98.398" fill="none" style="stroke:#000;stroke-width:1.5;"/><text x="79.379" y="895.715" fill="#000" font-size="13" textLength="31.624" font-weight="700">loop</text><text x="156.003" y="894.859" fill="#000" font-size="11" textLength="156.444" font-weight="700">[堆顶 timestamp &lt;= time]</text><g class="message" data-entity-1="part4" data-entity-2="part4" id="timer-fire-seq-msg17" data-source-line="38"><line x1="870.309" y1="930.914" x2="912.309" y2="930.914" style="stroke:#181818;stroke-width:1;"/><line x1="912.309" y1="930.914" x2="912.309" y2="943.914" style="stroke:#181818;stroke-width:1;"/><line x1="871.309" y1="943.914" x2="912.309" y2="943.914" style="stroke:#181818;stroke-width:1;"/><polygon points="881.309,939.914,871.309,943.914,881.309,947.914,877.309,943.914" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><text x="877.309" y="925.848" fill="#000" font-size="13" textLength="128.4">timersQueue_.poll()</text></g><g class="message" data-entity-1="part4" data-entity-2="part1" id="timer-fire-seq-msg18" data-source-line="39"><polygon points="91.379,969.047,81.379,973.047,91.379,977.047,87.379,973.047" fill="#181818" style="stroke:#181818;stroke-width:1;stroke-linejoin:miter;stroke-miterlimit:10;"/><line x1="85.379" y1="973.047" x2="869.309" y2="973.047" style="stroke:#181818;stroke-width:1;"/><text x="97.379" y="967.981" fill="#000" font-size="13" textLength="130.508">onEventTime(timer)</text></g></g></svg>
+<a class="zoom" href="diagrams/timer-fire-seq.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<!--/DIAGRAM:timer-fire-seq-->
+</div>
+<figcaption><b>图 5-2</b> 两类定时器从注册到触发并回调 <code>Triggerable</code> 的调用顺序（时序图）</figcaption>
+</figure>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>步骤</th>
+      <th>动作</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>注册处理时间定时器：<code>registerProcessingTimeTimer</code> 转给 <code>ProcessingTimeTimerService::registerTimer</code>。</td>
+      <td><code>V/InternalTimerService.h:60-62</code></td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>加锁后记录原队首时间戳（空队列记为 <code>int64_t</code> 最大值），把新定时器入队；入队成功且新时间戳更早时才需要重新调度。</td>
+      <td><code>V/ProcessingTimeTimerService.h:52-66</code></td>
+    </tr>
+    <tr>
+      <td>3</td>
+      <td>需要重新调度时：取消已登记的任务（若有），再调 <code>scheduler_-&gt;registerTimer</code>，传入的任务在执行时调用 <code>onProcessingTime</code>；返回的任务名存入 <code>nextTimer_</code>。</td>
+      <td><code>V/ProcessingTimeTimerService.h:68-89</code></td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>注册事件时间定时器：<code>registerEventTimeTimer</code> 转给 <code>EventTimeTimerService::registerTimer</code>，加锁后入队。</td>
+      <td><code>V/InternalTimerService.h:52-54</code>、<code>V/EventTimeTimerService.h:41-44</code></td>
+    </tr>
+    <tr>
+      <td>5</td>
+      <td>调度器执行登记：延迟为目标时刻减当前时刻（目标早于当前则为 0）。延迟大于 0 时交给 <code>addFunctionOnce</code>，否则在当前线程直接执行任务。</td>
+      <td><code>V/ProcessingTimeScheduler.h:98-115</code></td>
+    </tr>
+    <tr>
+      <td>6</td>
+      <td>处理时间触发：<code>onProcessingTime(time)</code> 加锁，取走 <code>nextTimer_</code> 里的任务名，循环弹出时间戳不晚于 <code>time</code> 的定时器，每个调用一次 <code>triggerable_-&gt;onProcessingTime(timer)</code>。</td>
+      <td><code>V/ProcessingTimeTimerService.h:135-154</code></td>
+    </tr>
+    <tr>
+      <td>7</td>
+      <td>再调用一次 <code>triggerable_-&gt;onProcessingTime(time)</code>，然后 <code>scheduler_-&gt;unregister(taskName)</code>。</td>
+      <td><code>V/ProcessingTimeTimerService.h:156-159</code></td>
+    </tr>
+    <tr>
+      <td>8</td>
+      <td>若队列里还有更晚的队首且没有已登记的任务，就为它再登记一次。</td>
+      <td><code>V/ProcessingTimeTimerService.h:161-182</code></td>
+    </tr>
+    <tr>
+      <td>9</td>
+      <td>事件时间触发：<code>InternalTimerService::advanceWatermark(time)</code> 转给事件时间服务，后者加锁后循环弹出时间戳不晚于 <code>time</code> 的定时器，每个调用一次 <code>triggerable_-&gt;onEventTime(timer)</code>。</td>
+      <td><code>V/InternalTimerService.h:76-78</code>、<code>V/EventTimeTimerService.h:64-71</code></td>
+    </tr>
+  </tbody>
+</table>
+<p>两个服务对队列的访问都用 <code>Triggerable::getMutex()</code> 返回的锁串行化（<code>V/EventTimeTimerService.h:34</code>、<code>88-93</code>，<code>V/ProcessingTimeTimerService.h:40-42</code>、<code>126-130</code>）。</p>
+<p><strong>一处需要留意的源码现状。</strong><code>V/ProcessingTimeTimerService.h:40-42</code> 的注释要求不要在持锁时调用调度器的 <code>registerTimer</code>、<code>cancel</code>、<code>unregister</code>，理由是延迟为 0 时回调会内联执行。但 <code>registerTimer</code> 在第 52 行加锁，第 74 行与第 77 行在同一个作用域内调用了调度器；而调度器在延迟为 0 时会直接执行任务（<code>V/ProcessingTimeScheduler.h:111-113</code>），该任务进入 <code>onProcessingTime</code> 后在第 139 行再次对同一把 <code>std::mutex</code> 加锁。这条路径在实际运行中是否出现，本次没有确认。</p>
+
+<h2 id="s3">3. 水位线怎样驱动事件时间定时器</h2>
+<p>水位线有两个来源：算子链内的 <code>WatermarkAssigner</code> 从数据里生成，或者由任务外部通过 <code>notifyWatermark</code> 送入。两者最终都变成对下游算子的 <code>processWatermark</code> 调用；事件时间定时器的推进入口 <code>advanceWatermark</code> 就挂在这条链路上。</p>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>步骤</th>
+      <th>动作</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1 生成</td>
+      <td><code>WatermarkAssigner::advance()</code> 先校验 rowtime 列没有 NULL，再经被包装的 <code>FilterProject</code> 取出时间戳列，交给 <code>watermark::extractWatermark</code> 扫描。</td>
+      <td><code>V/WatermarkAssigner.cpp:53-71</code></td>
+    </tr>
+    <tr>
+      <td>2 阈值</td>
+      <td><code>extractWatermarkImpl</code> 以“上次发射的水位线加发射间隔”为阈值。时间戳抬高当前最大值并超过阈值时调用 <code>emitFn</code>，再把阈值抬到“当前最大值加间隔”。</td>
+      <td><code>V/WatermarkGenerator.cpp:51-73</code></td>
+    </tr>
+    <tr>
+      <td>3 发射</td>
+      <td><code>emitFn</code> 里把截至该行的一段输入切出来 <code>pushOutput</code>，更新 <code>lastWatermark</code>，调用 <code>emitWatermark</code>；剩余的行在循环后输出。</td>
+      <td><code>V/WatermarkAssigner.cpp:72-91</code></td>
+    </tr>
+    <tr>
+      <td>4 传给下游</td>
+      <td><code>StatefulOperator::emitWatermark</code>：算子是 sink 时直接返回；没有下游时把 <code>Watermark</code> 交给任务输出；否则对每个下游调用 <code>processWatermark(timestamp)</code>。</td>
+      <td><code>V/StatefulOperator.cpp:243-259</code></td>
+    </tr>
+    <tr>
+      <td>5 外部送入</td>
+      <td><code>StatefulTask::notifyWatermark(watermark, index)</code> 调 <code>operatorChain_&gt;processWatermark(watermark, index)</code>；基类用 <code>CombinedWatermarkStatus</code> 合并多个输入的水位线，合并结果变化时再 <code>emitWatermark</code>。</td>
+      <td><code>V/StatefulTask.cpp:217-223</code>、<code>V/StatefulOperator.cpp:277-291</code></td>
+    </tr>
+    <tr>
+      <td>6 推进定时器</td>
+      <td><code>InternalTimerService::advanceWatermark(time)</code> 转给事件时间服务，后者弹出所有时间戳不晚于 <code>time</code> 的定时器并回调 <code>onEventTime</code>。</td>
+      <td><code>V/InternalTimerService.h:76-78</code>、<code>V/EventTimeTimerService.h:64-71</code></td>
+    </tr>
+  </tbody>
+</table>
+<p><strong>这条链路目前没有接通到算子。</strong>在 <code>V/</code> 下调用定时器服务 <code>advanceWatermark</code> 的只有两处：<code>WindowAggregator::processWatermarkInternal</code>（<code>V/WindowAggregator.cpp:165</code>）和 <code>WindowJoin::processWatermarkInternal</code>（<code>V/WindowJoin.cpp:165-167</code>）。前一处的调用点已被注释掉（<code>V/WindowAggregator.cpp:319</code>），而且 <code>WindowAggregator::processWatermark</code> 被重写成空函数（<code>V/WindowAggregator.h:64-66</code>）。后一处是私有方法，<code>WindowJoin</code> 没有重写 <code>processWatermark</code>，在 <code>V/</code> 内没有找到对它的调用。也就是说，第 6 步在定时器服务一侧是完整的，但这两个算子当前没有从 <code>processWatermark</code> 走到 <code>advanceWatermark</code> 的在用路径。</p>
+<p>另外两个与水位线有关的事实。<code>WatermarkSource</code> 包装一个源算子，在 <code>advance()</code> 里取出输出后调用 <code>WatermarkGenerator::generate</code>，有水位线就 <code>emitWatermark</code>（<code>V/WatermarkSource.cpp:40-65</code>，<code>generate</code> 在 <code>V/WatermarkGenerator.cpp:114-135</code>）。空闲检测方面，<code>StatefulTask::next()</code> 在源阻塞或本轮无输出时调用 <code>checkWatermarkStatus</code>（<code>V/StatefulTask.cpp:162-173</code>）；<code>WatermarkAssigner::checkWatermarkStatus</code> 在输入转为空闲时发出 IDLE 状态，并通过 <code>IdleTimerManager::schedule</code> 登记一个定时器，定时器触发时经 <code>NativeCallbackBridge::onProcessingTime</code> 通知外部（<code>V/WatermarkAssigner.cpp:95-123</code>）。</p>
+
+<h2 id="s4">4. 定时器的持久化</h2>
+<p>源码中没有定时器的持久化实现：定时器只存在于定时器服务对象的内存队列里，关闭时被清空。下表列出支撑这一结论的几处代码。</p>
+<table class="grid">
+  <thead>
+    <tr>
+      <th>事实</th>
+      <th>依据</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>定时器存放在服务对象的按值成员 <code>timersQueue_</code> 中，类型是 <code>HeapPriorityQueue</code>。</td>
+      <td><code>V/EventTimeTimerService.h:96-103</code>、<code>V/ProcessingTimeTimerService.h:188-195</code></td>
+    </tr>
+    <tr>
+      <td><code>close()</code> 清空队列；处理时间服务另外关闭调度器。</td>
+      <td><code>V/EventTimeTimerService.h:73-76</code>、<code>V/ProcessingTimeTimerService.h:104-113</code></td>
+    </tr>
+    <tr>
+      <td><code>KeyedStateBackend</code> 的定时器接口上方留有注释 <code>TODO: Flink create PriorityQueue</code>。</td>
+      <td><code>V/state/KeyedStateBackend.h:288-294</code></td>
+    </tr>
+    <tr>
+      <td>在 <code>V/</code> 下检索 timer 与 snapshot、checkpoint、serialize 的组合，没有找到定时器快照或恢复的代码；唯一命中的是一行注释。</td>
+      <td><code>V/ProcessingTimeTimerService.h:40</code></td>
+    </tr>
+    <tr>
+      <td><code>TimerHeapInternalTimer</code> 虽有 <code>keyGroupIndex_</code> 字段，但构造函数把它固定为 0。</td>
+      <td><code>V/TimerHeapInternalTimer.h:27-28</code>、<code>55</code></td>
+    </tr>
+    <tr>
+      <td>定时器服务由状态后端创建：RocksDB 后端的 <code>createTimerService</code> 直接构造一个 <code>InternalTimerService</code>。</td>
+      <td><code>V/state/rocksdb/RocksDBKeyedStateBackend.cpp:181-185</code></td>
+    </tr>
+    <tr>
+      <td>堆后端的 <code>createTimerService</code> 与 <code>createGroupWindowAggTimerService</code> 都是 <code>VELOX_NYI</code>；RocksDB 后端的 <code>createGroupWindowAggTimerService</code> 也是 <code>VELOX_NYI</code>。</td>
+      <td><code>V/state/heap/HeapKeyedStateBackend.h:168-178</code>、<code>V/state/rocksdb/RocksDBKeyedStateBackend.cpp:187-192</code></td>
+    </tr>
+  </tbody>
+</table>
+
+
+</main>
+<script src="assets/app.js"></script>
+</body>
+</html>

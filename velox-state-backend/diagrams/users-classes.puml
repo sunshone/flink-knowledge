@@ -1,0 +1,91 @@
+@startuml
+!pragma layout smetana
+left to right direction
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageInfo none
+hide empty members
+
+abstract class StatefulOperator {
+  + addInput(input)
+  + advance()
+  + close()
+  # pushOutput(output)
+  - keyedBackend_ : unique_ptr<KeyedStateBackend>
+}
+interface KeyedProcessFunction {
+  + open(keyedStateBackend)
+  + processElements(key, input) : RowVectorPtr
+}
+interface "Triggerable<K, N>" as Triggerable {
+  + onEventTime(timer)
+  + onProcessingTime(timer)
+}
+class StreamKeyedOperator {
+  - keySelector_ : unique_ptr<KeySelector>
+  - processor_ : KeyedProcessFunction*
+}
+class AppendOnlyTopNRanker {
+  + open(keyedStateBackend)
+  + processElements(key, input)
+  - dataState_ : MapState
+}
+class RowTimeDeduplicateRanker {
+  + open(keyedStateBackend)
+  + processElements(key, input)
+  - state_ : ValueState
+}
+class GroupAggregator {
+  + open(keyedStateBackend)
+  + processElements(key, input)
+  - accState_ : ValueState
+}
+class GroupWindowAggregator {
+  + advance()
+  + onEventTime(timer)
+  - keySelector_ : unique_ptr<KeySelector>
+  - windowState_ : ValueState
+  - windowTimerService_
+}
+class WindowAggregator {
+  + advance()
+  + onEventTime(timer)
+  + onProcessingTime(timer)
+  - keySelector_ : unique_ptr<KeySelector>
+  - windowState_ : ValueState
+  - windowTimerService_
+}
+class WindowJoin {
+  + advance()
+  + onEventTime(timer)
+  - leftWindowState_ : ListState
+  - rightWindowState_ : ListState
+  - timerService_
+}
+class StreamJoin {
+  + advance()
+  - leftKeySelector_ : unique_ptr<KeySelector>
+  - rightKeySelector_ : unique_ptr<KeySelector>
+  - leftRecordStateView_ : JoinRecordStateViewPtr
+  - rightRecordStateView_ : JoinRecordStateViewPtr
+}
+class StatefulCalcOperator {
+  + addInput(input)
+  + advance()
+  + finish()
+}
+
+KeyedProcessFunction <|.. AppendOnlyTopNRanker
+KeyedProcessFunction <|.. RowTimeDeduplicateRanker
+KeyedProcessFunction <|.. GroupAggregator
+StatefulOperator <|-- StreamKeyedOperator
+StreamKeyedOperator o-- "1" KeyedProcessFunction : processor_
+StatefulOperator <|-- GroupWindowAggregator
+StatefulOperator <|-- WindowAggregator
+StatefulOperator <|-- WindowJoin
+StatefulOperator <|-- StreamJoin
+StatefulOperator <|-- StatefulCalcOperator
+Triggerable <|.. GroupWindowAggregator
+Triggerable <|.. WindowAggregator
+Triggerable <|.. WindowJoin
+@enduml

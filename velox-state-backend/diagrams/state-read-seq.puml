@@ -1,0 +1,74 @@
+@startuml
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam maxMessageSize 420
+
+participant "调用方（算子）" as Op
+participant "KeyedStateBackend" as KSB
+participant "HeapKeyedStateBackend" as HKSB
+participant "StateRegistry" as Registry
+participant "StateKeySpace" as KeySpace
+participant "TypedValueState<N, V>" as Typed
+participant "HeapValueStateStorage" as Storage
+participant "StateTable<S>" as Table
+participant "StateMap<S>" as Map
+participant "NamespaceSerializer" as NsSer
+participant "TypeSerializer<D>" as Ser
+
+== 创建：每个状态名一次 ==
+Op -> KSB : getOrCreateValueState<N, V>(descriptor)
+KSB -> HKSB : getOrCreateValueStateStorage(descriptor, serializer, nsSerializer)
+HKSB -> Registry : getOrCreate(StateMeta::value(descriptor, ...), factory)
+
+alt 名字已注册
+  Registry -> Registry : checkCompatible(registered, meta)
+  Registry -> Registry : dynamic_pointer_cast<ValueStateStorage>(storage)
+else 名字未注册
+  Registry -> HKSB : factory(meta)
+  HKSB --> Registry : new HeapValueStateStorage(meta, table, ...)
+  Registry -> Registry : states_.emplace(name, storage)
+end
+
+Registry --> HKSB : shared_ptr<ValueStateStorage>
+HKSB --> KSB : storage
+KSB -> Typed : new TypedValueState(storage, serializer, name)
+Typed -> Typed : checkStorageFamily / Namespace / ValueType
+KSB --> Op : shared_ptr<TypedValueState<N, V>>
+
+== 每批：先解析键 ==
+Op -> KeySpace : probe(numInput, keyColumns, out)
+KeySpace --> Op : distinctKeys（StateKeyHandle，带 hash 与 keyGroup）
+
+== 读取 ==
+Op -> Typed : value(key, ns)
+Typed -> Storage : value(key, ns)
+Storage -> NsSer : check(ns)
+Storage -> Table : get(key, ns)
+Table -> Map : buckets[keyGroup - startKeyGroup].get(key, ns)
+Map -> Map : hash = hashMix(key.hash(), ns.hash())，再逐条比较 key 与 ns
+Map --> Storage : 句柄或 nullptr
+Storage --> Typed : shared_ptr<const void>
+
+alt 句柄为空
+  Typed --> Op : nullopt
+else 句柄非空
+  Typed -> Typed : restoreType<V>(handle)
+  Typed --> Op : optional<V>
+end
+
+== 更新 ==
+Op -> Typed : update(key, ns, value)
+Typed -> Typed : eraseType(value)
+Typed -> Storage : update(key, ns, handle)
+Storage -> NsSer : check(ns)
+Storage -> Storage : nsCache_.shared(ns)
+Storage -> Table : put(key, nsPtr, handle)
+Table -> Map : put(key, nsPtr, state)
+
+== 快照：序列化只发生在这里 ==
+HKSB -> Storage : snapshotKeyGroup(keyGroup, writer)
+Storage -> NsSer : serialize(*entry->namespace_)
+Storage -> Ser : keySerializer_->serialize(entry->key_)
+Storage -> Ser : valueSerializer_->serializeTypeErased(entry->state_)
+Storage -> Storage : writeEntryFrames(writer, ns, key, payload)
+@enduml

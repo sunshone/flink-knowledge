@@ -1,0 +1,42 @@
+@startuml
+skinparam shadowing false
+skinparam conditionStyle diamond
+
+|HeapValueStateStorage|
+start
+:取出 key group 对应的 StateMap 快照;
+:写入 int32 条目数占位;
+while (还有条目?) is (有)
+  if (entry->state_ 为 nullptr?) then (是)
+    :跳过该条目，不写出;
+  else (否)
+    |NamespaceSerializer|
+    :nsSerializer_->serialize(*entry->namespace_);
+    if (命名空间是 VoidNamespace?) then (是)
+      :VoidNamespaceSerializer 返回空串;
+    else (否，TypedNamespaceSerializer<N>)
+      :check(ns)，dynamic_cast 到 N*，serializer_->serialize(*typed);
+    endif
+    |StateKeySerializer / StateKeyOps|
+    :keySerializer_->serialize(entry->key_);
+    :检查 key.ops() == targetOps_，调用 ops->serialize(handle);
+    |KeyColumnCodec|
+    :encodeContainerRow(row, rows_);
+    while (还有键列?) is (有)
+      :RowContainer::extractColumn 把第 i 列取到一行向量;
+      :encodeFromColumns(i, one, 0);
+      if (该行该列为 null?) then (是)
+        :分量 = 1 字节 0x00;
+      else (否)
+        :分量 = 1 字节 0x01 + 列序列化器的 payload;
+      endif
+      :writer.writeBytes(分量)，带 uint32 长度前缀;
+    endwhile (没有)
+    |HeapValueStateStorage|
+    :valueSerializer_->serializeTypeErased(entry->state_);
+    :writeEntryFrames(writer, ns, key, payload);
+  endif
+endwhile (没有)
+:patchInt32(占位位置, 实际条目数);
+stop
+@enduml

@@ -1,0 +1,43 @@
+@startuml
+!pragma layout smetana
+left to right direction
+
+package "Flink" as FL {
+  [Flink 任务\nStreamTask 与算子] as TASK
+  database "Flink 状态\nOperatorStateStore 的 ListState<String>" as FSTATE
+}
+
+package "gluten-flink 运行时" as GF {
+  [GlutenStreamingFileWriterOperator\nGlutenOneInputOperator\nGlutenTwoInputOperator] as GOP
+  [GlutenSourceFunction] as GSRC
+}
+
+package "velox4j" as V4J {
+  [Java 层\nSerialTask / JniApi / JniWrapper.java] as VJ
+  [C++ 层\nJniWrapper.cc / StatefulSerialTask] as VC
+}
+
+package "velox stateful" as VX {
+  [StatefulTask] as ST
+  [有状态算子\nStatefulOperator 链] as SO
+  [状态存储层\nStateBackend / KeyedStateBackend] as SB
+  [检查点读写\nCheckpointSink / CheckpointSource] as CP
+  [定时器\nInternalTimerService / NativeCallbackBridge] as TM
+}
+
+TASK --> GOP : 检查点与恢复回调
+TASK --> GSRC : 检查点与恢复回调
+GOP --> FSTATE : ListState<String>（仅文件写算子）
+GSRC --> FSTATE : ListState<String>
+GOP --> VJ : SerialTask 的检查点方法
+GSRC --> VJ : SerialTask 的检查点方法
+VJ --> VC : JNI native 方法
+VC --> ST : 检查点与恢复方法
+ST --> SO : 状态初始化、快照、恢复
+SO --> SB : snapshotBytes() / restore()
+SB --> CP : onSnapshot / onRestore
+SB --> TM : createTimerService()
+TM --> VC : onProcessingTime() 回调
+VC --> VJ : CallVoidMethod(onProcessingTime)
+VJ --> GOP : onProcessingTime(long)
+@enduml

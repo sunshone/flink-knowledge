@@ -1,0 +1,31 @@
+@startuml
+skinparam shadowing false
+participant "StatefulTask" as Task
+participant "上游算子\nStatefulOperator" as Up
+participant "StreamPartition" as Part
+participant "StreamKeyedOperator" as Keyed
+participant "KeySelector" as Sel
+participant "KeyedProcessFunction\n以 AppendOnlyTopNRanker 为例" as KPF
+
+Task -> Up : next() 内调 advanceWithFuture()
+Up -> Up : advance() 取出一批输出并 pushOutput()
+
+== 路径 A：StreamPartition 按分区函数切分 ==
+Up -> Part : addInput(record)
+Part -> Part : 暂存 record->record() 与 rowKind()
+Up -> Part : advance()
+Part -> Part : partitionFunction_->partition(input)
+Part -> Task : pushToTask() 内调 addOutput(record)
+
+== 路径 B：StreamKeyedOperator 按键分组 ==
+Up -> Keyed : addInput(record)
+Keyed -> Keyed : input_ = record->record()
+Up -> Keyed : advance()
+Keyed -> Sel : partition(input_)
+Sel --> Keyed : map<key, RowVectorPtr>
+loop 每个 (key, data)
+  Keyed -> KPF : processElements(key, data)
+  KPF --> Keyed : 返回 RowVectorPtr
+  Keyed -> Task : pushOutput() 内调 addOutput(record)
+end
+@enduml

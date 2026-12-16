@@ -1,0 +1,42 @@
+@startuml
+skinparam shadowing false
+participant "算子\nTriggerable 实现者" as Op
+participant "InternalTimerService" as ITS
+participant "ProcessingTimeTimerService" as PTS
+participant "EventTimeTimerService" as ETS
+participant "ProcessingTimeScheduler\nSystemProcessingTimeScheduler" as Sched
+
+== 注册处理时间定时器 ==
+Op -> ITS : registerProcessingTimeTimer(key, ns, time)
+ITS -> PTS : registerTimer(key, ns, time)
+PTS -> PTS : timersQueue_.add(Timer(time, key, ns))
+opt time 早于原堆顶 timestamp
+  PTS -> Sched : cancel(nextTimer_)
+  PTS -> Sched : registerTimer(scheduleAt, task)
+end
+
+== 注册事件时间定时器 ==
+Op -> ITS : registerEventTimeTimer(key, ns, time)
+ITS -> ETS : registerTimer(key, ns, time)
+ETS -> ETS : timersQueue_.add(Timer(time, key, ns))
+
+== 处理时间定时器触发：墙钟到达 ==
+Sched -> PTS : ProcessingTimerTask 调 onProcessingTime(time)
+loop 堆顶 timestamp <= time
+  PTS -> PTS : timersQueue_.poll()
+  PTS -> Op : onProcessingTime(timer)
+end
+PTS -> Op : onProcessingTime(time)
+PTS -> Sched : unregister(taskName)
+opt 还有更晚的堆顶
+  PTS -> Sched : registerTimer(nextHeadTimestamp, task)
+end
+
+== 事件时间定时器触发：水位线推进 ==
+Op -> ITS : advanceWatermark(time)
+ITS -> ETS : advanceWatermark(time)
+loop 堆顶 timestamp <= time
+  ETS -> ETS : timersQueue_.poll()
+  ETS -> Op : onEventTime(timer)
+end
+@enduml

@@ -1,0 +1,89 @@
+@startuml
+!pragma layout smetana
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageInfo none
+skinparam linetype ortho
+hide empty members
+
+abstract class StatefulOperator {
+  + addInput(input : StreamElementPtr)
+  + advance()
+  + processWatermark(ts, index)
+  # pushOutput(output)
+  - targets_ : vector<StatefulOperatorPtr>
+  - keyedBackend_ : unique_ptr<KeyedStateBackend>
+}
+class StreamKeyedOperator {
+  + addInput(input)
+  + advance()
+  - keySelector_ : unique_ptr<KeySelector>
+  - processor_ : KeyedProcessFunction*
+}
+class StreamPartition {
+  + addInput(input)
+  + advance()
+  - partitionFunction_ : unique_ptr<PartitionFunction>
+  - numPartitions_ : int
+}
+class WindowAggregator {
+  + onEventTime(timer)
+  + onProcessingTime(timer)
+}
+class StatefulTask {
+  + next(future, retCode)
+  + notifyWatermark(watermark, index)
+  + initializeState(params, checkpointRecords)
+  + addOutput(element)
+  - operatorChain_ : unique_ptr<StatefulOperator>
+}
+class KeySelector {
+  + partition(input) : map<int64_t, RowVectorPtr>
+  + probe(input)
+  - partitionFunction_ : unique_ptr<PartitionFunction>
+  - keySpace_ : StateKeySpace*
+}
+interface KeyedProcessFunction {
+  + open(keyedStateBackend)
+  + processElements(key, input) : RowVectorPtr
+}
+interface "Triggerable<K, N>" as Triggerable {
+  + onEventTime(timer)
+  + onProcessingTime(timer)
+  + onProcessingTime(timestamp)
+  + getMutex()
+}
+interface "core::PartitionFunction" as PartitionFunction {
+  + partition(input, partitions)
+}
+class KeyGroupPartitionFunction {
+  + partition(input, partitions)
+  - hashers_ : vector<VectorHasher>
+  - maxParallelism_ : uint32_t
+}
+class "exec::Operator" as ExecOperator {
+  + initialize()
+  + addInput(RowVectorPtr)
+  + getOutput() : RowVectorPtr
+  + isBlocked(future)
+}
+abstract class KeyedStateBackend {
+  + getOrCreateValueState(desc)
+  + createTimerService(triggerable)
+  + snapshotBytes()
+}
+
+StatefulOperator <|-- StreamKeyedOperator
+StatefulOperator <|-- StreamPartition
+StatefulOperator <|-- WindowAggregator
+StatefulOperator *-- "1" ExecOperator : operator_
+StatefulOperator *-- "0..*" StatefulOperator : targets_
+StatefulOperator *-- "0..1" KeyedStateBackend : keyedBackend_
+StatefulTask *-- "1" StatefulOperator : operatorChain_
+StreamKeyedOperator *-- "1" KeySelector : keySelector_
+StreamKeyedOperator o-- "1" KeyedProcessFunction : processor_
+StreamPartition *-- "1" PartitionFunction : partitionFunction_
+KeySelector *-- "0..1" PartitionFunction : partitionFunction_
+PartitionFunction <|-- KeyGroupPartitionFunction
+Triggerable <|.. WindowAggregator
+@enduml
