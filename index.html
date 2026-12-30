@@ -66,6 +66,12 @@
     font-size: 14px;
   }
   .card .enter:hover { text-decoration: underline; }
+  .section-title { margin: 36px 0 4px; font-size: 20px; line-height: 1.4; }
+  .section-title:first-of-type { margin-top: 8px; }
+  .section-desc { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+  .card.training { grid-column: 1 / -1; border-left: 4px solid var(--accent); }
+  .card.training .chapters { columns: 2; column-gap: 24px; }
+  @media (max-width: 520px) { .card.training .chapters { columns: 1; } }
   footer { margin-top: 36px; color: var(--muted); font-size: 13px; }
 </style>
 </head>
@@ -73,9 +79,28 @@
 <div class="wrap">
   <header>
     <h1>flink 知识库</h1>
-    <p>Flink / GFV（Gluten + Flink + Velox）源码分析笔记，各子项目为自包含静态网页。</p>
+    <p>Flink / GFV（Gluten + Flink + Velox）知识库，分“培训”与“分析资料”两部分，各子项目为自包含静态网页。</p>
   </header>
 
+  <h2 class="section-title" id="training">培训</h2>
+  <p class="section-desc">面向新人的入口：先看清一条 SQL 的全局，再按章读卡片、动手做实验。</p>
+  <div class="grid">
+    <section class="card training">
+      <h2>velox 内核知识库 · 培训</h2>
+      <p class="desc">零 velox 基础的新人教学层：三条学习路径（零基础通识 / 表达式开发 / 内存与溢写排障）、一条 SQL 的旅程、十章一页版卡片、术语表与两个实验。</p>
+      <ul class="chapters">
+        <li><a href="velox-kernel/learn/index.html">培训入口（三条学习路径）</a></li>
+        <li><a href="velox-kernel/learn/00-sql-journey.html">一条 SQL 的旅程（15 分钟）</a></li>
+        <li><a href="velox-kernel/learn/glossary.html">术语表</a></li>
+        <li><a href="velox-kernel/learn/lab-01-flinksql-function.html">实验 1：注册一个 flinksql 函数</a></li>
+        <li><a href="velox-kernel/learn/lab-02-memory-spill.html">实验 2：内存与溢写排查</a></li>
+      </ul>
+      <a class="enter" href="velox-kernel/learn/index.html">进入培训 →</a>
+    </section>
+  </div>
+
+  <h2 class="section-title" id="materials">分析资料</h2>
+  <p class="section-desc">按主题整理的源码分析笔记，供查阅与对照。</p>
   <div class="grid">
     <section class="card">
       <h2>Flink Rank 算子：原理与实现流程分析</h2>
@@ -146,8 +171,8 @@
     </section>
 
     <section class="card">
-      <h2>velox 内核知识库总结</h2>
-      <p class="desc">GFV 列式引擎 velox 内核 10 章逐模块详解：公共基础、类型系统、向量编码、Plan、表达式、函数注册、执行引擎、内存溢写、连接器与 GFV 边界。</p>
+      <h2>velox 内核知识库（参考手册）</h2>
+      <p class="desc">GFV 列式引擎 velox 内核 10 章逐模块详解：公共基础、类型系统、向量编码、Plan、表达式、函数注册、执行引擎、内存溢写、连接器与 GFV 边界。新人培训见上方“培训”。</p>
       <ul class="chapters">
         <li><a href="velox-kernel/01-common-base.html">第 1 章 公共基础层</a></li>
         <li><a href="velox-kernel/02-type-system.html">第 2 章 类型系统</a></li>
