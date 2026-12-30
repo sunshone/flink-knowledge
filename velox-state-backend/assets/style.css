@@ -63,8 +63,6 @@ figure.diagram { margin: 18px 0; }
 figure.diagram .frame { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
 figure.diagram svg.diagram-svg { display: block; width: 100%; height: auto; }
 figure.diagram svg[data-diagram-type] { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
-figure.diagram.wide { width: 100vw; margin-left: calc(50% - 50vw); }
-figure.diagram.wide .frame { border-left: 0; border-right: 0; }
 body { overflow-x: hidden; }
 main.wrap h2 { margin-top: 40px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
 main.wrap h3 { margin: 22px 0 6px; }
