@@ -28,9 +28,6 @@ def page(active, title, body):
   <nav>
 %s
   </nav>
-  <nav class="alt">
-    <a class="nav-home" href="../index.html">← 知识库首页</a>
-  </nav>
 </header>
 <main class="wrap">
 %s

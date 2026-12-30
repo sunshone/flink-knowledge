@@ -2,14 +2,6 @@
 
 velox 列式引擎内核知识库（十章）的网页版总结：每一章一页，外加一个总览页。页面面向读者，先用图和表讲解原理，再给出文字详解。页面是静态的，直接用浏览器打开 `index.html` 即可，不需要联网，也不需要启动服务。
 
-## 导航
-
-本项目分参考手册与培训两层，入口各有一个，导航栏分组列出、互不混杂：
-
-- 参考手册入口：`index.html`（总览 + 十章）。
-- 培训入口：`learn/index.html`（三条学习路径 + 一条 SQL 的旅程 + 十章卡片 + 术语表 + 两个实验）。
-- 站点首页：`../index.html`，分“培训”与“分析资料”两部分；各项目页面均可在导航栏返回知识库首页。
-
 ## 内容来源
 
 - 章节文档：`/root/gfv/skills/velox-kernel-knowledge-base/references/ch01` 到 `ch10`。
@@ -24,7 +16,7 @@ velox 列式引擎内核知识库（十章）的网页版总结：每一章一�
 |---|---|
 | `index.html` | 总览：十章总表、查询路径时序图、跨章关键结论、按场景阅读、待核实清单 |
 | `01-*.html` 到 `10-*.html` | 十章的总结页 |
-| `learn/` | 培训层（独立导航）：入口 `learn/index.html`、一条 SQL 的旅程、十章一页版卡片（`card-01`–`card-10`）、术语表、两个实验手册；手写页面，不被 `tools/build.py` 覆盖 |
+| `learn/` | 培训层：入口 `learn/index.html`、一条 SQL 的旅程、十章一页版卡片（`card-01`–`card-10`）、术语表、两个实验手册；手写页面，不被 `tools/build.py` 覆盖 |
 | `assets/` | 页面样式与脚本 |
 | `diagrams/*.svg` | 生成的图，可单独打开 |
 | `class-diagrams/` | 十章的交互式类图页和入口页 `velox-kernel-class-diagrams.html`；各章页面链接到这里，类图页中指向章节文档的链接指向 GitHub 上的 skills 仓库 |
