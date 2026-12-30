@@ -1,93 +1,114 @@
 @startuml
 !pragma layout smetana
-class BaseVector {
-  -encoding_
-  -BufferPtr nulls_
-  -length_
-  +isNullAt(idx)
-  +wrappedVector()
-  +loadedVector()
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch03.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
+abstract class "BaseVector" as BaseVector {
+  # encoding_ : VectorEncoding::Simple
 }
-class "SimpleVector<T>" as SimpleVector {
-  -isSorted_
-  +valueAt(idx)
-  +compare()
-  +hashValueAt()
-  +resize()
+abstract class "SimpleVector<T>" as SimpleVector_T {
+  + compare() / hashValueAt()
 }
-class "FlatVector<T>" as FlatVector {
-  -BufferPtr values_
-  -rawValues_
-  -stringBuffers_
-  +set(idx, value)
-  +setNoCopy(idx, StringView)
-  +acquireSharedStringBuffers(source)
+class "FlatVector<T>" as FlatVector_T {
+  + copyRanges(src, ranges)
 }
-class "ConstantVector<T>" as ConstantVector {
-  -T value_
-  -bool isNull_
-  -VectorPtr valueVector_
-  -index_
-  +isNullAt()
-  +wrapInfo()
+class "ConstantVector<T>" as ConstantVector_T {
+  - setNull() → VELOX_FAIL
 }
-class "DictionaryVector<T>" as DictionaryVector {
-  -BufferPtr indices_
-  -rawIndices_
-  -VectorPtr dictionaryValues_
-  +valueAt(idx)
-  +wrappedVector()
+class "DictionaryVector<T>" as DictionaryVector_T {
+  + wrappedVector() 穿透到底层
 }
-class LazyVector {
-  -unique_ptr<VectorLoader> loader_
-  -allLoaded_
-  -VectorPtr vector_
-  +loadedVector()
-  +load()
-  +ensureLoadedRows(vector, rows)
+class "SequenceVector<T>" as SequenceVector_T {
+  + valueAtFast(idx)
 }
-interface VectorLoader {
-  +load(rows, hook, resultSize, result)
+class "BiasVector<T>" as BiasVector_T {
+  + valueAt(idx) = bias_ + values[idx]
 }
-class DecodedVector {
-  -isIdentityMapping_
-  -isConstantMapping_
-  +decode(vector, rows, loadLazy)
-  +data<T>()
-  +index(idx)
-  +valueAt<T>(idx)
+class "LazyVector" as LazyVector {
+  + loadedVector() 首次访问触发加载
 }
-class SelectivityVector {
-  -bits_
-  -size_
-  -allSelected_
-  +setValid()
-  +countSelected()
-  +applyToSelected(func)
+interface "VectorLoader" as VectorLoader {
+  + loadInternal(...) = 0
 }
-class Buffer {
-  -pool_
-  -size_
-  -capacity_
-  -referenceCount_
-  +isMutable()
-  +isView()
+class "RowVector" as RowVector {
+  # childrenSize_ : size_t
 }
-BaseVector -[hidden]-> DecodedVector
-BaseVector <|-- SimpleVector : 标量向量抽象
-BaseVector <|-- LazyVector : LAZY 编码
-SimpleVector <|-- FlatVector : FLAT 编码
-SimpleVector <|-- ConstantVector : CONSTANT 编码
-SimpleVector <|-- DictionaryVector : DICTIONARY 编码
-LazyVector *-- VectorLoader : loader_ 独占
+class "ArrayVectorBase" as ArrayVectorBase {
+  # rawOffsets_ / rawSizes_
+}
+class "ArrayVector" as ArrayVector {
+  + containsNullAt(i)
+}
+class "MapVector" as MapVector {
+  + mapKeys() + mapValues()
+}
+class "DecodedVector" as DecodedVector {
+  + wrap(data, pool, size)
+}
+class "SelectivityVector" as SelectivityVector {
+  + setValid(idx, valid)
+}
+class "LocalDecodedVector" as LocalDecodedVector {
+  ~析构时归还 ExecCtx 池
+}
+abstract class "Buffer" as Buffer {
+  + slice<T>() «static»
+}
+class "AlignedBuffer" as AlignedBuffer {
+  kAlignment = 64 kEndGuard 越界哨兵
+}
+class "BufferView<Releaser>" as BufferView_Releaser {
+  + isView() = true
+}
+interface "MemoryPool" as MemoryPool {
+  + free(ptr, size)
+}
+class "VectorPool" as VectorPool {
+  # pool_ : MemoryPool*
+}
+class "TypePool" as TypePool {
+  # size : int32_t
+}
+class "StringViewBufferHolder" as StringViewBufferHolder {
+  + moveBuffers()
+}
+interface "arrow::Bridge" as arrow_Bridge {
+  + importFromArrow(schema) : TypePtr
+}
+class "ArrowSchema" as ArrowSchema <<struct>> {
+  children / dictionary / release()
+}
+class "ArrowArray" as ArrowArray <<struct>> {
+  length / null_count / offset
+}
+class "零拷贝与拷贝（vector/arrow/Bridge.cpp）" as vector_arrow_Bridge_cpp <<note>> {
+  定宽 flat 导出直接复用 values() → 零拷贝
+  short decimal / timestamp 导出需转换拷贝
+}
+BaseVector <|-- SimpleVector_T
+SimpleVector_T <|-- FlatVector_T
+SimpleVector_T <|-- ConstantVector_T
+SimpleVector_T <|-- DictionaryVector_T
+SimpleVector_T <|-- SequenceVector_T
+SimpleVector_T <|-- BiasVector_T
+LazyVector *-- VectorLoader : loader_ 1
+BaseVector <|-- LazyVector
+BaseVector <|-- RowVector
+BaseVector <|-- ArrayVectorBase
+ArrayVectorBase <|-- ArrayVector
+ArrayVectorBase <|-- MapVector
+DecodedVector --> BaseVector : base_/indices_/nulls_ 指向被解码向量
+DecodedVector --> SelectivityVector
+LocalDecodedVector ..> DecodedVector : 借用 / 归还
+Buffer <|-- AlignedBuffer
+Buffer <|-- BufferView_Releaser
+AlignedBuffer ..> MemoryPool
+VectorPool *-- TypePool : vectors_ 11
+StringViewBufferHolder --> Buffer
+VectorPool ..> FlatVector_T : get(): 复用或新建 flat 向量
 BaseVector --> Buffer : nulls_
-FlatVector --> Buffer : values_ 与 stringBuffers_
-ConstantVector o-- BaseVector : valueVector_ 与 index_
-DictionaryVector o-- BaseVector : dictionaryValues_
-DecodedVector --> BaseVector : 解码结果的来源
-DecodedVector ..> SelectivityVector : decode 的行集参数
-note right of Buffer
-  抽象基类：AlignedBuffer 自有内存
-  BufferView<R> 是外部内存的只读视图
-end note
+FlatVector_T --> Buffer : values_
+arrow_Bridge ..> ArrowSchema
+arrow_Bridge ..> ArrowArray : 读写数据
 @enduml

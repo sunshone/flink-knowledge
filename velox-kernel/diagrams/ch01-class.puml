@@ -1,79 +1,127 @@
 @startuml
 !pragma layout smetana
-
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch01.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
 class "VeloxException" as VeloxException {
-  -state_ : shared_ptr<const State>
-  +what()
-  +message()
-  +errorSource()
-  +errorCode()
-  +isUserError()
-}
-class "VeloxException::State" as State {
-  +make(...)
-  +finalize()
-  +exceptionType
-  +errorSource
-  +errorCode
-  +isRetriable
+  + isUserError()
 }
 class "VeloxUserError" as VeloxUserError {
-  +VeloxUserError(检查宏用参数)
-  +VeloxUserError(包装 std::exception_ptr)
+  exceptionType = Type::kUser (:302)
 }
 class "VeloxRuntimeError" as VeloxRuntimeError {
-  +VeloxRuntimeError(检查宏用参数)
-  +VeloxRuntimeError(包装 std::exception_ptr)
+  exceptionType = Type::kSystem (:342)
 }
-class "ExceptionContext" as ExceptionContext {
-  +messageFunc : string (*)(Type, void*)
-  +arg
-  +isEssential
-  +parent
-  +message()
+class "VeloxException::State" as VeloxException_State <<struct>> {
+  - context / additionalContext
+}
+class "ExceptionContext" as ExceptionContext <<struct>> {
+  - parent : ExceptionContext*
+}
+class "error_source 常量" as error_source <<note>> {
+  USER 坏输入 / 不支持的用法
+  RUNTIME 内部状态异常
+}
+class "error_code 常量" as error_code <<note>> {
+  用户：GENERIC_USER_ERROR INVALID_ARGUMENT …
+  运行时：INVALID_STATE UNREACHABLE_CODE NOT_…
+}
+class "检查宏家族" as N7 <<note>> {
+  VELOX_CHECK / VELOX_CHECK_OK / VELOX_FA…
+  VELOX_USER_CHECK / VELOX_USER_FAIL → Ve…
 }
 class "Status" as Status {
-  -state_
-  +ok()
-  +isUserError()
-  +code()
-  +message()
-  +toString()
+  - state_ : State*
 }
-class "Expected<T>" as Expected
+class "Status::State" as Status_State <<struct>> {
+  - msg : string
+}
+enum "StatusCode" as StatusCode {
+  kOK = 0
+}
+class "Expected<T>" as Expected_T {
+  VELOX_RETURN_UNEXPECTED_IF / NOT_OK
+}
+class "folly::Promise<T>" as folly_Promise_T {
+  + isFulfilled()
+}
+class "VeloxPromise<T>" as VeloxPromise_T {
+  - context_ : string
+}
+class "ContinueFuture" as ContinueFuture {
+  ContinueFuture = folly::SemiFuture<Unit…
+}
+class "AsyncSource<Item>" as AsyncSource_Item {
+  (AsyncSource.h:41)
+}
+class "exec::BlockingState" as exec_BlockingState {
+  - driver_ : shared_ptr<Driver>
+}
 class "ConfigBase" as ConfigBase {
-  -configs_ : unordered_map<string,string>
-  +ConfigBase(map, mutable)
-  +get<T>(entry)
-  +get<T>(key, default)
-  +set(entry, val)
-  +rawConfigs()
+  (Config.h:50-159)
 }
-class "Entry<T>" as Entry {
-  +key
-  +defaultVal
-  +toStr
-  +toT
+class "ConfigBase::Entry<T>" as ConfigBase_Entry_T <<struct>> {
+  + key : const string
+}
+class "core::QueryConfig" as core_QueryConfig {
+  + sessionTimezone() spillEnabled() …
 }
 abstract class "FileSystem" as FileSystem {
-  -config_ : shared_ptr<const ConfigBase>
-  +{abstract} openFileForRead()
-  +{abstract} openFileForWrite()
-  +{abstract} remove()
-  +{abstract} rename()
-  +close()
+  + close() ()
 }
-
-VeloxException <|-- VeloxUserError : 强制来源 USER、类型 kUser
-VeloxException <|-- VeloxRuntimeError : 强制来源 RUNTIME、类型 kSystem
-VeloxException *-- State : state_ 持有全部状态
-VeloxException ..> ExceptionContext : 构造时取线程局部上下文
-ExceptionContext --> ExceptionContext : parent 指向上级上下文
-Expected ..> Status : 即 folly::Expected<T, Status>
-ConfigBase ..> Entry : 作为 get<T>(entry)/set(entry, val) 的参数
-FileSystem o-- ConfigBase : config_ 持有
-
-note right of VeloxException : 直接继承 std::exception
-note right of VeloxUserError : 包装构造错误码固定 INVALID_ARGUMENT
-note right of VeloxRuntimeError : final；包装构造不设错误码（空串）
+class "LocalFileSystem" as LocalFileSystem {
+  (FileSystems.cpp:81)
+}
+class "FileOptions" as FileOptions <<struct>> {
+  + bufferIo(true)
+}
+abstract class "ReadFile" as ReadFile {
+  + preadv(...) + preadv(regions, iobufs)
+}
+abstract class "WriteFile" as WriteFile {
+  (File.h:164-219)
+}
+class "LocalReadFile" as LocalReadFile {
+  - fd_ : int32_t - executor_ : Executor*…
+}
+class "LocalWriteFile" as LocalWriteFile {
+  - fd_ / path_ / size_ / attributes_ / c…
+}
+class "InMemoryReadFile" as InMemoryReadFile {
+  + pread / preadv / size
+}
+class "InMemoryWriteFile" as InMemoryWriteFile {
+  - file_ : string*
+}
+class "FileInputStream" as FileInputStream {
+  + maybeIssueReadahead (:84)
+}
+VeloxException <|-- VeloxUserError
+VeloxException <|-- VeloxRuntimeError
+VeloxException *-- VeloxException_State : state_ 1
+VeloxException ..> ExceptionContext : 构造时取线程局部 context
+VeloxException_State --> error_source
+VeloxException_State --> error_code : errorCode 取值
+N7 ..> VeloxUserError : 用户检查宏
+N7 ..> VeloxRuntimeError
+Status *-- Status_State : state_ 0..1
+Status_State ..> StatusCode
+Expected_T ..> Status : 错误类型
+folly_Promise_T <|-- VeloxPromise_T
+VeloxPromise_T ..> ContinueFuture
+AsyncSource_Item *-- ContinueFuture : promise_ 0..1
+exec_BlockingState *-- ContinueFuture : future_ 1
+ConfigBase --> ConfigBase_Entry_T
+core_QueryConfig *-- ConfigBase : config_ 1
+FileSystem <|-- LocalFileSystem
+FileSystem ..> ConfigBase
+ReadFile <|-- LocalReadFile
+ReadFile <|-- InMemoryReadFile
+WriteFile <|-- LocalWriteFile
+WriteFile <|-- InMemoryWriteFile
+FileInputStream ..> ReadFile
+FileSystem ..> ReadFile
+FileSystem ..> WriteFile
+LocalReadFile ..> ContinueFuture : preadvAsync 返回 SemiFuture
 @enduml

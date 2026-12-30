@@ -1,99 +1,159 @@
 @startuml
 !pragma layout smetana
-
-interface ISerializable {
-  +{abstract} serialize() : folly::dynamic
-  +{static} serialize(value)
-  +{static} deserialize(obj, context)
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch04.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
+interface "ISerializable" as ISerializable {
+  + static serialize<T>(obj)
 }
-
-abstract class PlanNode {
-  - id_ : const PlanNodeId
-  +{abstract} name()
-  +{abstract} outputType()
-  +{abstract} sources()
-  + accept(visitor, context)
-  + serialize() : folly::dynamic
+abstract class "PlanNode" as PlanNode {
+  + sources() = 0
 }
-
-class FilterNode {
+interface "PlanNodeVisitor" as PlanNodeVisitor {
+  # visitSources(node, ctx)
+}
+class "ValuesNode" as ValuesNode {
+  + Builder
+}
+class "FilterNode" as FilterNode {
   - filter_ : TypedExprPtr
-  + serialize() : folly::dynamic
 }
-
-class StatefulPlanNode {
-  - node_ : PlanNode
-  - targets_
-  + outputType()
+class "TableScanNode" as TableScanNode {
+  + tableHandle()
+}
+class "AggregationNode" as AggregationNode {
+  + step()
+}
+class "AbstractProjectNode" as AbstractProjectNode {
+  + projections()
+}
+class "ProjectNode" as ProjectNode {
+  + create(obj, context)
+}
+class "AbstractJoinNode" as AbstractJoinNode {
+  + filter()
+}
+class "HashJoinNode" as HashJoinNode {
+  + isNullAware()
+}
+class "ExchangeNode" as ExchangeNode {
+  + requiresSplits() = true
+}
+class "TableWriteNode" as TableWriteNode {
+  - insertTableHandle_
+}
+class "StatefulPlanNode" as StatefulPlanNode {
+  : core::PlanNode
+}
+class "TableScanNodeWithWatermark" as TableScanNodeWithWatermark {
+  : core::TableScanNode
+}
+class "experimental/stateful 中其余直接继承 PlanNode 的节点（15 个）" as experimental_stateful_PlanNode_15 <<note>> {
+  WatermarkAssignerNode experimental/stat…
+  StreamRecordTimestampInserterNode 同文件:1…
+}
+class "PlanFragment" as PlanFragment <<struct>> {
+  + numSplitGroups = 0
+}
+abstract class "ITypedExpr" as ITypedExpr {
+  # type_ : TypePtr
+}
+class "InputTypedExpr" as InputTypedExpr {
+  + 仅持类型，无输入
+}
+class "ConstantTypedExpr" as ConstantTypedExpr {
+  + isNull()
+}
+class "CallTypedExpr" as CallTypedExpr {
   + name()
-  + requiresSplits()
 }
-
-interface PlanNodeVisitor {
-  +{abstract} visit(const XNode&, ctx)
-  + visit(const PlanNode&, ctx)
-  + visitSources(node, ctx)
+class "FieldAccessTypedExpr" as FieldAccessTypedExpr {
+  - name_ : string
 }
-
-class PlanFragment {
-  - planNode : PlanNode
-  - executionStrategy : ExecutionStrategy
-  - numSplitGroups
-  - groupedExecutionLeafNodeIds
-  + isGroupedExecution()
-  + canSpill()
+class "DereferenceTypedExpr" as DereferenceTypedExpr {
+  + index()
 }
-
-abstract class ITypedExpr {
-  - type_
-  - inputs_
-  + type()
-  + inputs()
-  +{abstract} accept(visitor, ctx)
-  +{abstract} rewriteInputNames(mapping)
+class "ConcatTypedExpr" as ConcatTypedExpr {
+  lambda 多参数打包
 }
-
-class QueryCtx {
-  +{static} create(executor, QueryConfig&&, connectorConfigs, cache, pool, spillExecutor, queryId)
-  + pool()
-  + queryConfig()
-  + connectorSessionProperties(connectorId)
-  + updateSpilledBytesAndCheckLimit()
-  - underArbitration_
+class "LambdaTypedExpr" as LambdaTypedExpr {
+  - body_ : TypedExprPtr
 }
-
-class QueryConfig {
-  + QueryConfig(map)
-  - validateConfig()
-  + get(key, default)
-  + joinSpillEnabled()
-  + maxSpillBytes()
-  + testingOverrideConfigUnsafe()
+class "CastTypedExpr" as CastTypedExpr {
+  + 要求恰好 1 个输入
 }
-
-class ExecCtx {
-  + ExecCtx(pool, queryCtx)
-  - pool_ : const
-  - queryCtx_ : const
-  - optimizationParams_ : const
+class "ExecCtx" as ExecCtx <<struct>> {
+  + pool() / queryCtx()
 }
-
-ISerializable <|.. PlanNode : 继承
-ISerializable <|.. ITypedExpr : 继承
-PlanNode <|-- FilterNode : 继承
+class "QueryCtx" as QueryCtx <<struct>> {
+  - queryConfig_ : QueryConfig
+}
+class "QueryConfig" as QueryConfig <<struct>> {
+  + 不允许运行中修改
+}
+class "SubstraitVeloxPlanConverter" as SubstraitVeloxPlanConverter {
+  - splitInfoMap_
+}
+class "SubstraitVeloxExprConverter" as SubstraitVeloxExprConverter {
+  + IfThen → 'if' 调用
+}
+class "SubstraitParser" as SubstraitParser {
+  + parseType(Type) : TypePtr
+}
+class "VeloxToSubstraitPlanConvertor" as VeloxToSubstraitPlanConvertor {
+  OrderBy/TopN/Limit
+}
+class "VeloxToSubstraitTypeConvertor" as VeloxToSubstraitTypeConvertor {
+  实现
+}
+class "Registry<KeyType, FunctionSignature>" as Registry_KeyType_FunctionSignature {
+  + Has(key)
+}
+class "DeserializationRegistry ×3" as DeserializationRegistry_3 {
+  进程级单例（函数内 static）
+}
+class "Expressions" as Expressions {
+  - resolverHook_ : 静态钩子
+}
+class "DuckDbQueryPlanner" as DuckDbQueryPlanner {
+  - conn_.ExtractPlan(sql)
+}
+ISerializable <|-- PlanNode
+PlanNode <|-- ValuesNode
+PlanNode <|-- FilterNode
+PlanNode <|-- TableScanNode
+PlanNode <|-- AggregationNode
+PlanNode <|-- AbstractProjectNode
+PlanNode <|-- AbstractJoinNode
+PlanNode <|-- ExchangeNode
+PlanNode <|-- TableWriteNode
+AbstractProjectNode <|-- ProjectNode
+AbstractJoinNode <|-- HashJoinNode
+PlanNode <|-- StatefulPlanNode
 StatefulPlanNode --> PlanNode : node_ 包装任意 PlanNode
-PlanNode <|-- StatefulPlanNode : 继承
-PlanNode ..> PlanNodeVisitor : accept(visitor, context)
-PlanNode --> PlanNode : sources 源节点列表
-FilterNode o-- ITypedExpr : filter_ 成员（TypedExprPtr）
-PlanFragment *-- PlanNode : planNode 成员
-QueryCtx *-- QueryConfig : 值成员
-ExecCtx o-- QueryCtx : queryCtx_ 指针成员
-
-note right of PlanFragment
-  不是 ISerializable，没有 serialize
-end note
-note right of StatefulPlanNode
-  GFV 增项，定义在 core/ 之外
-end note
+TableScanNode <|-- TableScanNodeWithWatermark
+ISerializable <|-- ITypedExpr
+ITypedExpr <|-- InputTypedExpr
+ITypedExpr <|-- ConstantTypedExpr
+ITypedExpr <|-- CallTypedExpr
+ITypedExpr <|-- FieldAccessTypedExpr
+ITypedExpr <|-- DereferenceTypedExpr
+ITypedExpr <|-- ConcatTypedExpr
+ITypedExpr <|-- LambdaTypedExpr
+ITypedExpr <|-- CastTypedExpr
+PlanFragment *-- PlanNode : planNode 1
+ExecCtx *-- QueryCtx : queryCtx_ 1
+QueryCtx *-- QueryConfig : queryConfig_ 1
+SubstraitVeloxPlanConverter *-- SubstraitVeloxExprConverter : 1
+SubstraitVeloxPlanConverter *-- SubstraitParser : 1
+VeloxToSubstraitPlanConvertor *-- VeloxToSubstraitTypeConvertor : typeConvertor_ 1
+DeserializationRegistry_3 ..> Registry_KeyType_FunctionSignature : 实例化
+PlanNode ..> PlanNodeVisitor : accept()
+PlanNode ..> Registry_KeyType_FunctionSignature : registerSerDe() 注册 create
+HashJoinNode ..> QueryConfig : canSpill(queryConfig)
+SubstraitVeloxPlanConverter ..> PlanNode : toVeloxPlan() 创建
+FilterNode ..> ITypedExpr : filter_ : TypedExprPtr
+Expressions ..> ITypedExpr : inferTypes() 创建
+SubstraitVeloxExprConverter ..> ITypedExpr : toVeloxExpr() 创建
 @enduml

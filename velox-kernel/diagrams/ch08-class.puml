@@ -1,119 +1,138 @@
 @startuml
 !pragma layout smetana
-
-interface MemoryPool {
-  +allocate(size, alignment)
-  +maybeReserve(size)
-  +release()
-  +setReclaimer()
-  +reclaim(target, maxWaitMs, stats)
-  +abort(error)
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch08.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+abstract class "MemoryPool" as MemoryPool {
+  + abort(error) = 0 :398
 }
-
-class MemoryPoolImpl {
-  -capacity_
-  -reservationBytes_
-  -usedReservationBytes_
-  -minReservationBytes_
-  -parent_
-  -children_
+class "MemoryManager" as MemoryManager {
+  + addRootPool(name, maxCap, reclaimer) …
 }
-
-class MemoryManager {
-  +addRootPool(name, maxCapacity, reclaimer, debugOpts)
-  +spillPool()
-  -allocator_
-  -arbitrator_
-  -sysRoot_
-  -pools_
+class "MemoryPoolImpl" as MemoryPoolImpl {
+  - reserve(size, reserveOnly) :792
 }
-
-interface MemoryAllocator {
-  +allocateNonContiguous(numPages, out, reservationCB, minSizeClass)
-  +allocateContiguous(numPages, collateral, allocation, reservationCB, maxPages)
-  +growContiguous(increment, allocation, reservationCB)
-  +allocateBytes(bytes, alignment)
-  +freeBytes(p, size)
-  +registerCache(cache)
+abstract class "MemoryAllocator" as MemoryAllocator {
+  + registerCache(cache) = 0 :221
 }
-
-class MemoryArbitrator {
-  +addPool
-  +removePool
-  +growCapacity(pool, requestBytes)
-  +shrinkCapacity(pool, target)
-  +registerFactory(kind, factory)
-  +create(config)
+class "StreamArena" as StreamArena {
+  + size() / clear() :53/:63
 }
-
-class SharedArbitrator {
-  +growCapacity(pool, requestBytes)
-  -maybeGrowFromSelf(op)
-  -ensureCapacity(op)
-  -growWithFreeCapacity()
-  -reclaimUnusedCapacity()
-  -globalArbitrationMain()
+class "MallocAllocator" as MallocAllocator {
+  - cache_ : shared_ptr<Cache> :228
 }
-
-class ArbitrationParticipant {
-  +grow(growBytes, reservationBytes)
-  +shrink(reclaimAll)
-  +reclaim(target, maxWaitTimeNs, stats)
-  +abort(error)
-  +startArbitration(op)
-  -aborted_
+class "MmapAllocator" as MmapAllocator {
+  - useMmapArena_ : bool :380
 }
-
-class "memory::MemoryReclaimer" as MemoryReclaimer {
-  +enterArbitration()
-  +leaveArbitration()
-  +priority()
-  +reclaimableBytes(pool, bytes)
-  +reclaim(pool, target, maxWaitMs, stats)
-  +abort(pool, error)
+class "HashStringAllocator" as HashStringAllocator {
+  + free(header) / clear() :300/:314
 }
-
-class SpillerBase {
-  +spill()
-  +finishSpill(partitionSet)
-  -fillSpillRuns()
-  -runSpill()
-  -spillRuns_
-  -bits_
+class "ManagedMmapArenas" as ManagedMmapArenas {
+  - singleArenaCapacity_ MmapArena.h:139
 }
-
-class RowContainer {
-  +numRows()
-  +rowSize(row)
-  +listRows(iter, maxRows, rows)
-  +columnAt()
-  +hash()
-  +eraseRows()
+interface "Cache" as Cache {
+  + allocator() = 0 :165
 }
-
-MemoryPool <|.. MemoryPoolImpl : 唯一实现
-MemoryManager *-- MemoryPool : 系统根池与专用叶池
-MemoryManager o-- MemoryAllocator : allocator_（shared_ptr）
-MemoryManager *-- MemoryArbitrator : arbitrator_（unique_ptr）
-MemoryPoolImpl o-- MemoryPool : parent_ 保活父池，children_ 跟踪子池
-MemoryPoolImpl ..> MemoryAllocator : 分配时调用
-MemoryPoolImpl ..> MemoryArbitrator : 超容量时申请增长
-MemoryPoolImpl ..> MemoryReclaimer : 回收与中止时调用
-MemoryArbitrator <|-- SharedArbitrator : 继承
-SharedArbitrator *-- ArbitrationParticipant : 每个根池一个
-ArbitrationParticipant ..> MemoryPool : reclaim() 时调 pool_->reclaim()
-MemoryReclaimer ..> MemoryPool : 默认回收依次调子池 reclaim()
-SpillerBase o-- RowContainer : 持有 RowContainer*
-
-note right of MemoryPoolImpl
-  根池 capacity_ 初值为 0，由仲裁器分配
-end note
-
-note right of MemoryReclaimer
-  exec::MemoryReclaimer、Operator/Task/QueryCtx::MemoryReclaimer 均继承本类
-end note
-
-note right of SharedArbitrator
-  GFV 未启用，velox4j 使用 ListenableArbitrator
-end note
+class "MmapArena" as MmapArena {
+  + kMinGrainSizeBytes = 1MB :37
+}
+abstract class "MemoryArbitrator" as MemoryArbitrator {
+  + create(config) «static» MemoryArbitra…
+}
+class "NoopArbitrator" as NoopArbitrator {
+  + shrinkCapacity -> 0 :113-125
+}
+class "SharedArbitrator" as SharedArbitrator {
+  - growCapacity(op) .cpp:748-812
+}
+class "ArbitrationOperation" as ArbitrationOperation {
+  + finish() .cpp:91
+}
+class "ArbitrationParticipant" as ArbitrationParticipant {
+  + shrink(reclaimAll) :237
+}
+abstract class "MemoryReclaimer" as MemoryReclaimer {
+  + priority() :369
+}
+class "QueryCtx::MemoryReclaimer" as QueryCtx_MemoryReclaimer {
+  + create(queryCtx, pool) core/QueryCtx.…
+}
+class "Operator::MemoryReclaimer" as Operator_MemoryReclaimer {
+  + enterArbitration() :664-695
+}
+class "Task::MemoryReclaimer" as Task_MemoryReclaimer {
+  + create(task, priority) exec/Task.cpp:…
+}
+class "exec::MemoryReclaimer" as exec_MemoryReclaimer {
+  + create(priority) «static» exec/Memory…
+}
+class "QueryCtx" as QueryCtx {
+  - pool_ : shared_ptr<MemoryPool>
+}
+class "Operator" as Operator {
+  + reclaimableBytes(bytes) :403
+}
+class "Task" as Task {
+  - createTaskReclaimer() :559-568
+}
+abstract class "SpillerBase" as SpillerBase {
+  # spill(startRowIter) :68
+}
+class "SortInputSpiller" as SortInputSpiller {
+  + spill() :254
+}
+class "HashBuildSpiller" as HashBuildSpiller {
+  + spill() :337
+}
+class "AggregationInputSpiller" as AggregationInputSpiller {
+  exec/GroupingSet.h:416
+}
+class "SpillState" as SpillState {
+  - spilledPartitionIdSet_ :626
+}
+class "RowContainer" as RowContainer {
+  + numRows() / rowSize(row) :394/:323
+}
+class "SpillWriter" as SpillWriter {
+  - finishedFiles_ : SpillFiles :201
+}
+class "SpillPartition" as SpillPartition {
+  + split(numShards) :429
+}
+class "SpillFileInfo" as SpillFileInfo <<struct>> {
+  + sortFlags + compressionKind
+}
+MemoryPool <|-- MemoryPoolImpl
+MemoryManager *-- MemoryPool : sysRoot_/spillPool_ 1..*
+MemoryAllocator <|-- MallocAllocator
+MemoryAllocator <|-- MmapAllocator
+MmapAllocator *-- ManagedMmapArenas : useMmapArena 时
+ManagedMmapArenas *-- MmapArena : arenas_ 1..*
+MallocAllocator *-- Cache : cache_
+StreamArena <|-- HashStringAllocator
+MemoryArbitrator <|-- NoopArbitrator
+MemoryArbitrator <|-- SharedArbitrator
+SharedArbitrator *-- ArbitrationParticipant : participants_ 1..*
+ArbitrationOperation --> ArbitrationParticipant
+MemoryReclaimer <|-- QueryCtx_MemoryReclaimer
+MemoryReclaimer <|-- Operator_MemoryReclaimer
+MemoryReclaimer <|-- Task_MemoryReclaimer
+MemoryReclaimer <|-- exec_MemoryReclaimer
+QueryCtx_MemoryReclaimer --> QueryCtx
+Operator_MemoryReclaimer --> Operator
+Task_MemoryReclaimer --> Task
+SpillerBase <|-- SortInputSpiller
+SpillerBase <|-- HashBuildSpiller
+SpillerBase <|-- AggregationInputSpiller
+SpillerBase *-- SpillState : state_
+SpillState *-- SpillWriter : partitionWriters_ 1..*
+SpillWriter *-- SpillFileInfo : finishedFiles_
+SpillPartition *-- SpillFileInfo : files_
+SpillerBase ..> SpillPartition
+SpillerBase --> RowContainer : container_
+MemoryManager --> MemoryAllocator
+MemoryPoolImpl ..> MemoryArbitrator
+ArbitrationParticipant --> MemoryPool
+QueryCtx ..> MemoryManager
+MemoryPoolImpl ..> MemoryReclaimer : reclaimer_
 @enduml

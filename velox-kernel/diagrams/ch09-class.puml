@@ -1,98 +1,148 @@
 @startuml
 !pragma layout smetana
-top to bottom direction
-class Connector {
-  +connectorId()
-  +createDataSource(outputType, tableHandle, columnHandles, ctx)
-  +createDataSink(inputType, insertHandle, ctx, commitStrategy)
-  +canAddDynamicFilter()
-  +supportsSplitPreload()
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch09.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+abstract class "DataSource" as DataSource {
+  + addSplit(split) = 0
 }
-class DataSource {
-  +addSplit(split)
-  +next(size, future)
-  +addDynamicFilter(outputChannel, filter)
-  +getCompletedBytes()
-  +getCompletedRows()
-  +setFromDataSource(src)
+abstract class "Connector" as Connector {
+  # id_ : string
 }
-class DataSink {
-  +appendData
-  +finish()
-  +close()
-  +abort()
-  +snapshot(id)
-  +commit(id)
+abstract class "DataSink" as DataSink {
+  + abort() = 0
 }
-class HiveConnector {
-  +createDataSource(...)
-  +createDataSink(...)
-  +canAddDynamicFilter()
-  +supportsSplitPreload()
+class "ConnectorSplit" as ConnectorSplit <<struct>> {
+  + toString()
 }
-class HiveDataSource {
-  -filters_
-  -remainingFilterExprSet_
-  -readerOutputType_
-  -scanSpec_
-  +addSplit(split)
-  +next(size, future)
+abstract class "ColumnHandle" as ColumnHandle {
+  + name() : string
 }
-class SplitReader {
-  +create()
-  +configureReaderOptions()
-  +prepareSplit()
-  +createReader()
-  +createRowReader()
-  +next(size, output)
+abstract class "ConnectorTableHandle" as ConnectorTableHandle {
+  + name() : string
 }
-class ReaderFactory {
-  +createReader(BufferedInput, ReaderOptions)
+abstract class "ConnectorInsertTableHandle" as ConnectorInsertTableHandle {
+  + toString() = 0
 }
-class Reader {
-  +numberOfRows()
-  +columnStatistics(index)
-  +rowType()
-  +typeWithId()
-  +createRowReader(options)
+class "HiveConnectorSplit" as HiveConnectorSplit <<struct>> {
+  + filePath : string
 }
-class RowReader {
-  +next(size, result, mutation)
-  +nextRowNumber()
-  +nextReadSize()
-  +updateRuntimeStats()
-  +resetFilterCaches()
-  +estimatedRowSize()
+class "HiveTableHandle" as HiveTableHandle {
+  # tableName_ : string
 }
-class VectorSerde {
-  +Kind: kPresto / kCompactRow / kUnsafeRow
-  +estimateSerializedSize
-  +createIterativeSerializer
-  +createBatchSerializer
-  +deserialize
+class "HiveColumnHandle" as HiveColumnHandle {
+  + isPartitionKey()
 }
-Connector <|.. HiveConnector : 实现
-DataSource <|.. HiveDataSource : 实现
-Connector ..> DataSource : createDataSource
-Connector ..> DataSink : createDataSink
-HiveConnector ..> HiveDataSource : 直接构造
-HiveDataSource *-- SplitReader : splitReader_ 持有
-SplitReader ..> ReaderFactory : getReaderFactory(fileFormat)
-SplitReader ..> Reader : 经 ReaderFactory 创建
-ReaderFactory ..> Reader : createReader
-Reader ..> RowReader : createRowReader
-SplitReader ..> RowReader : next 委托
-note right of RowReader
-  next 返回扫描行数（含被过滤行）
-  0 表示读完
-end note
-note bottom of ReaderFactory
-  以 FileFormat 为键注册
-  每个格式只允许一个工厂
-end note
-note bottom of VectorSerde
-  实现类：PrestoVectorSerde
-  CompactRowVectorSerde
-  UnsafeRowVectorSerde
-end note
+class "HiveConnector" as HiveConnector {
+  + canAddDynamicFilter() = true
+}
+class "HiveDataSource" as HiveDataSource {
+  + addSplit()
+}
+class "HiveDataSink" as HiveDataSink {
+  : public DataSink
+}
+class "SplitReader" as SplitReader {
+  + next(size, output) : uint64
+}
+class "ExternalStreamConnector" as ExternalStreamConnector {
+  + createDataSink() → VELOX_NYI()
+}
+class "ExternalStreamDataSource" as ExternalStreamDataSource {
+  + next(size, future)
+}
+class "ValueStreamConnector" as ValueStreamConnector {
+  + canAddDynamicFilter() : bool
+}
+class "ValueStreamDataSource" as ValueStreamDataSource {
+  + addSplit(split)
+}
+abstract class "Reader" as Reader {
+  + typeWithId()
+}
+abstract class "ReaderFactory" as ReaderFactory {
+  # format_ : FileFormat
+}
+class "ScanSpec" as ScanSpec {
+  + setConstantValue(v)
+}
+abstract class "SelectiveColumnReader" as SelectiveColumnReader {
+  + resetFilterCaches()
+}
+abstract class "Writer" as Writer {
+  + flush() = 0
+}
+abstract class "RowReader" as RowReader {
+  + resetFilterCaches() = 0
+}
+class "ParquetReader" as ParquetReader {
+  工厂 ParquetReaderFactory
+}
+class "DwrfReader" as DwrfReader {
+  行读 DwrfRowReader
+}
+class "ParquetWriter" as ParquetWriter {
+  工厂 ParquetWriterFactory
+}
+abstract class "VectorSerde" as VectorSerde {
+  + kind() : Kind
+}
+abstract class "IterativeVectorSerializer" as IterativeVectorSerializer {
+  + append(vector)
+}
+class "PrestoVectorSerde" as PrestoVectorSerde {
+  : public VectorSerde
+}
+class "CompactRowVectorSerde" as CompactRowVectorSerde {
+  + registerNamedVectorSerde()
+}
+class "UnsafeRowVectorSerde" as UnsafeRowVectorSerde {
+  + registerNamedVectorSerde()
+}
+abstract class "BatchVectorSerializer" as BatchVectorSerializer {
+  + serialize(vector, ranges, scratch, st…
+}
+class "RowSerializer<Serializer>" as RowSerializer_Serializer {
+  + serializeRanges(ranges, out)
+}
+class "row::CompactRow" as row_CompactRow {
+  + CompactRow(RowVectorPtr)
+}
+Connector <|-- HiveConnector
+ConnectorSplit <|-- HiveConnectorSplit
+ConnectorTableHandle <|-- HiveTableHandle
+ColumnHandle <|-- HiveColumnHandle
+DataSource <|-- HiveDataSource
+DataSink <|-- HiveDataSink
+HiveDataSource *-- SplitReader : splitReader_ 1
+Connector <|-- ExternalStreamConnector
+Connector <|-- ValueStreamConnector
+DataSource <|-- ExternalStreamDataSource
+DataSource <|-- ValueStreamDataSource
+Reader <|-- ParquetReader
+Reader <|-- DwrfReader
+Writer <|-- ParquetWriter
+VectorSerde <|-- PrestoVectorSerde
+VectorSerde <|-- CompactRowVectorSerde
+VectorSerde <|-- UnsafeRowVectorSerde
+IterativeVectorSerializer <|-- RowSerializer_Serializer
+Connector ..> DataSource
+Connector ..> DataSink
+HiveConnector ..> HiveDataSource
+HiveConnector ..> HiveDataSink
+HiveDataSource --> HiveTableHandle : hiveTableHandle_ :111
+HiveDataSource --> HiveConnectorSplit
+HiveDataSource --> HiveColumnHandle : columnHandles :124
+SplitReader ..> Reader : getReaderFactory()->createReader() :281
+HiveDataSink ..> Writer
+ExternalStreamConnector ..> ExternalStreamDataSource
+ValueStreamConnector ..> ValueStreamDataSource
+ReaderFactory ..> Reader
+Reader ..> RowReader : createRowReader() :207
+DwrfReader ..> SelectiveColumnReader
+PrestoVectorSerde ..> IterativeVectorSerializer
+PrestoVectorSerde ..> BatchVectorSerializer
+CompactRowVectorSerde ..> RowSerializer_Serializer : RowSerializer<CompactRow>
+UnsafeRowVectorSerde ..> RowSerializer_Serializer : RowSerializer<UnsafeRowFast>
+RowSerializer_Serializer --> row_CompactRow : Serializer = row::CompactRow
 @enduml

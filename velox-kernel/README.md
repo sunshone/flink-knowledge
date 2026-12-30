@@ -24,12 +24,14 @@ velox 列式引擎内核知识库（十章）的网页版总结：每一章一�
 | `diagrams/flow-evidence.md` | 每张流程图的各步骤对应的原文依据 |
 | `tools/flows.json` | 各章流程图的步骤数据 |
 | `tools/build.py` | 生成图，并把生成块写回页面 |
+| `tools/gen_class_puml.py` | 从知识库类图脚本 `tools/diagrams/chNN.py` 生成 `diagrams/chNN-class.puml`：覆盖全部类与关系，每个类保留一行成员摘要，完整成员见交互式类图 |
 
 ## 构建与检查
 
 需要 Python 3；UML 图需要 Java 和 PlantUML（`bash <技能目录>/scripts/plantuml_setup.sh` 可安装）。类图和组件图使用 PlantUML 内置的布局引擎（源文件里的 `!pragma layout smetana`），不需要安装 Graphviz。
 
 ```bash
+python3 tools/gen_class_puml.py                               # 知识库类图模型更新后，重新生成 diagrams/chNN-class.puml
 python3 tools/build.py                                        # 生成图，把生成块写回页面，并给宽图加上占满窗口宽度的样式
 python3 "$SKILL_SCRIPTS/preview.py" --root .                  # 流程图的 PNG 预览（不含中文字形）
 python3 "$SKILL_SCRIPTS/puml.py" diagrams/gfv-query-path.puml --png -o diagrams/preview   # 时序图的 PNG 预览
@@ -38,6 +40,8 @@ python3 "$SKILL_SCRIPTS/check_html.py" learn                  # 教学层页面�
 ```
 
 `SKILL_SCRIPTS` 指 `flink-operator-html-analysis` 技能的 `scripts/` 目录。`learn/` 下的页面是手写静态页，引用 `../diagrams/` 里已有的 SVG；流程图与类图仍由 `tools/build.py` 从 `.puml` 生成。新增页面里的源码锚点需按知识库锚点约定核对（`路径:行号`，跨仓带 `gluten:` / `velox4j:` 前缀）。
+
+`diagrams/chNN-class.puml` 由 `tools/gen_class_puml.py` 从知识库的类图模型生成（节点与关系对齐 `class-diagrams/` 的交互式类图，并保留旧版静态图中的 `FunctionEntry`、`LocalPlanner`、`OperatorCtx`、`BlockingState` 等类）；不要手工改这些 `.puml`，改知识库类图模型后重跑生成器与 `tools/build.py`。
 
 ## 页面里的标记
 

@@ -1,68 +1,181 @@
 @startuml
 !pragma layout smetana
-top to bottom direction
-package "gluten-flink" {
-  class "StreamExecCalc" as StreamExecCalc {
-    +translateToPlanInternal()
-  }
-  class "RexNodeConverter" as RexNodeConverter {
-    +toTypedExpr()
-    +toType(relDataType)
-  }
-  class "RexCallConverterFactory" as RexCallConverterFactory {
-    +getConverter()
-  }
-  class "BaseRexCallConverter" as BaseRexCallConverter {
-    +isSuitable()
-  }
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch10.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+class "RegistrationFunctions" as RegistrationFunctions {
+  «caller» velox4j Init.cc:233
 }
-package "velox4j" {
-  class "CallTypedExpr" as CallTypedExpr {
-    -functionName
-    -returnType
-    -inputs
-  }
-  class "initForFlink" as initForFlink <<function>>
+class "Arithmetic/Logical/Hash/Json/Temporal 注册" as Arithmetic_Logical_Hash_Json_Temporal {
+  全部经 registerFunction 注册（简单函数）
 }
-package "velox（上游）" {
-  class "SimpleFunctionRegistry" as SimpleFunctionRegistry {
-    -registeredFunctions_
-    +registerFunction()
-    +resolveFunction(name, argTypes)
-    +{static} simpleFunctions()
-    +{static} mutableSimpleFunctions()
-    +{static} registerSimpleFunction()
-  }
-  class "VectorFunctionMap" as VectorFunctionMap {
-    +{static} vectorFunctionFactories()
-  }
-  class "ExprCompiler" as ExprCompiler {
-    +compileRewrittenExpression()
-  }
+class "StringFunctionsRegistration" as StringFunctionsRegistration {
+  regexp_extract/replace/like → 向量函数
 }
-package "velox（functions::flinksql）" {
-  class "RegistrationFunctions" as RegistrationFunctions {
-    +registerFunctions(prefix)
-    +register<族>Functions(prefix)
-  }
+interface "registerFunction<Func,TRet,TArgs…>" as registerFunction_Func_TRet_TArgs {
+  overwrite = true 默认覆盖同名同签名
 }
-initForFlink ..> RegistrationFunctions : registerFunctions()
-RegistrationFunctions ..> SimpleFunctionRegistry : registerFunction
-RegistrationFunctions ..> VectorFunctionMap : registerStatefulVectorFunction
-StreamExecCalc ..> RexNodeConverter : 翻译表达式
+interface "registerStatefulVectorFunction" as registerStatefulVectorFunction {
+  → vectorFunctionFactories()
+}
+class "RecordClock" as RecordClock {
+  - thread_local State
+}
+class "SimpleFunctionRegistry" as SimpleFunctionRegistry {
+  + resolveFunction(name, argTypes)
+}
+class "VectorFunctionMap" as VectorFunctionMap {
+  registerStatefulVectorFunction 实现
+}
+class "StatefulOperator" as StatefulOperator {
+  # pushOutput(StreamElementPtr)
+}
+class "StatefulCalcOperator" as StatefulCalcOperator {
+  : StatefulOperator
+}
+class "StatefulSourceOperator" as StatefulSourceOperator {
+  : StatefulOperator
+}
+class "StatefulSinkOperator" as StatefulSinkOperator {
+  : StatefulOperator
+}
+class "StreamKeyedOperator" as StreamKeyedOperator {
+  : StatefulOperator
+}
+class "StatefulOperator 的其余派生算子（9 个）" as StatefulOperator_9 <<note>> {
+  StreamPartition experimental/stateful/ …
+  StreamRecordTimestampInserter 同目录 Strea…
+}
+class "StatefulPlanner" as StatefulPlanner {
+  + transform(planNode, …) → unique_ptr<S…
+}
+class "StatefulTask" as StatefulTask {
+  : exec::Task
+}
+class "ExprCompiler" as ExprCompiler {
+  3 简单函数 resolveFunction
+}
+class "StreamExecCalc" as StreamExecCalc {
+  → FilterNode / ProjectNode
+}
+class "RexNodeConverter" as RexNodeConverter {
+  + toVariant(RexLiteral)
+}
+class "LogicalTypeConverter" as LogicalTypeConverter {
+  + toVLType(LogicalType) : Type
+}
+class "GlutenOneInputOperator" as GlutenOneInputOperator {
+  - glutenPlan : StatefulPlanNode
+}
+class "RexCallConverterFactory" as RexCallConverterFactory {
+  + getConverter(RexCall, ctx)
+}
+class "VeloxQueryConfig" as VeloxQueryConfig {
+  session_timezone ← LOCAL_TIME_ZONE
+}
+interface "RexCallConverter" as RexCallConverter {
+  + toTypedExpr(call, ctx) : TypedExpr
+}
+abstract class "BaseRexCallConverter" as BaseRexCallConverter {
+  # functionName : String
+}
+class "DefaultRexCallConverter" as DefaultRexCallConverter {
+  REPLACE→replace :200 NOT→not :154
+}
+class "IntervalCompareRexCallConverter" as IntervalCompareRexCallConverter {
+  + isSuitable() 按区间操作数类型筛选
+}
+class "TaskManagerRunner" as TaskManagerRunner {
+  + runTaskManagerProcessSecurely(conf) V…
+}
+abstract class "ISerializable" as ISerializable {
+  Java 镜像基类，可 JSON 序列化
+}
+abstract class "PlanNode" as PlanNode {
+  # id : String
+}
+abstract class "Type" as Type {
+  velox Type 的 Java 镜像（RowType 等）
+}
+class "Query" as Query {
+  - plan : PlanNode
+}
+class "ProjectNode" as ProjectNode {
+  - names : List<String>
+}
+class "FilterNode" as FilterNode {
+  - filter : TypedExpr
+}
+class "StatefulPlanNode" as StatefulPlanNode {
+  - node : PlanNode（组合）
+}
+abstract class "TypedExpr" as TypedExpr {
+  + getReturnType()
+}
+class "ISerializableRegistry" as ISerializableRegistry {
+  + registerAll() «static»
+}
+class "initForFlink()" as initForFlink {
+  initForSpark()
+}
+class "CallTypedExpr" as CallTypedExpr {
+  - functionName : String
+}
+class "Serde" as Serde {
+  + fromJson(json, type)
+}
+class "JniWrapper::createQueryExecutor" as JniWrapper_createQueryExecutor {
+  → StatefulQueryExecutor
+}
+class "StatefulQueryExecutor" as StatefulQueryExecutor {
+  有状态执行器，产出 StatefulSerialTask
+}
+StatefulOperator <|-- StatefulCalcOperator
+StatefulOperator <|-- StatefulSourceOperator
+StatefulOperator <|-- StatefulSinkOperator
+StatefulOperator <|-- StreamKeyedOperator
+StatefulPlanner ..> StatefulOperator : transform() 创建   // :506
+StatefulTask *-- StatefulOperator : operatorChain_ 1
+RegistrationFunctions ..> Arithmetic_Logical_Hash_Json_Temporal : register<族>Functions
+RegistrationFunctions ..> StringFunctionsRegistration
+Arithmetic_Logical_Hash_Json_Temporal ..> registerFunction_Func_TRet_TArgs : 调用
+Arithmetic_Logical_Hash_Json_Temporal ..> RecordClock : current()
+StringFunctionsRegistration ..> registerFunction_Func_TRet_TArgs : 简单函数
+StringFunctionsRegistration ..> registerStatefulVectorFunction : regexp/replace/like
+registerFunction_Func_TRet_TArgs ..> SimpleFunctionRegistry : 写入
+registerStatefulVectorFunction ..> VectorFunctionMap : 写入
+StatefulOperator ..> RecordClock : 每条记录 refresh()
+ExprCompiler ..> SimpleFunctionRegistry : 第 3 步 resolveFunction
+ExprCompiler ..> VectorFunctionMap
+StreamExecCalc ..> LogicalTypeConverter : toVLType
+StreamExecCalc ..> RexNodeConverter
+StreamExecCalc ..> GlutenOneInputOperator
+GlutenOneInputOperator ..> VeloxQueryConfig : 组装 Query 配置
 RexNodeConverter ..> RexCallConverterFactory : getConverter
-RexCallConverterFactory ..> BaseRexCallConverter : 筛出唯一转换器
-BaseRexCallConverter ..> CallTypedExpr : 装配 CallTypedExpr
-ExprCompiler ..> CallTypedExpr : 处理 CallTypedExpr
-ExprCompiler ..> VectorFunctionMap : 先查向量函数
-ExprCompiler ..> SimpleFunctionRegistry : 再查简单函数
-note bottom of initForFlink
-  FLINK preset：先 initForSpark()
-  注册 sparksql 基线，
-  再以 flinksql 同名覆盖
-end note
-note right of CallTypedExpr
-  继承 TypedExpr（extends ISerializable）
-  对应 velox core::CallTypedExpr
-end note
+RexCallConverterFactory ..> RexCallConverter : 返回
+RexCallConverter <|-- BaseRexCallConverter
+BaseRexCallConverter <|-- DefaultRexCallConverter
+BaseRexCallConverter <|-- IntervalCompareRexCallConverter
+ISerializable <|-- PlanNode
+ISerializable <|-- Type
+ISerializable <|-- Query
+PlanNode <|-- ProjectNode
+PlanNode <|-- FilterNode
+PlanNode <|-- StatefulPlanNode
+ProjectNode *-- TypedExpr : projections 1..*
+FilterNode *-- TypedExpr
+TypedExpr <|-- CallTypedExpr
+ISerializableRegistry ..> Serde : registerBaseClass
+JniWrapper_createQueryExecutor ..> StatefulQueryExecutor : stateful 模式创建
+StatefulQueryExecutor ..> StatefulTask : StatefulTask::create()   // StatefulQueryExecutor.cc:61
+DefaultRexCallConverter ..> CallTypedExpr : new CallTypedExpr
+LogicalTypeConverter ..> Type : 产出 Type
+StreamExecCalc ..> ProjectNode : new ProjectNode/FilterNode
+StreamExecCalc ..> FilterNode
+StreamExecCalc ..> StatefulPlanNode
+GlutenOneInputOperator ..> Query : new Query
+TaskManagerRunner ..> initForFlink : Preset.FLINK
+initForFlink ..> RegistrationFunctions : registerFunctions()
+CallTypedExpr ..> ExprCompiler : 按 functionName 解析
+StatefulPlanNode ..> StatefulPlanner : 反序列化后由 planner 转换
 @enduml

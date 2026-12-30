@@ -1,109 +1,165 @@
 @startuml
 !pragma layout smetana
-
-class Task {
-  -driverFactories_
-  -drivers_
-  -exchangeClients_
-  -taskStats_
-  +start()
-  +next()
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch07.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
+class "Task" as Task {
+  - drivers_ Task.h:1201
 }
-
-class LocalPlanner {
-  +plan()
+class "DriverFactory" as DriverFactory {
+  + createDriver() :728
 }
-
-class DriverFactory {
-  -planNodes
-  -consumerSupplier
-  -maxDrivers
-  -numDrivers
-  +createDriver()
+class "Driver" as Driver {
+  + close() Driver.cpp:934
 }
-
-class Driver {
-  -ctx_
-  -operators_
-  +enqueue()
-  +runInternal()
-  +next()
-  +close()
+class "DriverCtx" as DriverCtx {
+  - driver : Driver* :282
 }
-
-class DriverCtx {
-  +driverId
-  +pipelineId
-  +task
-  +driver
-  +addOperatorPool()
-  +makeSpillConfig()
+abstract class "Operator" as Operator {
+  + addInput() = 0 :231
 }
-
-class OperatorCtx {
-  -driverCtx_
-  -planNodeId_
-  -operatorId_
-  -operatorType_
-  -pool_
+class "SourceOperator" as SourceOperator {
+  + needsInput() = false :724-726
 }
-
-abstract class Operator {
-  +needsInput()
-  +addInput()
-  +getOutput()
-  +isBlocked()
-  +isFinished()
-  +noMoreInput()
+class "FilterProject" as FilterProject {
+  - hasFilter_ :101
 }
-
-class SourceOperator {
-  +needsInput()
+class "HashAggregation" as HashAggregation {
+  + reclaim() :48
 }
-
-class FilterProject {
-  -hasFilter_
-  -exprs_
-  +isFilter()
-  +preservesOrder()
-  +isBlocked()
+class "HashProbe" as HashProbe {
+  + reclaim() HashProbe.h:62
 }
-
-class BlockingState {
-  +setResume()
+class "HashBuild" as HashBuild {
+  - joinBridge_ HashBuild.h:222
 }
-
-Operator <|-- SourceOperator : 直接派生
-Operator <|-- FilterProject : 直接派生
+class "OrderBy" as OrderBy {
+  + needsInput() :40-42
+}
+class "Window" as Window {
+  + reclaim() :67-68
+}
+class "PartitionedOutput" as PartitionedOutput {
+  - partitionFunction_ :215
+}
+class "TableWriter" as TableWriter {
+  + getOutput() :148
+}
+class "TableScan" as TableScan {
+  + getOutput() TableScan.h:31
+}
+class "JoinBridge" as JoinBridge {
+  + cancel() :32
+}
+class "HashJoinBridge" as HashJoinBridge {
+  + addBuilder() :49
+}
+abstract class "WindowBuild" as WindowBuild {
+  + spill() = 0 :48
+}
+class "SortWindowBuild" as SortWindowBuild {
+  : 排序型构建 SortWindowBuild.h:27
+}
+abstract class "memory::MemoryReclaimer" as memory_MemoryReclaimer {
+  + reclaimableBytes() :377
+}
+class "Operator::MemoryReclaimer" as Operator_MemoryReclaimer {
+  - op_ : Operator* :585
+}
+class "桥接与等待（事实）" as N21 <<note>> {
+  HashBuild::setHashTable → HashJoinBridg…
+  kWaitForJoinBuild 等待 (HashBuild.cpp:39,…
+}
+class "Exchange" as Exchange {
+  - currentPages_ :117
+}
+class "ExchangeClient" as ExchangeClient {
+  + stats() :91
+}
+class "ExchangeQueue" as ExchangeQueue {
+  + setError() :117
+}
+abstract class "ExchangeSource" as ExchangeSource {
+  + registerFactory() :145
+}
+class "OutputBufferManager" as OutputBufferManager {
+  + enqueue() :53-57
+}
+class "OutputBuffer" as OutputBuffer {
+  - kContinuePct = 90 :330
+}
+abstract class "core::PartitionFunction" as core_PartitionFunction {
+  + partition(rows, partitions) core/Plan…
+}
+class "HashPartitionFunction" as HashPartitionFunction {
+  : 按 key 哈希选分区 HashPartitionFunction.h:30
+}
+class "数据流（事实）" as N30 <<note>> {
+  Exchange::isBlocked → ExchangeClient::n…
+  PartitionedOutput → OutputBufferManager…
+}
+class "TaskStats" as TaskStats {
+  - numBlockedDrivers :107
+}
+class "trace::OperatorTraceInputWriter" as trace_OperatorTraceInputWriter {
+  + finish() :49
+}
+class "PipelineStats" as PipelineStats {
+  - driverStats : vector<DriverStats> :38
+}
+class "PlanNodeStats" as PlanNodeStats {
+  - 按 planNodeId 累加算子统计 :30-37
+}
+class "trace::TaskTraceMetadataWriter" as trace_TaskTraceMetadataWriter {
+  - task_trace_meta.json Trace.h:31
+}
+class "trace::OperatorTraceScan" as trace_OperatorTraceScan {
+  : SourceOperator 子类，回放算子输入 OperatorTrac…
+}
+class "OperatorStats" as OperatorStats {
+  + add() :215
+}
+class "采集点（事实）" as N38 <<note>> {
+  Driver::withDeltaCpuWallTimer 包裹 isBloc…
+  Driver::closeOperators → Operator::stat…
+}
+class "LocalPlanner" as LocalPlanner {
+  + plan()
+}
+class "OperatorCtx" as OperatorCtx {
+  - driverCtx_ : DriverCtx*
+}
+class "BlockingState" as BlockingState {
+  + setResume()
+}
 Task *-- DriverFactory : driverFactories_
 Task *-- Driver : drivers_
-Task ..> LocalPlanner : start() 中调用 plan()
-LocalPlanner ..> DriverFactory : plan() 新建
-DriverFactory ..> Driver : createDriver() 创建
-DriverFactory ..> Operator : createDriver() 实例化
+DriverFactory ..> Driver
 Driver *-- DriverCtx : ctx_
 Driver *-- Operator : operators_
-DriverCtx o-- Task : 字段 task
+Operator <|-- SourceOperator
+Operator <|-- FilterProject
+Operator <|-- HashAggregation
+Operator <|-- HashProbe
+Operator <|-- HashBuild
+Operator <|-- OrderBy
+Operator <|-- Window
+Operator <|-- PartitionedOutput
+Operator <|-- TableWriter
+SourceOperator <|-- TableScan
+JoinBridge <|-- HashJoinBridge
+Exchange *-- ExchangeClient : exchangeClient_
+ExchangeClient *-- ExchangeQueue : queue_
+ExchangeClient *-- ExchangeSource : sources_
+OutputBufferManager *-- OutputBuffer : buffers_ by taskId
+core_PartitionFunction <|-- HashPartitionFunction
+TaskStats *-- PipelineStats : pipelineStats
+TaskStats ..> PlanNodeStats : toPlanStats()
+trace_OperatorTraceInputWriter ..> trace_OperatorTraceScan : 回放读取
+PipelineStats *-- OperatorStats : operatorStats[id]
+Task ..> LocalPlanner : start() 中调用 plan()
+LocalPlanner ..> DriverFactory : plan() 新建
 OperatorCtx --> DriverCtx : driverCtx_
-Operator ..> DriverCtx : 经 DriverCtx 访问 Task
-DriverCtx ..> Operator : addOperatorPool()
-BlockingState o-- Driver : blockDriver 创建，持有 shared_ptr
-BlockingState o-- Operator : 算子指针
-
-note right of SourceOperator
-  needsInput() 固定为 false
-  调用 addInput() 或 noMoreInput()
-  直接 VELOX_FAIL
-end note
-
-note bottom of BlockingState
-  保存 future 与算子指针
-  future 完成后重新入队 Driver
-end note
-
-note bottom of Task
-  Driver 经 DriverCtx 持有 Task 的 shared_ptr
-  Task 持有 Driver 的 shared_ptr
-  环在 Task 丢弃 Driver 引用时解除
-end note
+BlockingState --> Driver : blockDriver 创建，持有 shared_ptr
 @enduml

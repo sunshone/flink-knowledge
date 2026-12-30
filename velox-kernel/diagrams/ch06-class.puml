@@ -1,88 +1,149 @@
 @startuml
 !pragma layout smetana
 hide empty members
-
-class SimpleFunctionRegistry {
-  - registeredFunctions_ : folly::Synchronized<FunctionMap>
-  + registerFunction<UDF>(aliases, constraints, overwrite)
-  + resolveFunction(name, argTypes) : optional<ResolvedSimpleFunction>
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch06.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+class "registerFunction<Func,TReturn,Args...>" as registerFunction_Func_TReturn_Args {
+  functions/Registerer.h:44 / :62
 }
-note right of SimpleFunctionRegistry
-  读写 registeredFunctions_ 均加锁
-end note
-
-class FunctionEntry {
-  - {field} shared_ptr<const Metadata>
-  - {field} FunctionFactory
+class "FunctionRegistry (自由函数)" as FunctionRegistry {
+  functions/FunctionRegistry.h:27-105
 }
-
-abstract class ISimpleFunctionMetadata {
-  + {abstract} getName()
-  + {abstract} isDeterministic()
-  + {abstract} defaultNullBehavior()
-  + {abstract} priority()
-  + {abstract} signature()
-  + {abstract} argPhysicalTypes()
+class "SimpleFunctionRegistry" as SimpleFunctionRegistry {
+  + getFunctionSignatures(name)
 }
-
-class SimpleFunctionMetadata {
-  + signature()
-  + priority()
-  + argPhysicalTypes()
-  - buildSignature()
+class "VectorFunctionEntry" as VectorFunctionEntry {
+  expression/VectorFunction.h:237
 }
-note right of SimpleFunctionMetadata
-  每个 UDF 类型的 Metadata 只构造一次
-end note
-
-class UDFHolder {
-  - instance_ : Fun（用户编写的 UDF 对象）
-  + Metadata = SimpleFunctionMetadata<Fun, TReturn, ConstantChecker, TArgs...>
-  + exec_resolver<T> = Exec::resolver<T>
-  + exec_return_type
+class "VectorFunctionMetadata" as VectorFunctionMetadata {
+  + deterministic = true
 }
-
-abstract class SimpleFunctionAdapterFactory {
-  + {abstract} createVectorFunction(inputTypes, constantInputs, config)
+class "AggregateFunctionEntry" as AggregateFunctionEntry {
+  exec/Aggregate.h:570
 }
-
-class SimpleFunctionAdapterFactoryImpl {
-  + createVectorFunction(inputTypes, constantInputs, config)
+class "WindowFunctionEntry" as WindowFunctionEntry {
+  exec/WindowFunction.h:182
 }
-
-class SimpleFunctionAdapter {
-  - fn_ : unique_ptr<FUNC>
-  + apply(rows, args, outputType, context, result)
-  + supportsFlatNoNullsFastPath()
+class "阅读提示" as N7 <<note>> {
+  继承/组合边只在面板内分层；
+  跨面板虚线为依赖，实线为关联。
 }
-
-abstract class VectorFunction {
-  + {abstract} apply(rows, args, outputType, context, result)
-  + supportsFlatNoNullsFastPath()
-  + getCanonicalName()
+interface "SimpleFunctionAdapterFactory" as SimpleFunctionAdapterFactory {
+  expression/VectorFunction.h:164
 }
-note right of VectorFunction
-  声明 defaultNullBehavior 时
-  rows 中看不到 NULL 行
-end note
-
-class FunctionSignature {
-  - variables_ : unordered_map<string, SignatureVariable>
-  - returnType_ : TypeSignature
-  - argumentTypes_
-  - constantArguments_ : vector<bool>
-  - variableArity_
-  + operator==
+interface "ISimpleFunctionMetadata" as ISimpleFunctionMetadata {
+  core/SimpleFunctionMetadata.h:380
 }
-
-ISimpleFunctionMetadata <|-- SimpleFunctionMetadata : 继承
+abstract class "VectorFunction" as VectorFunction {
+  + getCanonicalName() (:121)
+}
+class "SimpleFunctionAdapter<FUNC>" as SimpleFunctionAdapter_FUNC {
+  负责解码参数 / 空值过滤 / 写结果向量
+}
+class "SimpleFunctionMetadata<Fun,TReturn,CC,Args...>" as SimpleFunctionMetadata_Fun_TReturn_CC_Args {
+  core/SimpleFunctionMetadata.h:453
+}
+class "SimpleFunctionAdapterFactoryImpl<UDFHolder>" as SimpleFunctionAdapterFactoryImpl_UDFHolder {
+  + is_default_null_behavior (:967)
+}
+class "UDFHolder<Fun,Exec,TReturn,CC,Args...>" as UDFHolder_Fun_Exec_TReturn_CC_Args {
+  - instance_ : Fun
+}
+class "VectorExec::resolver<T> (detail::resolver)" as VectorExec_resolver_T_detail_resolver {
+  + null_free_in_type + out_type
+}
+class "CppToType<T> / CppToTypeBase<KIND>" as CppToType_T_CppToTypeBase_KIND {
+  type/CppToType.h:24 / :27
+}
+abstract class "UDFOutputString" as UDFOutputString {
+  + reserve(n) = 0 (子类实现)
+}
+class "velox4j::initForFlink()" as velox4j_initForFlink {
+  velox4j:src/main/cpp/main/velox4j/init/…
+}
+class "RexCallConverterFactory" as RexCallConverterFactory {
+  按 isSuitable 过滤，恰一个 converter 才通过
+}
+class "DefaultRexCallConverter" as DefaultRexCallConverter {
+  + isSuitable(RexCall, ctx) (:53)
+}
+class "FunctionSignature" as FunctionSignature {
+  - variableArity_ : bool
+}
+class "FunctionSignatureBuilder" as FunctionSignatureBuilder {
+  + variableArity() (:315)
+}
+class "SignatureBinder" as SignatureBinder {
+  + tryBind() : bool (:77)
+}
+class "flinksql::registerFunctions(prefix)" as flinksql_registerFunctions_prefix {
+  语义：同名注册被替换（幂等）
+}
+class "registerArithmeticFunctions(prefix)" as registerArithmeticFunctions_prefix {
+  decimal floor/ceil 用签名变量约束 (:28-37)
+}
+class "registerHashFunctions(prefix)" as registerHashFunctions_prefix {
+  sha2 按 int8..int64 长度入参各注册一次
+}
+class "registerLogicalFunctions(prefix)" as registerLogicalFunctions_prefix {
+  not (复用 prestosql udf_not, :32)
+}
+class "registerJsonFunctions / registerConditionalFunctions" as registerJsonFunctions_registerConditionalFunctions {
+  json_value : 4 种结果类型重载 (:24-55)
+}
+class "registerStringFunctions(prefix)" as registerStringFunctions_prefix {
+  StringFunctionsRegistration.cpp:35
+}
+class "registerTemporalFunctions(prefix)" as registerTemporalFunctions_prefix {
+  TemporalFunctionsRegistration.cpp:26
+}
+class "TrimFunctionBase<T,left,right>" as TrimFunctionBase_T_left_right {
+  TrimRuntimeFunction 族 (:251-257)
+}
+class "Md5Function" as Md5Function {
+  VELOX_DEFINE_FUNCTION_TYPES(TExec)
+}
+class "IsTrueFunction" as IsTrueFunction {
+  functions/flinksql/LogicalFunctions.h:32
+}
+class "FlinkCurrentTimestampFunction" as FlinkCurrentTimestampFunction {
+  + is_deterministic = false (:60)
+}
+class "FunctionEntry" as FunctionEntry {
+  - shared_ptr<const Metadata>
+}
+registerFunction_Func_TReturn_Args ..> SimpleFunctionRegistry : registerSimpleFunction
+FunctionRegistry ..> SimpleFunctionRegistry : resolveSimpleFunction
+FunctionRegistry ..> VectorFunctionEntry : resolveVectorFunction
+VectorFunctionEntry ..> VectorFunctionMetadata : metadata
+VectorFunction <|-- SimpleFunctionAdapter_FUNC
+ISimpleFunctionMetadata <|-- SimpleFunctionMetadata_Fun_TReturn_CC_Args
+SimpleFunctionAdapterFactory <|-- SimpleFunctionAdapterFactoryImpl_UDFHolder
+SimpleFunctionAdapter_FUNC ..> UDFHolder_Fun_Exec_TReturn_CC_Args : fn_
+SimpleFunctionAdapterFactoryImpl_UDFHolder ..> UDFHolder_Fun_Exec_TReturn_CC_Args : Metadata
+UDFHolder_Fun_Exec_TReturn_CC_Args ..> SimpleFunctionMetadata_Fun_TReturn_CC_Args : using Metadata
+UDFHolder_Fun_Exec_TReturn_CC_Args ..> VectorExec_resolver_T_detail_resolver : Exec = VectorExec
+VectorExec_resolver_T_detail_resolver ..> CppToType_T_CppToTypeBase_KIND : NativeType
+VectorExec_resolver_T_detail_resolver ..> UDFOutputString : out_type<Varchar>
+RexCallConverterFactory ..> DefaultRexCallConverter : build()
+FunctionSignatureBuilder ..> FunctionSignature : build()
+SignatureBinder ..> FunctionSignature : tryBind 绑定变量
+flinksql_registerFunctions_prefix ..> registerArithmeticFunctions_prefix : prefix
+flinksql_registerFunctions_prefix ..> registerHashFunctions_prefix : prefix
+flinksql_registerFunctions_prefix ..> registerLogicalFunctions_prefix : prefix
+flinksql_registerFunctions_prefix ..> registerJsonFunctions_registerConditionalFunctions : prefix
+flinksql_registerFunctions_prefix ..> registerStringFunctions_prefix : prefix
+flinksql_registerFunctions_prefix ..> registerTemporalFunctions_prefix : prefix
+registerStringFunctions_prefix ..> TrimFunctionBase_T_left_right : registerFunction<...>
+registerHashFunctions_prefix ..> Md5Function : registerFunction<...>
+registerLogicalFunctions_prefix ..> IsTrueFunction : registerFunction<...>
+registerTemporalFunctions_prefix ..> FlinkCurrentTimestampFunction : registerFunction<...>
+SimpleFunctionRegistry --> SimpleFunctionAdapterFactory : factory_ 创建
+VectorFunctionEntry --> VectorFunction : factory 创建实例
+SimpleFunctionMetadata_Fun_TReturn_CC_Args ..> FunctionSignatureBuilder : buildSignature (:620)
+Md5Function ..> VectorExec_resolver_T_detail_resolver : arg_type / out_type
+DefaultRexCallConverter ..> FunctionRegistry : 函数名进入 CallTypedExpr
+velox4j_initForFlink ..> flinksql_registerFunctions_prefix : registerFunctions()
 SimpleFunctionRegistry *-- FunctionEntry : 按逻辑签名存放
-FunctionEntry o-- SimpleFunctionMetadata : shared_ptr 持有
-SimpleFunctionRegistry --> FunctionSignature : 逻辑签名作键
-SimpleFunctionMetadata ..> FunctionSignature : buildSignature 生成
-UDFHolder --> SimpleFunctionMetadata : Metadata 类型别名
-SimpleFunctionAdapter *-- UDFHolder : fn_ 持有
-VectorFunction <|-- SimpleFunctionAdapter : 继承并覆写 apply
-SimpleFunctionAdapterFactory <|-- SimpleFunctionAdapterFactoryImpl : 继承
-SimpleFunctionAdapterFactoryImpl ..> SimpleFunctionAdapter : make_unique 创建
+FunctionEntry --> SimpleFunctionMetadata_Fun_TReturn_CC_Args : shared_ptr 持有
 @enduml

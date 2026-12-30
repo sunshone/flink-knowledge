@@ -1,78 +1,136 @@
 @startuml
 !pragma layout smetana
-class ISerializable {
-  +deserialize<Type>(obj)
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch02.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
+interface "ISerializable" as ISerializable {
+  + serialize() : folly::dynamic = 0
 }
-class "Tree<const TypePtr> " as TreeOfTypes
-abstract class Type {
-  -TypeKind kind_
-  -bool providesCustomComparison_
-  +kind()
-  +as<KIND>()
-  +parameters()
-  +serialize()
+interface "Tree<const TypePtr>" as Tree_const_TypePtr {
+  «template» type/Tree.h:73
 }
-class "TypeBase<KIND> " as TypeBase {
-  +name()
-  +kindName()
-  +isPrimitiveType()
-  +isFixedWidth()
-  +isOrderable()
-  +isComparable()
+abstract class "Type" as Type {
+  + equivalent() 弱匹配 + operator== 强匹配
 }
-class "ScalarType<KIND> " as ScalarType {
-  +create()
-  +size()
-  +childAt()
-  +isOrderable()
-  +isComparable()
+class "TypeBase<KIND>" as TypeBase_KIND {
+  + parameters() 返回空列表
 }
-class "DecimalType<KIND> " as DecimalType {
-  -parameters_
-  +equivalent()
-  +serialize()
+class "CanProvideCustomComparisonType<KIND>" as CanProvideCustomComparisonType_KIND {
+  + hash(value) : uint64_t virtual
 }
-class RowType {
-  -names_
-  -children_
-  +findChild()
-  +unionWith()
-  +parameters()
-  +serialize()
+class "ArrayType" as ArrayType {
+  - child_ : TypePtr (elementType)
 }
-struct TypeParameter {
-  +kind
-  +type
-  +longLiteral
+class "MapType" as MapType {
+  - keyType_ / valueType_ : TypePtr
 }
-class "TypeTraits<KIND> " as TypeTraits {
-  +ImplType
-  +NativeType
-  +DeepCopiedType
-  +typeKind
-  +name
-  +isFixedWidth
+class "RowType" as RowType {
+  + parameters() 惰性构建(原子指针)
 }
-class "TypeFactory<KIND> " as TypeFactory {
-  +create()
+class "FunctionType" as FunctionType {
+  - children_ = 参数类型… + 返回类型(末位)
 }
-ISerializable <|-- Type : 可随计划跨进程传递
-TreeOfTypes <|-- Type : 统一迭代子类型
-Type <|-- TypeBase : 所有具体类型的直接基类
-TypeBase <|-- ScalarType : 所有标量的统一模板
-TypeBase <|-- RowType : 复合类型
-ScalarType <|-- DecimalType : kind 即底层整数类型的 kind
-RowType o-- Type : children_ 持有子类型
-TypeParameter o-- Type : kType 时携带 TypePtr
-Type ..> TypeParameter : parameters() 的返回元素
-Type ..> TypeTraits : as<KIND>() 转到 ImplType
-TypeBase ..> TypeTraits : name() 等取自 TypeTraits
-TypeFactory ..> TypeTraits : 依赖 ImplType
-note bottom of ScalarType
-  IntervalDayTimeType 等三个
-  单例逻辑类型也挂在它之下
-end note
-note bottom of DecimalType
-  DECIMAL 没有独立 kind
-end note
+class "OpaqueType" as OpaqueType {
+  - typeIndex_ : std::type_index
+}
+class "ScalarType<KIND>" as ScalarType_KIND {
+  + create() «static» 函数内静态单例
+}
+class "UnknownType" as UnknownType {
+  + cppSizeInBytes() = 0
+}
+class "DecimalType<KIND>" as DecimalType_KIND {
+  - parameters_ = (precision, scale) 两个 k…
+}
+class "IntervalDayTimeType" as IntervalDayTimeType {
+  : BigintType 进程内单例
+}
+class "IntervalYearMonthType" as IntervalYearMonthType {
+  : IntegerType 进程内单例
+}
+class "DateType" as DateType {
+  : IntegerType 进程内单例
+}
+class "Short/LongDecimalType" as Short_LongDecimalType {
+  ShortDecimalType = DecimalType<BIGINT> …
+}
+class "TypeFactory<KIND>" as TypeFactory_KIND {
+  + create() → ImplType::create()
+}
+enum "TypeKind" as TypeKind {
+  ARRAY = 30 MAP = 31 ROW = 32
+}
+class "TypeTraits<KIND>" as TypeTraits_KIND {
+  + typeKind + name (物理类型名)
+}
+class "CppToType<T>" as CppToType_T {
+  int64_t / uint64_t → BIGINT int32_t → I…
+}
+class "SimpleTypeTrait<T>" as SimpleTypeTrait_T {
+  : TypeTraits<KIND> (各特化继承)
+}
+class "运行期分派宏（type/Type.h）" as type_Type_h <<note>> {
+  VELOX_DYNAMIC_SCALAR_TYPE_DISPATCH: 11 …
+  VELOX_DYNAMIC_TYPE_DISPATCH: 标量 + ARRAY…
+}
+class "TypeParameter" as TypeParameter <<struct>> {
+  kind : kType | kLongLiteral
+}
+abstract class "CustomTypeFactories" as CustomTypeFactories {
+  + getInputGenerator(config) = 0
+}
+interface "type::TypeParser" as type_TypeParser {
+  实现: fbhive::HiveTypeParser
+}
+class "SerializedTypeCache" as SerializedTypeCache {
+  - enabled_(false) - options_.minRowType…
+}
+class "DeserializedTypeCache" as DeserializedTypeCache {
+  + get(id) : const TypePtr&
+}
+class "Timestamp" as Timestamp <<struct>> {
+  + toNanos() / toMillis() / toMicros()
+}
+class "StringView" as StringView <<struct>> {
+  + isInline()
+}
+class "DecimalUtil" as DecimalUtil <<struct>> {
+  + kPowersOfTen[39]
+}
+class "variant" as variant {
+  + variant(TypeKind) = 该类型的 null
+}
+class "Subfield" as Subfield {
+  + create(field) / isPrefix() / hash()
+}
+class "Tokenizer" as Tokenizer {
+  把子列路径字符串切成 PathElement 序列
+}
+class "Filter" as Filter {
+  : ISerializable
+}
+ISerializable <|-- Type
+Tree_const_TypePtr <|-- Type
+Type <|-- TypeBase_KIND
+TypeBase_KIND <|-- CanProvideCustomComparisonType_KIND
+TypeBase_KIND <|-- ArrayType
+TypeBase_KIND <|-- MapType
+TypeBase_KIND <|-- RowType
+TypeBase_KIND <|-- FunctionType
+TypeBase_KIND <|-- OpaqueType
+CanProvideCustomComparisonType_KIND <|-- ScalarType_KIND
+CanProvideCustomComparisonType_KIND <|-- UnknownType
+ScalarType_KIND <|-- DecimalType_KIND
+ScalarType_KIND <|-- IntervalDayTimeType
+ScalarType_KIND <|-- IntervalYearMonthType
+ScalarType_KIND <|-- DateType
+DecimalType_KIND <|-- Short_LongDecimalType
+TypeTraits_KIND <|-- SimpleTypeTrait_T
+TypeFactory_KIND ..> TypeTraits_KIND
+CustomTypeFactories ..> TypeParameter
+Tokenizer ..> Subfield
+Filter --> Subfield : SubfieldFilters
+Type ..> TypeParameter
+type_TypeParser ..> Type
 @enduml

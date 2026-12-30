@@ -1,93 +1,145 @@
 @startuml
 !pragma layout smetana
-
-abstract class Expr {
-  +eval(rows, context, result, parentExprSet)
-  +evalFlatNoNulls
-  +evalSpecialForm
-  -inputs_
-  -vectorFunction_
-  -specialForm_
+hide empty members
+' 由 tools/gen_class_puml.py 从知识库 tools/diagrams/ch05.py 生成；
+' 每个类保留一行成员摘要，完整成员见 class-diagrams/ 下本章交互式类图。
+left to right direction
+abstract class "Expr" as Expr {
+  + computeMetadata() :239
 }
-
-class ExprSet {
-  +eval(begin, end, initialize, rows, ctx, result)
-  -exprs_
-  -distinctFields_
-  -multiplyReferencedFields_
+abstract class "SpecialForm" as SpecialForm {
+  + computePropagatesNulls() NYI :40-42
 }
-
-class EvalCtx {
-  -row_
-  -errors_
-  -peeledFields_
-  -isFinalSelection_
-  +getField
-  +setError / setErrors
+class "FieldReference" as FieldReference {
+  + evalSpecialForm() :67
 }
-
-class PeeledEncoding {
-  +peel(vectors, rows, decoded, canPeelsHaveNulls, peeledVectors)
-  +isPeelable
-  +translateToInnerRows
-  +wrap
+class "ConstantExpr" as ConstantExpr {
+  + evalSpecialForm() :38
 }
-
-abstract class VectorFunction {
-  +apply(rows, args, outputType, context, result)
-  +supportsFlatNoNullsFastPath
-  +getCanonicalName
+class "CastExpr" as CastExpr {
+  + evalSpecialForm() :101
 }
-
-class SpecialForm {
-  +computePropagatesNulls
+class "ConjunctExpr" as ConjunctExpr {
+  + evalSpecialForm() 短路求值 :57
 }
-
-class CastExpr {
-  +evalSpecialForm
-  +apply
-  +applyPeeled
-  -nullOnFailure_
-  -hooks_
+class "SwitchExpr" as SwitchExpr {
+  + evalSpecialForm() :49
 }
-
-interface FunctionCallToSpecialForm {
-  +{abstract} resolveType(argTypes)
-  +{abstract} constructSpecialForm(type, children, trackCpuUsage, config)
+class "CoalesceExpr" as CoalesceExpr {
+  + evalSpecialForm() :32
 }
-
-class SpecialFormRegistry {
-  -registry_
-  +getSpecialForm(name)
+class "TryExpr" as TryExpr {
+  + evalSpecialForm() :36
 }
-
-class "SimpleFunctionAdapter<FUNC>" as SimpleFunctionAdapter {
-  -fn_
-  -initializeException_
-  +apply
-  +supportsFlatNoNullsFastPath
+class "LambdaExpr" as LambdaExpr {
+  + evalSpecialForm() :47
 }
-
-Expr <|-- SpecialForm : 继承
-SpecialForm <|-- CastExpr : 继承
-VectorFunction <|-- SimpleFunctionAdapter : 继承
-ExprSet *-- "1..*" Expr : exprs_ 顶层表达式
-Expr --> Expr : inputs_ 输入表达式
-Expr ..> EvalCtx : eval 的上下文参数
-Expr ..> PeeledEncoding : 剥离编码
-Expr --> VectorFunction : vectorFunction_
-ExprSet ..> SpecialFormRegistry : 编译期查表
-SpecialFormRegistry *-- "1..*" FunctionCallToSpecialForm : registry_
-
-note top of Expr
-  specialForm_ 为 true 时
-  vectorFunction_ 为空
-end note
-note right of VectorFunction
-  非最终选择集时
-  不得覆盖未选中的行
-end note
-note right of FunctionCallToSpecialForm
-  由 CastCallToSpecialForm 等构造器实现
-end note
+class "ExprSet" as ExprSet {
+  - exprs_ : vector<ExprPtr> :790
+}
+class "EvalCtx" as EvalCtx {
+  + moveOrCopyResult() :459
+}
+class "PeeledEncoding" as PeeledEncoding {
+  + wrap() 重新包装结果 :157
+}
+interface "VectorFunction" as VectorFunction {
+  + getCanonicalName() :121-123
+}
+class "SimpleFunctionAdapter<FUNC>" as SimpleFunctionAdapter_FUNC {
+  + apply() :308-313
+}
+class "SpecialFormRegistry" as SpecialFormRegistry {
+  + getSpecialForm(name) :41-42
+}
+interface "FunctionCallToSpecialForm" as FunctionCallToSpecialForm {
+  + resolveType(argTypes) = 0 :31
+}
+class "CastCallToSpecialForm" as CastCallToSpecialForm {
+  + resolveType() → VELOX_FAIL :327
+}
+class "TryCastCallToSpecialForm" as TryCastCallToSpecialForm {
+  + resolveType() → VELOX_FAIL :338
+}
+class "ConjunctCallToSpecialForm" as ConjunctCallToSpecialForm {
+  - isAnd_ :126
+}
+class "SwitchCallToSpecialForm" as SwitchCallToSpecialForm {
+  + constructSpecialForm() → SwitchExpr :…
+}
+class "CoalesceCallToSpecialForm" as CoalesceCallToSpecialForm {
+  + constructSpecialForm() → CoalesceExpr…
+}
+class "TryCallToSpecialForm" as TryCallToSpecialForm {
+  + constructSpecialForm() → TryExpr :63-…
+}
+interface "SimpleFunctionAdapterFactory" as SimpleFunctionAdapterFactory {
+  + createVectorFunction(inputTypes, cons…
+}
+class "SimpleFunctionAdapterFactoryImpl<UDFHolder>" as SimpleFunctionAdapterFactoryImpl_UDFHolder {
+  # is_default_null_behavior :967-968
+}
+class "SimpleFunctionRegistry" as SimpleFunctionRegistry {
+  - registeredFunctions_ : Synchronized<F…
+}
+class "FunctionSignature" as FunctionSignature {
+  - variableArity_ :195
+}
+class "TypeSignature" as TypeSignature {
+  + toString() :56
+}
+class "SignatureBinderBase" as SignatureBinderBase {
+  # typeVariablesBindings_ :44
+}
+class "SignatureBinder" as SignatureBinder {
+  + tryBind() :77
+}
+class "ReverseSignatureBinder" as ReverseSignatureBinder {
+  + tryBind() :37
+}
+abstract class "CastHooks" as CastHooks {
+  + truncate() = 0 :63
+}
+class "PrestoCastHooks" as PrestoCastHooks {
+  - legacyCast_ : bool :65
+}
+interface "CastOperator" as CastOperator {
+  + castTo() :48-53
+}
+Expr <|-- SpecialForm
+SpecialForm <|-- FieldReference
+SpecialForm <|-- ConstantExpr
+SpecialForm <|-- CastExpr
+SpecialForm <|-- ConjunctExpr
+SpecialForm <|-- SwitchExpr
+SpecialForm <|-- CoalesceExpr
+SpecialForm <|-- TryExpr
+SpecialForm <|-- LambdaExpr
+ExprSet *-- Expr : exprs_ 1..*
+Expr ..> EvalCtx : eval(rows, ctx, ...) 使用
+Expr ..> PeeledEncoding : peelEncodings()
+VectorFunction <|-- SimpleFunctionAdapter_FUNC
+SpecialFormRegistry *-- FunctionCallToSpecialForm : registry_ 1..*
+FunctionCallToSpecialForm <|-- CastCallToSpecialForm
+FunctionCallToSpecialForm <|-- TryCastCallToSpecialForm
+FunctionCallToSpecialForm <|-- ConjunctCallToSpecialForm
+FunctionCallToSpecialForm <|-- SwitchCallToSpecialForm
+FunctionCallToSpecialForm <|-- CoalesceCallToSpecialForm
+FunctionCallToSpecialForm <|-- TryCallToSpecialForm
+SimpleFunctionAdapterFactory <|-- SimpleFunctionAdapterFactoryImpl_UDFHolder
+FunctionSignature *-- TypeSignature : returnType_ / argumentTypes_
+SignatureBinderBase <|-- SignatureBinder
+SignatureBinderBase <|-- ReverseSignatureBinder
+CastHooks <|-- PrestoCastHooks
+Expr --> VectorFunction : vectorFunction_ → apply()
+CastCallToSpecialForm ..> CastExpr : constructSpecialForm 创建
+ConjunctCallToSpecialForm ..> ConjunctExpr : constructSpecialForm 创建
+ExprSet ..> SpecialFormRegistry : 编译期 getSpecialForm(name)
+VectorFunction ..> SignatureBinder : 注册表逐签名 tryBind
+SimpleFunctionRegistry ..> SignatureBinder : resolveFunction tryBind
+CastExpr ..> CastHooks : hooks_ 持有
+CastExpr ..> CastOperator : getCastOperator()
+SignatureBinderBase ..> FunctionSignature : signature_ 引用
+SimpleFunctionAdapterFactoryImpl_UDFHolder ..> SimpleFunctionAdapter_FUNC : createVectorFunction
+SimpleFunctionRegistry ..> SimpleFunctionAdapterFactory : FunctionEntry::factory_ 创建
 @enduml
