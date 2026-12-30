@@ -50,6 +50,7 @@ WHERE id &gt; 0</code></pre>
 <figure class="diagram" id="fig-journey">
 <div class="frame">
 <img src="../diagrams/gfv-query-path.svg" alt="GFV 栈中一次查询的路径" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="../diagrams/gfv-query-path.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption><b>图 0-1</b> GFV 栈中一次查询的路径（复用总览页的时序图）；每段的锚点见下表</figcaption>
 </figure>
@@ -69,63 +70,8 @@ WHERE id &gt; 0</code></pre>
 <p>把上面的时序图压缩成五格故事板，每格对应下面的一段。先记住五格标题，再看逐段细节。</p>
 <figure class="diagram" id="fig-journey-storyboard">
 <div class="frame">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 310" role="img" aria-label="一条 SQL 在 GFV 中的五格故事板" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <defs>
-    <marker id="arr-sb" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
-  </defs>
-  <rect x="0" y="0" width="1080" height="310" fill="#ffffff"/>
-  <text x="14" y="22" font-size="13" fill="#1f2937">固定 SQL：SELECT id + 1, replace(name, 'a', 'x') FROM t WHERE id &gt; 0</text>
-
-  <rect x="14" y="40" width="196" height="226" rx="8" fill="#eef2ff" stroke="#181818"/>
-  <text x="26" y="64" font-size="13" font-weight="700" fill="#3730a3">① Flink 计划</text>
-  <text x="26" y="96" font-size="12" fill="#1f2937">Flink 优化后计划</text>
-  <text x="26" y="118" font-size="12" fill="#1f2937">Calc 节点负责</text>
-  <text x="26" y="140" font-size="12" fill="#1f2937">投影与过滤</text>
-  <text x="26" y="172" font-size="12" fill="#64748b">↓ 被替换为</text>
-  <text x="26" y="196" font-size="12" fill="#1f2937">StreamExecCalc</text>
-  <text x="26" y="226" font-size="11" fill="#64748b">StreamExecCalc.java:124</text>
-  <line x1="212" y1="152" x2="232" y2="152" stroke="#181818" marker-end="url(#arr-sb)"/>
-
-  <rect x="236" y="40" width="196" height="226" rx="8" fill="#eef2ff" stroke="#181818"/>
-  <text x="248" y="64" font-size="13" font-weight="700" fill="#3730a3">② gluten planner</text>
-  <text x="248" y="96" font-size="12" fill="#1f2937">RowType 镜像</text>
-  <text x="248" y="118" font-size="12" fill="#1f2937">RexCall →</text>
-  <text x="248" y="138" font-size="12" fill="#1f2937">CallTypedExpr</text>
-  <text x="248" y="166" font-size="12" fill="#1f2937">Project / Filter →</text>
-  <text x="248" y="186" font-size="12" fill="#1f2937">StatefulPlanNode</text>
-  <text x="248" y="226" font-size="11" fill="#64748b">BaseRexCallConverters.java:90</text>
-  <line x1="434" y1="152" x2="454" y2="152" stroke="#181818" marker-end="url(#arr-sb)"/>
-
-  <rect x="458" y="40" width="196" height="226" rx="8" fill="#f8fafc" stroke="#181818"/>
-  <text x="470" y="64" font-size="13" font-weight="700" fill="#1f2937">③ JNI / velox4j</text>
-  <text x="470" y="96" font-size="12" fill="#1f2937">Query 以 JSON</text>
-  <text x="470" y="116" font-size="12" fill="#1f2937">经 JNI 提交</text>
-  <text x="470" y="148" font-size="12" fill="#1f2937">ISerializable::</text>
-  <text x="470" y="168" font-size="12" fill="#1f2937">deserialize(Query)</text>
-  <text x="470" y="196" font-size="12" fill="#1f2937">→ core::PlanNode 树</text>
-  <text x="470" y="226" font-size="11" fill="#64748b">Query.cc:59-61</text>
-  <line x1="656" y1="152" x2="676" y2="152" stroke="#181818" marker-end="url(#arr-sb)"/>
-
-  <rect x="680" y="40" width="196" height="226" rx="8" fill="#f0fdf4" stroke="#181818"/>
-  <text x="692" y="64" font-size="13" font-weight="700" fill="#166534">④ velox 执行</text>
-  <text x="692" y="96" font-size="12" fill="#1f2937">ExprCompiler</text>
-  <text x="692" y="116" font-size="12" fill="#1f2937">解析函数名</text>
-  <text x="692" y="148" font-size="12" fill="#1f2937">Task::next 在</text>
-  <text x="692" y="168" font-size="12" fill="#1f2937">算子线程同步执行</text>
-  <text x="692" y="196" font-size="12" fill="#1f2937">kSerial 串行模式</text>
-  <text x="692" y="226" font-size="11" fill="#64748b">exec/Task.cpp:647</text>
-  <line x1="878" y1="152" x2="898" y2="152" stroke="#181818" marker-end="url(#arr-sb)"/>
-
-  <rect x="902" y="40" width="164" height="226" rx="8" fill="#f0fdf4" stroke="#181818"/>
-  <text x="914" y="64" font-size="13" font-weight="700" fill="#166534">⑤ 结果回传</text>
-  <text x="914" y="96" font-size="12" fill="#1f2937">结果向量</text>
-  <text x="914" y="116" font-size="12" fill="#1f2937">导出前先展平</text>
-  <text x="914" y="148" font-size="12" fill="#1f2937">Arrow C Data</text>
-  <text x="914" y="168" font-size="12" fill="#1f2937">Interface</text>
-  <text x="914" y="196" font-size="12" fill="#1f2937">→ Flink 行数据</text>
-  <text x="914" y="226" font-size="11" fill="#64748b">Arrow.cc:53</text>
-  <text x="14" y="294" font-size="12" fill="#64748b">示意：五格依次对应下方五段旅程；每段的结论与锚点见下表。</text>
-</svg>
+<img src="diagrams/sql-journey-storyboard.svg" alt="一条 SQL 在 GFV 中的五格故事板" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/sql-journey-storyboard.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption><b>图 0-2</b> 五格故事板：固定 SQL 从 Flink 计划到结果回传。依据见下方五段旅程与对照表（<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>、<code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61</code>、<code>exec/Task.cpp:647</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>）</figcaption>
 </figure>

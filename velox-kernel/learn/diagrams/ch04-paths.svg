@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 320" role="img" aria-label="Substrait 路径与 GFV 实际路径对照" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr04" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
+  </defs>
+  <rect x="0" y="0" width="980" height="320" fill="#ffffff"/>
+  <rect x="10" y="34" width="800" height="104" rx="8" fill="#fffbeb" stroke="#e2e8f0"/>
+  <text x="22" y="26" font-size="13" font-weight="700" fill="#92400e">Substrait 路径（velox 支持，GFV 不用）</text>
+  <rect x="20" y="66" width="140" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="90" y="96" font-size="13" text-anchor="middle" fill="#1f2937">外部引擎计划</text>
+  <line x1="164" y1="91" x2="184" y2="91" stroke="#181818" marker-end="url(#arr04)"/>
+  <rect x="190" y="66" width="210" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="295" y="96" font-size="13" text-anchor="middle" fill="#1f2937">substrait::Plan（protobuf）</text>
+  <line x1="404" y1="91" x2="424" y2="91" stroke="#181818" marker-end="url(#arr04)"/>
+  <rect x="430" y="66" width="210" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="535" y="96" font-size="13" text-anchor="middle" fill="#1f2937">SubstraitVeloxPlanConverter</text>
+  <path d="M644,91 C720,91 760,120 820,140" fill="none" stroke="#181818" marker-end="url(#arr04)"/>
+
+  <rect x="10" y="176" width="800" height="110" rx="8" fill="#eef2ff" stroke="#e2e8f0"/>
+  <text x="22" y="168" font-size="13" font-weight="700" fill="#3730a3">GFV 实际路径（gluten-flink）</text>
+  <rect x="20" y="210" width="150" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="95" y="232" font-size="12" text-anchor="middle" fill="#1f2937">Flink Calc</text><text x="95" y="249" font-size="12" text-anchor="middle" fill="#1f2937">→ StreamExecCalc</text>
+  <line x1="174" y1="235" x2="194" y2="235" stroke="#181818" marker-end="url(#arr04)"/>
+  <rect x="200" y="210" width="190" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="295" y="232" font-size="12" text-anchor="middle" fill="#1f2937">velox4j Java PlanNode</text><text x="295" y="249" font-size="12" text-anchor="middle" fill="#1f2937">镜像（CallTypedExpr 等）</text>
+  <line x1="394" y1="235" x2="414" y2="235" stroke="#181818" marker-end="url(#arr04)"/>
+  <rect x="420" y="210" width="120" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="480" y="240" font-size="13" text-anchor="middle" fill="#1f2937">JSON 经 JNI</text>
+  <line x1="544" y1="235" x2="564" y2="235" stroke="#181818" marker-end="url(#arr04)"/>
+  <rect x="570" y="210" width="230" height="50" rx="6" fill="#fff" stroke="#181818"/><text x="685" y="232" font-size="12" text-anchor="middle" fill="#1f2937">ISerializable::</text><text x="685" y="249" font-size="12" text-anchor="middle" fill="#1f2937">deserialize(Query)</text>
+  <path d="M804,235 C830,235 830,215 840,200" fill="none" stroke="#181818" marker-end="url(#arr04)"/>
+
+  <rect x="838" y="112" width="130" height="100" rx="8" fill="#f0fdf4" stroke="#181818"/>
+  <text x="903" y="150" font-size="13" font-weight="700" text-anchor="middle" fill="#166534">core::</text>
+  <text x="903" y="170" font-size="13" font-weight="700" text-anchor="middle" fill="#166534">PlanNode 树</text>
+  <text x="12" y="308" font-size="12" fill="#64748b">GFV 不经过 Substrait：gluten-flink 直接构造 velox4j Java PlanNode 镜像，再以 JSON 进入 C++ 反序列化。</text>
+</svg>

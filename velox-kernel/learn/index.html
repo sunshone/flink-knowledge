@@ -107,7 +107,7 @@
 <h2 id="source">内容来源与检查</h2>
 <ul class="points">
   <li>卡片与 L0 的结论全部来自现有十章（<code>../01-*.html</code>–<code>../10-*.html</code>）与知识库章节文档；锚点保留 <code>路径:行号</code> 原始格式，跨仓库带 <code>gluten:</code> 或 <code>velox4j:</code> 前缀。</li>
-  <li>流程图直接引用原章已生成的 <code>../diagrams/chNN-flow-1.svg</code> 与 <code>../diagrams/gfv-query-path.svg</code>；完整结构与交互式类图见各章页面与 <code>../class-diagrams/</code>。</li>
+  <li>流程图直接引用原章已生成的 <code>../diagrams/chNN-flow-1.svg</code> 与 <code>../diagrams/gfv-query-path.svg</code>；教学层新增示意图存于 <code>learn/diagrams/</code>；每张图下都有“新窗口打开原尺寸 SVG”链接。完整结构与交互式类图见各章页面与 <code>../class-diagrams/</code>。</li>
   <li>教学层在 UML 之外新增：L0 五格故事板、第 2/4 章双栏对照图、第 3 章内存布局示意图、第 6/8 章排查决策树、第 7 章泳道图与 Task 状态机、第 10 章部署图、术语表概念地图，以及第 5/8 章的可交互步进推演（<code>stepper.js</code>，支持上一步/下一步/播放/键盘左右键）。</li>
   <li>待核实内容原样标注“（待核实）”，正式结论前需回到源码确认。</li>
   <li>新增页面检查：在 <code>velox-kernel</code> 目录下运行 <code>python3 &lt;scripts&gt;/check_html.py .</code> 与 <code>python3 &lt;scripts&gt;/check_html.py learn</code>，并对本目录页面的源码锚点做有效性校验。</li>

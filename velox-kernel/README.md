@@ -16,7 +16,7 @@ velox 列式引擎内核知识库（十章）的网页版总结：每一章一�
 |---|---|
 | `index.html` | 总览：十章总表、查询路径时序图、跨章关键结论、按场景阅读、待核实清单 |
 | `01-*.html` 到 `10-*.html` | 十章的总结页 |
-| `learn/` | 培训层：入口 `learn/index.html`、一条 SQL 的旅程、十章一页版卡片（`card-01`–`card-10`）、术语表、两个实验手册；手写页面，不被 `tools/build.py` 覆盖；`learn/stepper.js` 为卡片内交互式步进推演脚本 |
+| `learn/` | 培训层：入口 `learn/index.html`、一条 SQL 的旅程、十章一页版卡片（`card-01`–`card-10`）、术语表、两个实验手册；手写页面，不被 `tools/build.py` 覆盖；`learn/stepper.js` 为卡片内交互式步进推演脚本；`learn/diagrams/` 为教学层新增示意图的独立 SVG 文件（可单独打开） |
 | `assets/` | 页面样式与脚本 |
 | `diagrams/*.svg` | 生成的图，可单独打开 |
 | `class-diagrams/` | 十章的交互式类图页和入口页 `velox-kernel-class-diagrams.html`；各章页面链接到这里，类图页中指向章节文档的链接指向 GitHub 上的 skills 仓库 |

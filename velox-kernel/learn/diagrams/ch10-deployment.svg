@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 430" role="img" aria-label="GFV 构建期引用链与运行时部署图" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr10" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1000" height="430" fill="#ffffff"/>
+  <text x="16" y="20" font-size="13" font-weight="700" fill="#1f2937">构建期：三级引用链（gluten → velox4j → velox）</text>
+  <rect x="30" y="34" width="230" height="48" rx="8" fill="#eef2ff" stroke="#181818"/>
+  <text x="42" y="54" font-size="13" font-weight="700" fill="#3730a3">gluten</text>
+  <text x="42" y="72" font-size="11" fill="#64748b">gluten-flink/velox4j-ref.txt</text>
+  <line x1="264" y1="58" x2="354" y2="58" stroke="#181818" marker-end="url(#arr10)"/>
+  <text x="282" y="50" font-size="11" fill="#64748b">钉住 velox4j 提交</text>
+  <rect x="360" y="34" width="250" height="48" rx="8" fill="#eef2ff" stroke="#181818"/>
+  <text x="372" y="54" font-size="13" font-weight="700" fill="#3730a3">velox4j</text>
+  <text x="372" y="72" font-size="11" fill="#64748b">src/main/cpp/velox-ref.txt</text>
+  <line x1="614" y1="58" x2="704" y2="58" stroke="#181818" marker-end="url(#arr10)"/>
+  <text x="632" y="50" font-size="11" fill="#64748b">钉住 velox 提交</text>
+  <rect x="710" y="34" width="250" height="48" rx="8" fill="#eef2ff" stroke="#181818"/>
+  <text x="722" y="54" font-size="13" font-weight="700" fill="#3730a3">velox</text>
+  <text x="722" y="72" font-size="11" fill="#64748b">上游基线分支 gluten-20260829</text>
+
+  <text x="16" y="122" font-size="13" font-weight="700" fill="#1f2937">运行时：进程与内存边界</text>
+  <rect x="20" y="136" width="450" height="262" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text x="34" y="160" font-size="13" font-weight="700" fill="#3730a3">Flink TaskManager（JVM 进程）</text>
+  <rect x="36" y="174" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="48" y="195" font-size="12" fill="#1f2937">gluten-flink planner / runtime（Java）</text>
+  <text x="48" y="211" font-size="11" fill="#64748b">StreamExecCalc、RexCallConverterFactory</text>
+  <rect x="36" y="232" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="48" y="253" font-size="12" fill="#1f2937">velox4j Java 层：PlanNode 镜像</text>
+  <text x="48" y="269" font-size="11" fill="#64748b">ProjectNode / FilterNode / CallTypedExpr / StatefulPlanNode</text>
+  <rect x="36" y="290" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="48" y="311" font-size="12" fill="#1f2937">Flink 算子线程：调用 Task::next()</text>
+  <text x="48" y="327" font-size="11" fill="#64748b">velox Task 以 kSerial 在此线程同步执行</text>
+  <text x="36" y="370" font-size="11" fill="#64748b">注：Flink managed memory 接入 velox 内存管理器未检索到代码（待核实）</text>
+
+  <rect x="530" y="136" width="450" height="262" rx="10" fill="#f0fdf4" stroke="#166534"/>
+  <text x="544" y="160" font-size="13" font-weight="700" fill="#166534">原生内存（native）</text>
+  <rect x="546" y="174" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="558" y="195" font-size="12" fill="#1f2937">velox4j C++ 层（JNI）</text>
+  <text x="558" y="211" font-size="11" fill="#64748b">反序列化计划、创建 QueryCtx（executor 传空）</text>
+  <rect x="546" y="232" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="558" y="253" font-size="12" fill="#1f2937">velox .so：Task / Driver / Operator / functions::flinksql</text>
+  <text x="558" y="269" font-size="11" fill="#64748b">结果向量导出前先展平</text>
+  <rect x="546" y="290" width="418" height="44" rx="6" fill="#ffffff" stroke="#181818"/>
+  <text x="558" y="311" font-size="12" fill="#1f2937">velox MemoryPool（native 内存池）</text>
+  <text x="558" y="327" font-size="11" fill="#64748b">velox4j 自定义 ListenableArbitrator（kind VELOX4J）</text>
+  <text x="546" y="370" font-size="11" fill="#64748b">每查询一个聚合池；与进程级 MemoryManager 不是同一实例</text>
+
+  <line x1="456" y1="244" x2="528" y2="196" stroke="#181818" marker-end="url(#arr10)"/>
+  <text x="462" y="214" font-size="11" fill="#64748b">JSON / JNI</text>
+  <line x1="528" y1="270" x2="456" y2="302" stroke="#181818" marker-end="url(#arr10)"/>
+  <text x="462" y="292" font-size="11" fill="#64748b">结果向量 / Arrow</text>
+  <text x="16" y="420" font-size="11" fill="#64748b">示意：上为构建期引用链，下为运行时进程/内存边界；锚点见题注。</text>
+</svg>

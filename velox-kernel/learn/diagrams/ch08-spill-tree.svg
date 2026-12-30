@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" role="img" aria-label="溢写排查决策树" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr08" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1000" height="470" fill="#ffffff"/>
+  <rect x="320" y="8" width="360" height="42" rx="8" fill="#e2e2f0" stroke="#181818"/>
+  <text x="500" y="34" font-size="13" font-weight="700" text-anchor="middle" fill="#1f2937">溢写没有发生 / 回收量为 0</text>
+  <line x1="500" y1="50" x2="500" y2="76" stroke="#181818" marker-end="url(#arr08)"/>
+
+  <rect x="320" y="78" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="103" font-size="13" text-anchor="middle" fill="#1f2937">① 全局 spill_enabled = true？</text>
+  <line x1="680" y1="98" x2="704" y2="98" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="90" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="72" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="92" font-size="12" fill="#1f2937">默认 false；makeSpillConfig() 返回 nullopt</text>
+  <text x="722" y="110" font-size="11" fill="#64748b">QueryConfig.h:749；Driver.cpp:109-113</text>
+  <line x1="500" y1="118" x2="500" y2="144" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="136" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="148" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="173" font-size="13" text-anchor="middle" fill="#1f2937">② 溢写目录可用？</text>
+  <line x1="680" y1="168" x2="704" y2="168" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="160" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="142" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="162" font-size="12" fill="#1f2937">spillDirectory 为空且无创建回调 → nullopt</text>
+  <text x="722" y="180" font-size="11" fill="#64748b">exec/Driver.cpp:109-113</text>
+  <line x1="500" y1="188" x2="500" y2="214" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="206" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="218" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="243" font-size="13" text-anchor="middle" fill="#1f2937">③ 算子级开关与节点条件满足？</text>
+  <line x1="680" y1="238" x2="704" y2="238" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="230" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="212" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="232" font-size="12" fill="#1f2937">算子级默认 true，但需节点条件（窗口需分区键等）</text>
+  <text x="722" y="250" font-size="11" fill="#64748b">QueryConfig.h:753-781；PlanNode.h:4422-4423</text>
+  <line x1="500" y1="258" x2="500" y2="284" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="276" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="288" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="313" font-size="13" text-anchor="middle" fill="#1f2937">④ 仲裁器不是 Noop？</text>
+  <line x1="680" y1="308" x2="704" y2="308" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="300" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="282" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="302" font-size="12" fill="#1f2937">Noop 仲裁器不回收、不触发溢写</text>
+  <text x="722" y="320" font-size="11" fill="#64748b">common/memory/MemoryArbitrator.cpp:96-109</text>
+  <line x1="500" y1="328" x2="500" y2="354" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="346" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="358" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="383" font-size="13" text-anchor="middle" fill="#1f2937">⑤ 不在不可回收区？</text>
+  <line x1="680" y1="378" x2="704" y2="378" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="370" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="352" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="372" font-size="12" fill="#1f2937">回收返回 0；用 ReclaimableSectionGuard 放开</text>
+  <text x="722" y="390" font-size="11" fill="#64748b">Operator.cpp:756-765；Operator.h:488-506</text>
+  <line x1="500" y1="398" x2="500" y2="414" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="410" font-size="12" fill="#64748b">是</text>
+
+  <rect x="280" y="418" width="440" height="42" rx="8" fill="#f0fdf4" stroke="#181818"/>
+  <text x="500" y="434" font-size="11" text-anchor="middle" fill="#1f2937">看 OperatorStats：spilledInputBytes / spilledBytes / spilledRows</text>
+  <text x="500" y="450" font-size="11" text-anchor="middle" fill="#64748b">spilledPartitions / spilledFiles；GFV 用 ListenableArbitrator（锚点见题注）</text>
+</svg>

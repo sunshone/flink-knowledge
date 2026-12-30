@@ -61,6 +61,7 @@
 <figure class="diagram">
 <div class="frame">
 <img src="../diagrams/ch03-flow-1.svg" alt="BaseVector::create 按 type 创建向量" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="../diagrams/ch03-flow-1.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption>图 3-1 <code>BaseVector::create</code> 按 type 创建向量（原章流程图）</figcaption>
 </figure>
@@ -73,54 +74,8 @@
 <h3>再看一眼：同一列值的五种编码（内存布局示意）</h3>
 <figure class="diagram" id="fig-ch03-layout">
 <div class="frame">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" role="img" aria-label="同一逻辑列的 FLAT、CONSTANT、DICTIONARY、SEQUENCE、BIASED 编码内存布局示意" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <rect x="0" y="0" width="980" height="470" fill="#ffffff"/>
-  <text x="12" y="24" font-size="14" font-weight="700" fill="#1f2937">逻辑列（4 行）：[10, NULL, 30, 30]　　nulls 位图：1 0 1 1（置 1 表示非 null）</text>
-
-  <text x="12" y="78" font-size="13" font-weight="700" fill="#4338ca">FLAT</text>
-  <text x="100" y="58" font-size="12" fill="#64748b">values_</text>
-  <rect x="100" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="128" y="83" font-size="13" fill="#1f2937">10</text>
-  <rect x="175" y="62" width="70" height="32" fill="#fee2e2" stroke="#181818"/><text x="203" y="83" font-size="13" fill="#1f2937">—</text>
-  <rect x="250" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="278" y="83" font-size="13" fill="#1f2937">30</text>
-  <rect x="325" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="353" y="83" font-size="13" fill="#1f2937">30</text>
-  <text x="420" y="58" font-size="12" fill="#64748b">nulls_</text>
-  <rect x="420" y="62" width="150" height="32" fill="#f8fafc" stroke="#181818"/><text x="432" y="83" font-size="13" fill="#1f2937">1　0　1　1</text>
-
-  <text x="12" y="154" font-size="13" font-weight="700" fill="#4338ca">CONSTANT</text>
-  <rect x="100" y="138" width="110" height="32" fill="#eef2ff" stroke="#181818"/><text x="140" y="159" font-size="13" fill="#1f2937">30</text>
-  <text x="226" y="159" font-size="12" fill="#64748b">整列同值；示例为 [30,30,30,30]（无 null）</text>
-
-  <text x="12" y="230" font-size="13" font-weight="700" fill="#4338ca">DICTIONARY</text>
-  <text x="100" y="210" font-size="12" fill="#64748b">基向量</text>
-  <rect x="100" y="214" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="124" y="235" font-size="13" fill="#1f2937">10</text>
-  <rect x="167" y="214" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="191" y="235" font-size="13" fill="#1f2937">30</text>
-  <text x="252" y="210" font-size="12" fill="#64748b">indices_</text>
-  <rect x="252" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="266" y="235" font-size="13" fill="#1f2937">0</text>
-  <rect x="294" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="308" y="235" font-size="13" fill="#1f2937">1</text>
-  <rect x="336" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="350" y="235" font-size="13" fill="#1f2937">1</text>
-  <rect x="378" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="392" y="235" font-size="13" fill="#1f2937">1</text>
-  <text x="440" y="235" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
-
-  <text x="12" y="306" font-size="13" font-weight="700" fill="#4338ca">SEQUENCE</text>
-  <text x="100" y="286" font-size="12" fill="#64748b">values</text>
-  <rect x="100" y="290" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="124" y="311" font-size="13" fill="#1f2937">10</text>
-  <rect x="167" y="290" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="191" y="311" font-size="13" fill="#1f2937">30</text>
-  <text x="252" y="286" font-size="12" fill="#64748b">sequenceLengths_</text>
-  <rect x="252" y="290" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="266" y="311" font-size="13" fill="#1f2937">1</text>
-  <rect x="294" y="290" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="308" y="311" font-size="13" fill="#1f2937">3</text>
-  <text x="360" y="311" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
-
-  <text x="12" y="382" font-size="13" font-weight="700" fill="#4338ca">BIASED</text>
-  <rect x="100" y="366" width="96" height="32" fill="#f8fafc" stroke="#181818"/><text x="112" y="387" font-size="13" fill="#1f2937">bias = 10</text>
-  <text x="212" y="362" font-size="12" fill="#64748b">values（窄整型）</text>
-  <rect x="212" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="226" y="387" font-size="13" fill="#1f2937">0</text>
-  <rect x="264" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="278" y="387" font-size="13" fill="#1f2937">20</text>
-  <rect x="316" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="330" y="387" font-size="13" fill="#1f2937">20</text>
-  <rect x="368" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="382" y="387" font-size="13" fill="#1f2937">20</text>
-  <text x="440" y="387" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
-
-  <text x="12" y="446" font-size="12" fill="#64748b">示意，非字节级精确。DICTIONARY / SEQUENCE / BIASED 都是包装编码，经 valueVector() 指向基向量（vector/BaseVector.h:700）；null 位图约定见 common/base/Nulls.h:26。</text>
-</svg>
+<img src="diagrams/ch03-memory-layout.svg" alt="同一逻辑列的 FLAT、CONSTANT、DICTIONARY、SEQUENCE、BIASED 编码内存布局示意" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/ch03-memory-layout.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption><b>图 3-2</b> 同一逻辑列的五种编码：FLAT / CONSTANT / DICTIONARY / SEQUENCE / BIASED（示意，非字节级精确）。依据：<code>vector/FlatVector.h:580</code>、<code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code>、<code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code>、<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:700</code></figcaption>
 </figure>

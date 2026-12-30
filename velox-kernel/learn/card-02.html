@@ -61,6 +61,7 @@
 <figure class="diagram">
 <div class="frame">
 <img src="../diagrams/ch02-flow-1.svg" alt="类型构造" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="../diagrams/ch02-flow-1.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption>图 2-1 类型构造（原章流程图）</figcaption>
 </figure>
@@ -73,37 +74,8 @@
 <h3>对照图：Flink LogicalType → velox Type 的三处差异</h3>
 <figure class="diagram" id="fig-ch02-map">
 <div class="frame">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 300" role="img" aria-label="Flink LogicalType 到 velox Type 的映射差异" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <defs>
-    <marker id="arr02" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
-  </defs>
-  <rect x="0" y="0" width="900" height="300" fill="#ffffff"/>
-  <rect x="24" y="18" width="240" height="44" rx="6" fill="#e2e2f0" stroke="#181818"/>
-  <text x="144" y="45" font-size="14" font-weight="700" text-anchor="middle" fill="#1f2937">Flink LogicalType（Java）</text>
-  <rect x="636" y="18" width="240" height="44" rx="6" fill="#f0fdf4" stroke="#181818"/>
-  <text x="756" y="45" font-size="14" font-weight="700" text-anchor="middle" fill="#1f2937">velox Type（C++）</text>
-
-  <rect x="24" y="98" width="240" height="40" rx="6" fill="#eef2ff" stroke="#181818"/>
-  <text x="144" y="123" font-size="13" text-anchor="middle" fill="#1f2937">TIME</text>
-  <line x1="270" y1="118" x2="624" y2="118" stroke="#181818" marker-end="url(#arr02)"/>
-  <text x="448" y="110" font-size="12" text-anchor="middle" fill="#64748b">映射为 INTEGER（不是独立 TIME 类型）</text>
-  <rect x="636" y="98" width="240" height="40" rx="6" fill="#f0fdf4" stroke="#181818"/>
-  <text x="756" y="123" font-size="13" text-anchor="middle" fill="#1f2937">INTEGER</text>
-
-  <rect x="24" y="160" width="240" height="40" rx="6" fill="#eef2ff" stroke="#181818"/>
-  <text x="144" y="185" font-size="13" text-anchor="middle" fill="#1f2937">INTERVAL DAY TO SECOND</text>
-  <line x1="270" y1="180" x2="624" y2="180" stroke="#181818" marker-end="url(#arr02)"/>
-  <text x="448" y="172" font-size="12" text-anchor="middle" fill="#64748b">日时间间隔映射为 BIGINT</text>
-  <rect x="636" y="160" width="240" height="40" rx="6" fill="#f0fdf4" stroke="#181818"/>
-  <text x="756" y="185" font-size="13" text-anchor="middle" fill="#1f2937">BIGINT</text>
-
-  <rect x="24" y="222" width="240" height="40" rx="6" fill="#eef2ff" stroke="#181818"/>
-  <text x="144" y="247" font-size="13" text-anchor="middle" fill="#1f2937">TIMESTAMP(p)</text>
-  <line x1="270" y1="242" x2="624" y2="242" stroke="#181818" marker-end="url(#arr02)"/>
-  <text x="448" y="234" font-size="12" text-anchor="middle" fill="#64748b">时间戳精度未透传</text>
-  <rect x="636" y="222" width="240" height="40" rx="6" fill="#f0fdf4" stroke="#181818"/>
-  <text x="756" y="247" font-size="13" text-anchor="middle" fill="#1f2937">TIMESTAMP</text>
-</svg>
+<img src="diagrams/ch02-type-map.svg" alt="Flink LogicalType 到 velox Type 的映射差异" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/ch02-type-map.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
 <figcaption><b>图 2-2</b> Flink LogicalType → velox Type 的三处已知差异。依据：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:70-83</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:125-128</code>；velox 侧逻辑/物理类型见 <code>type/Type.h:745</code></figcaption>
 </figure>
