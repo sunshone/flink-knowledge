@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flink 知识库</title>
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --card: #ffffff;
+    --text: #1f2328;
+    --muted: #59636e;
+    --accent: #0969da;
+    --border: #d1d9e0;
+    --shadow: 0 1px 3px rgba(31, 35, 40, 0.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --text: #e6edf3;
+      --muted: #9198a1;
+      --accent: #4493f8;
+      --border: #30363d;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.6;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 20px 60px; }
+  header h1 { margin: 0 0 8px; font-size: 28px; }
+  header p { margin: 0 0 32px; color: var(--muted); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+    gap: 20px;
+  }
+  @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 18px; line-height: 1.4; }
+  .card .desc { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .card .chapters { margin: 0 0 14px; padding: 0; list-style: none; font-size: 14px; }
+  .card .chapters li { padding: 3px 0; }
+  .card .chapters a { color: var(--text); text-decoration: none; }
+  .card .chapters a:hover { color: var(--accent); text-decoration: underline; }
+  .card .enter {
+    margin-top: auto;
+    align-self: flex-start;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .card .enter:hover { text-decoration: underline; }
+  footer { margin-top: 36px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>flink 知识库</h1>
+    <p>Flink / GFV（Gluten + Flink + Velox）源码分析笔记，各子项目为自包含静态网页。</p>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>Flink Rank 算子：原理与实现流程分析</h2>
+      <p class="desc">原生 Flink 1.19 的 Rank 算子（流模式 Top-N、批模式 RANK、窗口 Top-N）源码分析，附实跑验证。</p>
+      <ul class="chapters">
+        <li><a href="flink-rank-analysis/1-principle.html">1 原理与 SQL 案例</a></li>
+        <li><a href="flink-rank-analysis/2-planner.html">2 规划期流程</a></li>
+        <li><a href="flink-rank-analysis/3-runtime.html">3 运行期流程</a></li>
+        <li><a href="flink-rank-analysis/4-class-diagram.html">4 类图</a></li>
+        <li><a href="flink-rank-analysis/5-sequence-diagram.html">5 时序图</a></li>
+        <li><a href="flink-rank-analysis/6-batch-window.html">6 批模式与窗口 Top-N</a></li>
+      </ul>
+      <a class="enter" href="flink-rank-analysis/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>Flink WindowRank 算子分析（窗口 Top-N）</h2>
+      <p class="desc">窗口 Top-N（WindowRank）算子的原理、规划期与运行期流程，含逐步推演与状态核对。</p>
+      <ul class="chapters">
+        <li><a href="flink-windowRank-analysis/1-principle.html">1 原理与 SQL 案例</a></li>
+        <li><a href="flink-windowRank-analysis/2-planner.html">2 规划期流程</a></li>
+        <li><a href="flink-windowRank-analysis/3-runtime.html">3 运行期流程</a></li>
+        <li><a href="flink-windowRank-analysis/4-walkthrough.html">4 逐步推演与状态核对</a></li>
+      </ul>
+      <a class="enter" href="flink-windowRank-analysis/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>GFV Rank / Top-N 算子族的状态后端内存模型</h2>
+      <p class="desc">GFV 侧 Rank / Top-N（Top-1、Top-N、FirstN）算子的状态后端共享布局与生命周期，对比原生 Flink。</p>
+      <ul class="chapters">
+        <li><a href="flink-rank-state-memory/1-shared-layout.html">1 共享布局</a></li>
+        <li><a href="flink-rank-state-memory/2-top1.html">2 Top-1</a></li>
+        <li><a href="flink-rank-state-memory/3-topn.html">3 Top-N</a></li>
+        <li><a href="flink-rank-state-memory/4-firstn.html">4 FirstN</a></li>
+        <li><a href="flink-rank-state-memory/5-lifetime.html">5 生命周期</a></li>
+        <li><a href="flink-rank-state-memory/6-native-compare.html">6 原生 Flink 对比</a></li>
+      </ul>
+      <a class="enter" href="flink-rank-state-memory/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>Flink SQL 编译与执行流程分析</h2>
+      <p class="desc">一条 SQL 从解析到 JobGraph 的全链路：SQL → AST → Operation → RelNode → 优化 → ExecNodeGraph → Transformations → StreamGraph → JobGraph。</p>
+      <ul class="chapters">
+        <li><a href="flink-sql-pipeline/1-sql-to-ast.html">1 SQL → AST</a></li>
+        <li><a href="flink-sql-pipeline/2-ast-to-operation.html">2 AST → Operation</a></li>
+        <li><a href="flink-sql-pipeline/3-operation-to-relnode.html">3 Operation → RelNodes</a></li>
+        <li><a href="flink-sql-pipeline/4-optimize.html">4 RelNodes → OptimizedRelNodes</a></li>
+        <li><a href="flink-sql-pipeline/5-execnodegraph.html">5 OptimizedRelNodes → ExecNodeGraph</a></li>
+        <li><a href="flink-sql-pipeline/6-transformations.html">6 ExecNodeGraph → Transformations</a></li>
+        <li><a href="flink-sql-pipeline/7-streamgraph.html">7 Transformations → StreamGraph</a></li>
+        <li><a href="flink-sql-pipeline/8-jobgraph.html">8 StreamGraph → JobGraph</a></li>
+      </ul>
+      <a class="enter" href="flink-sql-pipeline/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>原生 Flink SQL 优化过程分析</h2>
+      <p class="desc">Flink SQL 逻辑优化阶段与物理优化阶段的规则与流程，附类图与时序图。</p>
+      <ul class="chapters">
+        <li><a href="flink-sql-optimize/1-logical-optimize.html">1 逻辑优化阶段</a></li>
+        <li><a href="flink-sql-optimize/2-physical-optimize.html">2 物理优化阶段</a></li>
+        <li><a href="flink-sql-optimize/3-class-diagrams.html">3 类图</a></li>
+        <li><a href="flink-sql-optimize/4-sequence-diagrams.html">4 时序图</a></li>
+      </ul>
+      <a class="enter" href="flink-sql-optimize/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>velox 内核知识库总结</h2>
+      <p class="desc">GFV 列式引擎 velox 内核 10 章逐模块详解：公共基础、类型系统、向量编码、Plan、表达式、函数注册、执行引擎、内存溢写、连接器与 GFV 边界。</p>
+      <ul class="chapters">
+        <li><a href="velox-kernel/01-common-base.html">第 1 章 公共基础层</a></li>
+        <li><a href="velox-kernel/02-type-system.html">第 2 章 类型系统</a></li>
+        <li><a href="velox-kernel/03-vector-encoding.html">第 3 章 向量与编码</a></li>
+        <li><a href="velox-kernel/04-plan-representation.html">第 4 章 Plan 表示与接入</a></li>
+        <li><a href="velox-kernel/05-expression-eval.html">第 5 章 表达式编译与求值</a></li>
+        <li><a href="velox-kernel/06-functions-registry.html">第 6 章 函数库与注册机制</a></li>
+        <li><a href="velox-kernel/07-exec-engine.html">第 7 章 执行引擎</a></li>
+        <li><a href="velox-kernel/08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a></li>
+        <li><a href="velox-kernel/09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a></li>
+        <li><a href="velox-kernel/10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a></li>
+      </ul>
+      <a class="enter" href="velox-kernel/index.html">进入项目 →</a>
+    </section>
+
+    <section class="card">
+      <h2>velox 状态后端框架分析</h2>
+      <p class="desc">velox 状态后端框架：整体结构、状态 API、键与命名空间、有状态算子框架、定时器、检查点与恢复。</p>
+      <ul class="chapters">
+        <li><a href="velox-state-backend/1-architecture.html">1 状态存储层的整体结构</a></li>
+        <li><a href="velox-state-backend/2-state-api.html">2 状态类型与读写路径</a></li>
+        <li><a href="velox-state-backend/3-key-namespace.html">3 键、命名空间与键的编码</a></li>
+        <li><a href="velox-state-backend/4-operator-framework.html">4 有状态算子框架</a></li>
+        <li><a href="velox-state-backend/5-timers.html">5 定时器与水位线</a></li>
+        <li><a href="velox-state-backend/6-checkpoint.html">6 检查点与恢复</a></li>
+        <li><a href="velox-state-backend/7-built-on.html">7 基于这套框架的算子</a></li>
+      </ul>
+      <a class="enter" href="velox-state-backend/index.html">进入项目 →</a>
+    </section>
+  </div>
+
+  <footer>各子项目内页面均为相对路径，离线可直接打开，也可通过 GitHub Pages 在线预览。</footer>
+</div>
+</body>
+</html>
