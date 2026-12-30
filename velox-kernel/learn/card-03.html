@@ -74,12 +74,12 @@
 <h3>再看一眼：五种编码的内存布局示意</h3>
 <figure class="diagram" id="fig-ch03-layout">
 <div class="frame">
-<img src="diagrams/ch03-memory-layout.svg" alt="向量编码内存布局示意：示例 1 的逻辑列 [10, NULL, 30, 30] 仅由 FLAT 表示；示例 2 为 CONSTANT、DICTIONARY、SEQUENCE、BIASED 各自的独立示例" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<img src="diagrams/ch03-memory-layout.svg" alt="五种编码的内存布局示意：每行是一个独立编码示例，行首标出该编码对应的逻辑列（FLAT 为 [10, NULL, 30, 30]，其余四行为各自示例）" style="display:block;max-width:100%;height:auto;margin:0 auto">
 <a class="zoom" href="diagrams/ch03-memory-layout.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
-<figcaption><b>图 3-2</b> 五种编码的内存布局示意：示例 1 的逻辑列 [10, NULL, 30, 30] 只由 FLAT 表示；示例 2 是 CONSTANT / DICTIONARY / SEQUENCE / BIASED 各自的独立示例（示意，非字节级精确）。依据：<code>vector/FlatVector.h:580</code>、<code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code>、<code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code>、<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:700</code></figcaption>
+<figcaption><b>图 3-2</b> 五种编码的内存布局示意：每行是一个独立编码示例，行首标出该编码对应的逻辑列（FLAT 为 [10, NULL, 30, 30]，CONSTANT / DICTIONARY / SEQUENCE / BIASED 为各自示例；示意，非字节级精确）。依据：<code>vector/FlatVector.h:580</code>、<code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code>、<code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code>、<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:700</code></figcaption>
 </figure>
-<p class="fig-note">注意：示例 1 的 [10, NULL, 30, 30] 只对应 FLAT；CONSTANT、DICTIONARY、SEQUENCE、BIASED 是示例 2 中各自的独立示例（逻辑值见每行右侧），不是同一列的不同写法。</p>
+<p class="fig-note">注意：每行是独立编码示例，行首的“逻辑列”就是该行编码对应的取值；只有 FLAT 行是 [10, NULL, 30, 30]，其余四行是各自示例。</p>
 
 <h2>④ 最小例子</h2>
 <pre><code>// vector/BaseVector.h:737-744（按类型创建向量的入口）
