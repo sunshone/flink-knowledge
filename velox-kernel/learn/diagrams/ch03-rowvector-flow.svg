@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" role="img" aria-label="RowVector 创建流程：RowType 经 BaseVector::create 进入 createInternal 的 ROW 分支，递归创建子向量后构造 RowVector" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr-rv-flow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
+  </defs>
+  <rect x="0" y="0" width="980" height="470" fill="#ffffff"/>
+
+  <rect x="20" y="14" width="940" height="56" rx="8" fill="#eef2ff" stroke="#181818"/>
+  <text x="34" y="38" font-size="13" font-weight="700" fill="#3730a3">① 构造 RowType（示例：3 个字段）</text>
+  <text x="34" y="58" font-size="12" fill="#334155">ROW({"id", "name", "flag"}, {BIGINT(), VARCHAR(), BOOLEAN()})　→　type-&gt;kind() = ROW</text>
+  <line x1="490" y1="70" x2="490" y2="92" stroke="#181818" marker-end="url(#arr-rv-flow)"/>
+
+  <rect x="20" y="96" width="940" height="56" rx="8" fill="#f8fafc" stroke="#181818"/>
+  <text x="34" y="120" font-size="13" font-weight="700" fill="#1f2937">② BaseVector::create(type, 3, pool) 转入 createInternal</text>
+  <text x="34" y="140" font-size="12" fill="#334155">static_pointer_cast 返回请求的向量类型；createInternal 以 type-&gt;kind() 作为分派键（vector/BaseVector.h:736-742）</text>
+  <line x1="490" y1="152" x2="490" y2="174" stroke="#181818" marker-end="url(#arr-rv-flow)"/>
+
+  <rect x="20" y="178" width="940" height="64" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="34" y="202" font-size="13" font-weight="700" fill="#1f2937">③ switch (kind)：case TypeKind::ROW</text>
+  <text x="34" y="222" font-size="12" fill="#334155">为每个字段递归 create(rowType.childAt(i), size, pool)：子向量长度同为 3，类型随各字段（FlatVector&lt;int64_t&gt; / FlatVector&lt;StringView&gt; / FlatVector&lt;bool&gt;）</text>
+  <text x="34" y="238" font-size="11" fill="#64748b">vector/BaseVector.cpp:302-318</text>
+  <line x1="490" y1="242" x2="490" y2="264" stroke="#181818" marker-end="url(#arr-rv-flow)"/>
+
+  <rect x="20" y="268" width="940" height="64" rx="8" fill="#f8fafc" stroke="#181818"/>
+  <text x="34" y="292" font-size="13" font-weight="700" fill="#1f2937">④ 构造 RowVector(pool, type, nullptr, size, children)</text>
+  <text x="34" y="312" font-size="12" fill="#334155">编码固定为 ROW；childrenSize_ = children.size()；children_ 持有各列 VectorPtr；校验 children_.size() ≤ type-&gt;size()</text>
+  <text x="34" y="328" font-size="11" fill="#64748b">vector/ComplexVector.h:37-54</text>
+  <line x1="490" y1="332" x2="490" y2="354" stroke="#181818" marker-end="url(#arr-rv-flow)"/>
+
+  <rect x="20" y="358" width="940" height="56" rx="8" fill="#f0fdf4" stroke="#181818"/>
+  <text x="34" y="382" font-size="13" font-weight="700" fill="#166534">⑤ 得到 RowVector</text>
+  <text x="34" y="402" font-size="12" fill="#334155">childAt(i) / children() 取子向量；length() = 3；create 路径顶层 nulls_ = nullptr（行级 null 在各子列）</text>
+
+  <text x="20" y="434" font-size="11" fill="#64748b">其他入口：createEmpty(type, pool) 建 0 行空 RowVector（vector/ComplexVector.h:78）；pushDictionaryToRowVectorLeaves 把 dictionary 下推到叶子（:256）。</text>
+  <text x="20" y="454" font-size="11" fill="#64748b">GFV：RowVector 承载 Flink 行批次；velox4j 仅暴露 ROW 编码专用的 RowVector 包装类（velox4j:src/main/java/io/github/zhztheplayer/velox4j/data/BaseVector.java:32）。</text>
+</svg>

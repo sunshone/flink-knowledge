@@ -81,6 +81,38 @@
 </figure>
 <p class="fig-note">注意：每行是独立编码示例，行首的“逻辑列”就是该行编码对应的取值；只有 FLAT 行是 [10, NULL, 30, 30]，其余四行是各自示例。</p>
 
+<h3>重点：RowVector 的创建流程与内存布局（GFV 行批次）</h3>
+<p>GFV 中 Flink 的行数据经 Arrow 桥接进入 velox 后，算子之间按批传递的载体是 <code>RowVector</code>：一行对应各子向量的同一行号。velox4j 也只暴露 ROW 编码专用的 <code>RowVector</code> 包装类（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/data/BaseVector.java:32</code>）；Flink 侧 <code>FlinkRowToVLVectorConvertor.fromRowData</code> 把一条 <code>RowData</code> 转成 <code>RowVector</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:48</code>），出向导出前先展平（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>）。</p>
+<figure class="diagram" id="fig-ch03-rowvector-flow">
+<div class="frame">
+<img src="diagrams/ch03-rowvector-flow.svg" alt="RowVector 创建流程：RowType 经 BaseVector::create 进入 createInternal 的 ROW 分支，递归创建子向量后构造 RowVector" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/ch03-rowvector-flow.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+</div>
+<figcaption><b>图 3-3</b> RowVector 创建流程：<code>BaseVector::create(ROW(...), size, pool)</code> → <code>createInternal</code> 的 <code>TypeKind::ROW</code> 分支 → 逐字段递归创建子向量 → <code>RowVector(pool, type, nullptr, size, children)</code>。依据：<code>vector/BaseVector.h:736-742</code>、<code>vector/BaseVector.cpp:302-318</code>、<code>vector/ComplexVector.h:37-54</code></figcaption>
+</figure>
+<pre><code>// 文件：/root/gfv/repos/velox/velox/vector/BaseVector.cpp
+// 行号：第 309-318 行
+// 讲解：ROW 分支为每个字段递归创建等长（size）子向量，再构造无顶层 null 的 RowVector
+case TypeKind::ROW: {
+  std::vector&lt;VectorPtr&gt; children;
+  auto&amp; rowType = type-&gt;as&lt;TypeKind::ROW&gt;();
+  // 讲解：子向量长度与父 RowVector 相同，便于按同一行号访问字段
+  for (int32_t i = 0; i &lt; rowType.size(); ++i) {
+    children.push_back(create(rowType.childAt(i), size, pool));
+  }
+  // 讲解：encoding_ 固定为 ROW；children_ 持有各列子向量
+  return std::make_shared&lt;RowVector&gt;(
+      pool, type, nullptr, size, std::move(children));
+}</code></pre>
+<figure class="diagram" id="fig-ch03-rowvector-layout">
+<div class="frame">
+<img src="diagrams/ch03-rowvector-layout.svg" alt="RowVector 内存布局：RowVector 持有 type_、length_、childrenSize_ 与 3 个子向量指针，分别指向 id、name、flag 三个 FlatVector" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/ch03-rowvector-layout.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+</div>
+<figcaption><b>图 3-4</b> RowVector 内存布局：RowVector（<code>type_</code> / <code>encoding_=ROW</code> / <code>length_</code> / <code>nulls_</code> / <code>childrenSize_</code> / <code>children_</code>）指向 3 个同长度子向量（示例 id / name / flag 三个 <code>FlatVector</code>；name 列 nulls_ = 1 0 1）。依据：<code>vector/ComplexVector.h:37-54</code>、<code>vector/ComplexVector.h:102-130</code>、<code>vector/ComplexVector.h:56</code>、<code>vector/FlatVector.h:580-590</code>、<code>common/base/Nulls.h:26</code></figcaption>
+</figure>
+<p class="fig-note">要点：RowVector 自身保存类型、行数、顶层 null 位图与子向量指针，不把各列值放在一起；每列是独立子向量（可为 Flat / Dictionary / Constant / Lazy 等编码），长度都为 3；<code>children_.size()</code> 可小于 <code>type-&gt;size()</code>（部分列被投影掉）。</p>
+
 <h2>④ 最小例子</h2>
 <pre><code>// vector/BaseVector.h:737-744（按类型创建向量的入口）
 auto vec = BaseVector::create(INTEGER(), 4, pool.get()); // → FlatVector&lt;int32_t&gt;
