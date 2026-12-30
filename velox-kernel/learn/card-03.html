@@ -74,12 +74,12 @@
 <h3>再看一眼：五种编码的内存布局示意</h3>
 <figure class="diagram" id="fig-ch03-layout">
 <div class="frame">
-<img src="diagrams/ch03-memory-layout.svg" alt="五种编码的内存布局示意：每行是一个独立编码示例，行首标出该编码对应的逻辑列（FLAT 为 [10, NULL, 30, 30]，其余四行为各自示例）" style="display:block;max-width:100%;height:auto;margin:0 auto">
-<a class="zoom" href="diagrams/ch03-memory-layout.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
+<img src="diagrams/ch03-encoding-layout.svg" alt="五种编码的内存布局示意：左侧是每行编码对应的逻辑列，右侧是该编码的内存布局（FLAT / CONSTANT / DICTIONARY / SEQUENCE / BIASED）" style="display:block;max-width:100%;height:auto;margin:0 auto">
+<a class="zoom" href="diagrams/ch03-encoding-layout.svg" target="_blank" rel="noopener">新窗口打开原尺寸 SVG</a>
 </div>
-<figcaption><b>图 3-2</b> 五种编码的内存布局示意：每行是一个独立编码示例，行首标出该编码对应的逻辑列（FLAT 为 [10, NULL, 30, 30]，CONSTANT / DICTIONARY / SEQUENCE / BIASED 为各自示例；示意，非字节级精确）。依据：<code>vector/FlatVector.h:580</code>、<code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code>、<code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code>、<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:700</code></figcaption>
+<figcaption><b>图 3-2</b> 五种编码的内存布局示意：每行左侧是该编码对应的逻辑列，右侧是其内存布局（示意，非字节级精确）。依据：<code>vector/FlatVector.h:580</code>、<code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code>、<code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code>、<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:700</code></figcaption>
 </figure>
-<p class="fig-note">注意：每行是独立编码示例，行首的“逻辑列”就是该行编码对应的取值；只有 FLAT 行是 [10, NULL, 30, 30]，其余四行是各自示例。</p>
+<p class="fig-note">读法：每行左侧的“逻辑列”就是该行编码表示的值（FLAT 行的示例含 NULL，其他行各有自己的逻辑列），右侧是该编码实际存储的字段与缓冲区。</p>
 
 <h3>重点：RowVector 的创建流程与内存布局（GFV 行批次）</h3>
 <p>GFV 中 Flink 的行数据经 Arrow 桥接进入 velox 后，算子之间按批传递的载体是 <code>RowVector</code>：一行对应各子向量的同一行号。velox4j 也只暴露 ROW 编码专用的 <code>RowVector</code> 包装类（<code>velox4j:src/main/java/io/github/zhztheplayer/velox4j/data/BaseVector.java:32</code>）；Flink 侧 <code>FlinkRowToVLVectorConvertor.fromRowData</code> 把一条 <code>RowData</code> 转成 <code>RowVector</code>（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/vectorized/FlinkRowToVLVectorConvertor.java:48</code>），出向导出前先展平（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>）。</p>
