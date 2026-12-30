@@ -70,6 +70,61 @@
   <li>计算表达式元数据并做常量折叠；折叠失败（用户错误）时保留原表达式，错误延迟到运行期。</li>
 </ol>
 
+<h3>交互推演：以 <code>replace(name, 'a', 'x')</code> 走一遍编译解析</h3>
+<p>点“下一步”或按键盘左右键，逐拍看 <code>ExprCompiler</code> 如何在三张表中找到实现。</p>
+<div class="lsteps" id="step-expr">
+  <div class="bar">
+    <button class="prev" type="button">上一步</button>
+    <button class="next" type="button">下一步</button>
+    <button class="play" type="button">播放</button>
+    <span class="pos">1 / 6</span>
+    <span class="ttl"></span>
+  </div>
+  <section class="page" data-title="① 计划侧带入 CallTypedExpr">
+    <h4>① 计划侧带入 CallTypedExpr</h4>
+    <table class="grid"><thead><tr><th>输入</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>Flink <code>replace(name, 'a', 'x')</code></td><td>gluten 的转换器产出 <code>CallTypedExpr(返回类型, 参数, 函数名)</code>，函数名就是 velox 注册名 <code>replace</code></td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：<code>ExprCompiler</code> 遇到 <code>CallTypedExpr</code>，先查特殊形式表。</p>
+  </section>
+  <section class="page" data-title="② 查特殊形式表">
+    <h4>② 查特殊形式表</h4>
+    <table class="grid"><thead><tr><th>查询表</th><th>结果</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>特殊形式表（<code>specialFormRegistry()</code>）</td><td>命中则走 <code>SpecialForm</code>（如 cast、AND/OR 等），优先级最高；<code>replace</code> 不在其中</td><td><code>expression/ExprCompiler.cpp:417</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：未命中，转查向量函数表。</p>
+  </section>
+  <section class="page" data-title="③ 查向量函数表">
+    <h4>③ 查向量函数表</h4>
+    <table class="grid"><thead><tr><th>查询表</th><th>结果</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>向量函数表（<code>getVectorFunctionWithMetadata</code>）</td><td><code>replace</code> 在 flinksql 中以向量函数注册，按签名逐个 <code>tryBind</code></td><td><code>expression/ExprCompiler.cpp:421</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：向量路径命中，包装成 Expr。</p>
+  </section>
+  <section class="page" data-title="④ 向量路径命中 → Expr">
+    <h4>④ 向量路径命中 → Expr</h4>
+    <table class="grid"><thead><tr><th>动作</th><th>说明</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>创建 <code>Expr</code></td><td>首个绑定成功的签名调用工厂并返回元数据，包装成 <code>Expr</code>；向量函数优先于同名简单函数</td><td><code>expression/ExprCompiler.cpp:421-433</code></td></tr>
+    </tbody></table>
+    <p class="hint">对照：如果函数只注册为简单函数（如 <code>is_true</code>），向量表未命中，下一步走简单函数表。</p>
+  </section>
+  <section class="page" data-title="⑤ 向量未命中 → 简单函数表">
+    <h4>⑤ 向量未命中 → 简单函数表</h4>
+    <table class="grid"><thead><tr><th>查询表</th><th>结果</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>简单函数表（<code>resolveFunction</code>）</td><td>逐候选签名 <code>tryBind</code>，按物理类型与最低优先级选实现；校验返回类型等价后，经工厂创建 <code>SimpleFunctionAdapter</code></td><td><code>expression/ExprCompiler.cpp:435</code>、<code>expression/ExprCompiler.cpp:436-444</code>、<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:45</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：两路都失败时汇总签名报错。</p>
+  </section>
+  <section class="page" data-title="⑥ 两路都失败 / 核对 preset">
+    <h4>⑥ 两路都失败 / 核对 preset</h4>
+    <table class="grid"><thead><tr><th>场景</th><th>处理</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>向量表与简单表都失败</td><td><code>ExprCompiler</code> 汇总两表签名后报错</td><td><code>expression/ExprCompiler.cpp:455</code></td></tr>
+      <tr><td>编译通过但运行期行为不符预期</td><td>核对 FLINK preset：<code>initForFlink()</code> = <code>initForSpark()</code> + <code>functions::flinksql::registerFunctions()</code>（空 prefix 覆盖）</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code></td></tr>
+    </tbody></table>
+    <p class="hint">排障入口：<a href="card-06.html">卡片 6 的“函数解析决策树”</a>。</p>
+  </section>
+</div>
+
 <h2>④ 最小例子</h2>
 <pre><code>// expression/ExprCompiler.cpp:416-444（节选，省略返回类型校验与报错分支）
 } else if (auto call = dynamic_cast&lt;const core::CallTypedExpr*&gt;(expr.get())) {
@@ -117,5 +172,6 @@
 
 </main>
 <script src="../assets/app.js"></script>
+<script src="stepper.js"></script>
 </body>
 </html>

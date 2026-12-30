@@ -70,6 +70,141 @@
   <li>容量不足时在仲裁区内申请增长；非连续分配还会计入预留，避免大小类碎片失控。</li>
 </ol>
 
+<h3>排查决策树：为什么没有溢写</h3>
+<figure class="diagram" id="fig-ch08-tree">
+<div class="frame">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 470" role="img" aria-label="溢写排查决策树" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr08" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#181818"/></marker>
+  </defs>
+  <rect x="0" y="0" width="1000" height="470" fill="#ffffff"/>
+  <rect x="320" y="8" width="360" height="42" rx="8" fill="#e2e2f0" stroke="#181818"/>
+  <text x="500" y="34" font-size="13" font-weight="700" text-anchor="middle" fill="#1f2937">溢写没有发生 / 回收量为 0</text>
+  <line x1="500" y1="50" x2="500" y2="76" stroke="#181818" marker-end="url(#arr08)"/>
+
+  <rect x="320" y="78" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="103" font-size="13" text-anchor="middle" fill="#1f2937">① 全局 spill_enabled = true？</text>
+  <line x1="680" y1="98" x2="704" y2="98" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="90" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="72" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="92" font-size="12" fill="#1f2937">默认 false；makeSpillConfig() 返回 nullopt</text>
+  <text x="722" y="110" font-size="11" fill="#64748b">QueryConfig.h:749；Driver.cpp:109-113</text>
+  <line x1="500" y1="118" x2="500" y2="144" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="136" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="148" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="173" font-size="13" text-anchor="middle" fill="#1f2937">② 溢写目录可用？</text>
+  <line x1="680" y1="168" x2="704" y2="168" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="160" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="142" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="162" font-size="12" fill="#1f2937">spillDirectory 为空且无创建回调 → nullopt</text>
+  <text x="722" y="180" font-size="11" fill="#64748b">exec/Driver.cpp:109-113</text>
+  <line x1="500" y1="188" x2="500" y2="214" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="206" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="218" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="243" font-size="13" text-anchor="middle" fill="#1f2937">③ 算子级开关与节点条件满足？</text>
+  <line x1="680" y1="238" x2="704" y2="238" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="230" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="212" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="232" font-size="12" fill="#1f2937">算子级默认 true，但需节点条件（窗口需分区键等）</text>
+  <text x="722" y="250" font-size="11" fill="#64748b">QueryConfig.h:753-781；PlanNode.h:4422-4423</text>
+  <line x1="500" y1="258" x2="500" y2="284" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="276" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="288" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="313" font-size="13" text-anchor="middle" fill="#1f2937">④ 仲裁器不是 Noop？</text>
+  <line x1="680" y1="308" x2="704" y2="308" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="300" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="282" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="302" font-size="12" fill="#1f2937">Noop 仲裁器不回收、不触发溢写</text>
+  <text x="722" y="320" font-size="11" fill="#64748b">common/memory/MemoryArbitrator.cpp:96-109</text>
+  <line x1="500" y1="328" x2="500" y2="354" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="346" font-size="12" fill="#64748b">是</text>
+
+  <rect x="320" y="358" width="360" height="40" rx="8" fill="#fffbeb" stroke="#181818"/>
+  <text x="500" y="383" font-size="13" text-anchor="middle" fill="#1f2937">⑤ 不在不可回收区？</text>
+  <line x1="680" y1="378" x2="704" y2="378" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="686" y="370" font-size="12" fill="#64748b">否</text>
+  <rect x="710" y="352" width="280" height="52" rx="8" fill="#fef2f2" stroke="#181818"/>
+  <text x="722" y="372" font-size="12" fill="#1f2937">回收返回 0；用 ReclaimableSectionGuard 放开</text>
+  <text x="722" y="390" font-size="11" fill="#64748b">Operator.cpp:756-765；Operator.h:488-506</text>
+  <line x1="500" y1="398" x2="500" y2="414" stroke="#181818" marker-end="url(#arr08)"/>
+  <text x="508" y="410" font-size="12" fill="#64748b">是</text>
+
+  <rect x="280" y="418" width="440" height="42" rx="8" fill="#f0fdf4" stroke="#181818"/>
+  <text x="500" y="434" font-size="11" text-anchor="middle" fill="#1f2937">看 OperatorStats：spilledInputBytes / spilledBytes / spilledRows</text>
+  <text x="500" y="450" font-size="11" text-anchor="middle" fill="#64748b">spilledPartitions / spilledFiles；GFV 用 ListenableArbitrator（锚点见题注）</text>
+</svg>
+</div>
+<figcaption><b>图 8-2</b> 溢写排查决策树：从“没有溢写”出发，按全局开关 → 溢写目录 → 算子级开关/节点条件 → 仲裁器 → 不可回收区逐级定位。依据：<code>core/QueryConfig.h:749</code>、<code>exec/Driver.cpp:109-113</code>、<code>core/QueryConfig.h:753-781</code>、<code>core/PlanNode.h:4422-4423</code>、<code>common/memory/MemoryArbitrator.cpp:96-109</code>、<code>exec/Operator.cpp:756-765</code>、<code>exec/OperatorStats.h:158-170</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code></figcaption>
+</figure>
+
+<h3>交互推演：一次内存分配与溢写怎么走</h3>
+<p>点“下一步”或按键盘左右键，逐拍看内存池、仲裁器、算子与溢写器的分工。</p>
+<div class="lsteps" id="step-spill">
+  <div class="bar">
+    <button class="prev" type="button">上一步</button>
+    <button class="next" type="button">下一步</button>
+    <button class="play" type="button">播放</button>
+    <span class="pos">1 / 6</span>
+    <span class="ttl"></span>
+  </div>
+  <section class="page" data-title="① 叶池收到分配请求">
+    <h4>① 叶池收到分配请求</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>算子 → 叶池</td><td>请求分配，对齐取整后调用预留；预留量按 MB 粒度量化并向上逐层传播</td><td><code>common/memory/MemoryPool.h:473-484</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：根池判断当前容量是否够用。</p>
+  </section>
+  <section class="page" data-title="② 根池判定容量">
+    <h4>② 根池判定容量</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>根池</td><td>比较预留与当前容量（capacity）；<code>maxCapacity</code> 是硬上限，只有根池持有</td><td><code>common/memory/MemoryPool.h:309-314</code>、<code>common/memory/MemoryPool.cpp:226</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：容量不够时向仲裁器申请增长。</p>
+  </section>
+  <section class="page" data-title="③ 向仲裁器申请增长">
+    <h4>③ 向仲裁器申请增长</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>池 → 仲裁器</td><td>池容量不足时调用 <code>growCapacity</code> 申请增长；仲裁器负责在查询间分配与回收容量</td><td><code>common/memory/MemoryArbitrator.h:62-74</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：仲裁器调算子的回收器。</p>
+  </section>
+  <section class="page" data-title="④ 算子 reclaim 触发溢写">
+    <h4>④ 算子 reclaim 触发溢写</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>仲裁器 → 算子</td><td>经 <code>MemoryReclaimer</code> 调算子 <code>reclaim()</code>；可溢写算子调溢写器 <code>spill()</code></td><td><code>common/memory/MemoryArbitrator.h:287-305</code>、<code>exec/Operator.h:409-418</code>、<code>exec/Spiller.cpp:65-80</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：溢写器分批填充分区并写文件。</p>
+  </section>
+  <section class="page" data-title="⑤ 分批填充与写文件">
+    <h4>⑤ 分批填充与写文件</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>溢写器</td><td><code>fillSpillRuns()</code> 按哈希定位分区，达到 <code>maxSpillRunRows</code> 结束本轮；<code>runSpill()</code> 为每个非空分区写文件</td><td><code>exec/Spiller.cpp:82-137</code>、<code>exec/Spiller.cpp:139-214</code></td></tr>
+    </tbody></table>
+    <p class="hint">下一拍：释放量算出来，容量归还仲裁器。</p>
+  </section>
+  <section class="page" data-title="⑥ 归还容量">
+    <h4>⑥ 归还容量</h4>
+    <table class="grid"><thead><tr><th>谁</th><th>发生什么</th><th>锚点</th></tr></thead><tbody>
+      <tr><td>回收器 → 仲裁器</td><td>算子 <code>reclaim()</code> 返回 void；释放量由预留差值计算，再由仲裁器 <code>shrink()</code> 归还容量</td><td><code>exec/Operator.cpp:769-783</code>、<code>common/memory/ArbitrationParticipant.cpp:284-315</code></td></tr>
+    </tbody></table>
+    <p class="hint">GFV 注意：velox4j 使用自定义 <code>ListenableArbitrator</code>（kind VELOX4J），不是 velox 的 <code>SharedArbitrator</code>（<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code>）。</p>
+  </section>
+</div>
+
+<h3>几个真实数字</h3>
+<table class="grid">
+<thead><tr><th>配置/字段</th><th>默认值</th><th>含义</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>max_spill_run_rows</code></td><td><code>12UL &lt;&lt; 20</code></td><td>单轮填充/溢写最大行数</td><td><code>core/QueryConfig.h:635-637</code></td></tr>
+<tr><td><code>spill_write_buffer_size</code></td><td><code>1L &lt;&lt; 20</code>（1 MB）</td><td>溢写写缓冲大小</td><td><code>core/QueryConfig.h:819</code></td></tr>
+<tr><td><code>spiller_num_partition_bits</code></td><td>3（上限 3）</td><td>分区数位宽，最多 8 路分区</td><td><code>core/QueryConfig.h:794-797</code></td></tr>
+<tr><td><code>spilledBytes</code></td><td>0（运行时累计）</td><td>实际写到文件的字节数</td><td><code>exec/OperatorStats.h:161</code></td></tr>
+</tbody>
+</table>
+
 <h2>④ 最小例子</h2>
 <pre><code>// exec/Driver.cpp:109-115（算子能不能溢写，先看这里）
 std::optional&lt;common::SpillConfig&gt; DriverCtx::makeSpillConfig(
@@ -116,5 +251,6 @@ std::optional&lt;common::SpillConfig&gt; DriverCtx::makeSpillConfig(
 
 </main>
 <script src="../assets/app.js"></script>
+<script src="stepper.js"></script>
 </body>
 </html>
