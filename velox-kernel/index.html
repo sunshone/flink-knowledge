@@ -11,6 +11,7 @@
   <a class="brand" href="index.html">velox 内核知识库总结</a>
   <nav>
     <a href="index.html">总览</a>
+    <a href="learn/index.html">培训</a>
     <a href="01-common-base.html">第 1 章 公共基础层</a>
     <a href="02-type-system.html">第 2 章 类型系统</a>
     <a href="03-vector-encoding.html">第 3 章 向量与编码</a>
@@ -28,6 +29,10 @@
 <h1>总览</h1>
 <p class="lead">这是 velox 列式引擎内核知识库的网页版总结。知识库共十章，按模块讲解 velox 内核有哪些类、它们怎样协作、关键流程是什么，以及 GFV（Gluten、Flink 与 Velox 的组合栈）在其中接入、修改和没有用到的部分。本站每一章一页，内容转写自对应章节的文档，保留了源码行号锚点。</p>
 <p class="meta">源码基线：<code>/root/gfv/repos/velox</code> 分支 <code>gluten-20260829</code>（velox 代码在 <code>repos/velox/velox/</code> 下）；跨仓库的内容取自 <code>/root/gfv/repos/velox4j</code>（同名分支）与 <code>/root/gfv/repos/gluten</code>（分支 <code>main</code>）。锚点格式是 <code>目录/文件.扩展名:行号</code>，路径相对 <code>repos/velox/velox/</code>；属于其他仓库的锚点带 <code>gluten:</code> 或 <code>velox4j:</code> 前缀。</p>
+
+<div class="note" id="newbie">
+  <p><b>新人从这里开始。</b>如果你没有 velox 基础，先读教学层：<a href="learn/index.html">培训入口</a>（三条学习路径）→ <a href="learn/00-sql-journey.html">一条 SQL 的旅程</a>（15 分钟）→ <a href="learn/glossary.html">术语表</a>。现有十章作为参考手册按需查阅；想动手可做 <a href="learn/lab-01-flinksql-function.html">实验 1：注册函数</a> 与 <a href="learn/lab-02-memory-spill.html">实验 2：内存与溢写排查</a>。</p>
+</div>
 
 <h2 id="read">怎么读</h2>
 <ul class="points">

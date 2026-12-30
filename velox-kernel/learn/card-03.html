@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 3 章 向量与编码 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 3 章 向量与编码 · 一页版</h1>
+<p class="lead">向量是 velox 全栈统一的数据单元：一列若干行的值，带可选的 null 位图。算子之间、表达式输入输出、连接器读取结果，都以 <code>RowVector</code> 为单位传递。</p>
+<p class="meta">对应原章：<a href="../03-vector-encoding.html">第 3 章 向量与编码</a>；卡片 3/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>同一列值可以用不同物理布局存放：FLAT、CONSTANT、DICTIONARY、SEQUENCE、BIASED、LAZY 以及 ROW/ARRAY/MAP 复合编码。</li>
+  <li>读取方不关心包装编码：<code>DecodedVector</code> 把包装归一成“flat 基向量 + 索引 + 合并后的 null 位图”。</li>
+  <li>行集用 <code>SelectivityVector</code> 表示，过滤时只改选中位图，不重排数据；载荷内存由 <code>Buffer</code> 管理。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>BaseVector</code> / <code>VectorPtr</code></td><td>向量基类，保存类型、长度、null 位图和编码；<code>BaseVector::create</code> 按 type 创建向量</td><td><code>vector/BaseVector.h:52</code>、<code>vector/BaseVector.h:88</code></td></tr>
+<tr><td><code>FlatVector&lt;T&gt;</code></td><td>定宽值数组加 null 位图，是最通用的可写形态；<code>BaseVector::create</code> 对多数标量返回它</td><td><code>vector/FlatVector.h:580</code>、<code>vector/BaseVector.cpp:277</code></td></tr>
+<tr><td><code>DecodedVector</code></td><td>把任意包装编码归一为“基向量 + 单层 indices + 合并 nulls”的只读视图</td><td><code>vector/DecodedVector.h:32</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：<code>BaseVector::create</code> 创建向量</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch03-flow-1.svg" alt="BaseVector::create 按 type 创建向量" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 3-1 <code>BaseVector::create</code> 按 type 创建向量（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>入口转入私有 <code>createInternal</code>，按 <code>type-&gt;kind()</code> 分派：复合类型递归创建子向量，UNKNOWN 建全 null 向量。</li>
+  <li>其余标量 kind 走标量分派宏，最终创建 <code>FlatVector&lt;NativeType&gt;</code>；常量值走 <code>createConstant</code> 旁路。</li>
+  <li>更多编码通过包装函数得到（例如 <code>wrapInConstant</code>、<code>wrapInDictionary</code>）；写入前先 <code>ensureWritable</code>。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// vector/BaseVector.h:737-744（按类型创建向量的入口）
+auto vec = BaseVector::create(INTEGER(), 4, pool.get()); // → FlatVector&lt;int32_t&gt;
+
+// buffer/Buffer.h:141：复制 BufferPtr 后缓冲不可写（isMutable 要求非视图且独占）
+// vector/FlatVector.h:205：写前调用 mutableRawValues() / ensureWritable()
+// common/base/Nulls.h:26：null 位图约定——置 1 表示非 null，清零才是 null
+// vector/ConstantVector.h:156：常量向量不可写，先 ensureWritable 转成可写 flat 向量</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>编码（encoding）</td><td>同一逻辑列的物理布局；<code>BaseVector::encoding()</code> 返回枚举值，共 10 个（含 LAZY/FUNCTION）</td><td><code>vector/VectorEncoding.h:32</code>、<code>vector/BaseVector.h:88</code></td></tr>
+<tr><td><code>SelectivityVector</code></td><td>位图形式的“选中行集合”，过滤时原地传递，不重排数据</td><td><code>vector/SelectivityVector.h:33</code></td></tr>
+<tr><td><code>Buffer</code></td><td>向量的实际载荷内存；<code>AlignedBuffer</code> 自有内存，<code>BufferView</code> 是外部内存视图</td><td><code>buffer/Buffer.h:35</code>、<code>buffer/Buffer.h:37</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：为什么不能对 <code>ConstantVector</code> 直接 <code>setNull()</code> 或写值？</summary>
+<p>常量向量不可写，修改前必须经 <code>BaseVector::ensureWritable</code> 转成可写 flat 向量（<code>vector/ConstantVector.h:156</code>、<code>vector/BaseVector.cpp:591</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：用 <code>DecodedVector</code> 读第 i 行时，为什么不能总是 <code>data&lt;T&gt;()[i]</code>？</summary>
+<p>只有 <code>isIdentityMapping()</code> 为真时下标才对应行号；否则应使用 <code>valueAt&lt;T&gt;(idx)</code> 或 <code>data&lt;T&gt;()[indices()[idx]]</code>；常量映射时所有行都取 <code>constantIndex_</code>（<code>vector/DecodedVector.h:155</code>、<code>vector/DecodedVector.h:164</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：velox 的 null 位图是 1 表示 null 吗？</summary>
+<p>不是。位置 1 表示非 null，清零才是 null；<code>allocateNulls</code> 默认初始化为 <code>kNotNull</code>（<code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:1065</code>）。</p>
+</details>
+
+<p><a href="../03-vector-encoding.html#s3">链回原章 3.3 核心概念</a> · <a href="../03-vector-encoding.html#s5">3.5 关键流程</a> · <a href="../03-vector-encoding.html#s9">3.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch03-vector-encoding.html">第 3 章类图</a></p>
+<p class="meta">上一张：<a href="card-02.html">第 2 章</a> · 下一张：<a href="card-04.html">第 4 章 Plan 表示与接入</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

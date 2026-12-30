@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 9 章 连接器、文件格式与序列化 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 9 章 连接器、文件格式与序列化 · 一页版</h1>
+<p class="lead">这一层是 velox 与外部数据的边界：连接器决定数据从哪来、到哪去，dwio 负责文件怎么解析与写出，serializers/row 负责向量如何跨进程、跨行格式传输。</p>
+<p class="meta">对应原章：<a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>；卡片 9/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>连接器层只产出/消费 <code>RowVector</code>，算子只通过 <code>DataSource</code> / <code>DataSink</code> 两个接口触达连接器。</li>
+  <li>文件格式与连接器解耦：Hive 连接器按 split 的 fileFormat 经 <code>ReaderFactory</code> 取 reader，格式实现不依赖连接器。</li>
+  <li>序列化分三类：数据页交换（VectorSerde）、计划与句柄（ISerializable + folly::dynamic）、JNI 边界的向量帧（GFV 的 PrestoFrame）。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Connector</code></td><td>按 connectorId 注册的对象，只负责创建 DataSource / DataSink，不持有数据</td><td><code>connectors/Connector.h:569</code>、<code>connectors/Connector.h:739</code></td></tr>
+<tr><td><code>DataSource</code></td><td>split 驱动的批式读取接口：<code>addSplit</code> 后反复 <code>next</code></td><td><code>connectors/Connector.h:260-276</code></td></tr>
+<tr><td><code>VectorSerde</code></td><td>向量序列化 SPI，Kind 分 kPresto / kCompactRow / kUnsafeRow</td><td><code>vector/VectorStream.h:201-203</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：从 split 读到 RowVector</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch09-flow-1.svg" alt="读取主流程（split 到 RowVector）" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 9-1 读取主流程（split → RowVector）（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>创建 <code>DataSource</code> 并添加 split；<code>addSplit</code> 后创建 <code>SplitReader</code>，打开文件拿到 <code>Reader</code>。</li>
+  <li>逐批读取选中列并做下推过滤；不能下推的过滤条件（remainingFilter）在 DataSource 里评估。</li>
+  <li>读取结果组装成 <code>RowVector</code> 返回；当前 split 读完时 <code>next</code> 返回 <code>nullptr</code>。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// connectors/Connector.h:260-276（DataSource 的读取协议）
+// 1) addSplit(split) 添加一个数据分片
+// 2) 反复 next(size, future) 读取：返回 std::optional&lt;RowVectorPtr&gt;
+// 3) 语义区分（connectors/Connector.h:265、connectors/Connector.h:271）：
+//      std::nullopt        → 异步等待，等 future 完成后再调 next
+//      has_value() 为真     → *batch 是 RowVectorPtr：
+//                            非空指针 = 一批数据；nullptr = 当前 split 已耗尽</code></pre>
+<p>读法：<code>nullptr</code> 与 <code>std::nullopt</code> 语义不同——前者表示当前 split 已耗尽，可以 <code>addSplit</code> 下一个；后者表示异步等待，调用方等 future 完成后再调 <code>next</code>（<code>connectors/Connector.h:265</code>、<code>connectors/Connector.h:271</code>）。</p>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>ConnectorSplit</code></td><td>一个待处理数据分片的描述，含 connectorId、权重、可缓存标记与可选预加载 DataSource</td><td><code>connectors/Connector.h:60</code>、<code>connectors/Connector.h:65</code></td></tr>
+<tr><td><code>ScanSpec</code></td><td>列级扫描计划树，节点带 channel、投影标记、过滤与常量值</td><td><code>dwio/common/ScanSpec.h:42</code>、<code>dwio/common/ScanSpec.h:160</code></td></tr>
+<tr><td><code>SubfieldFilters</code></td><td><code>Subfield → Filter</code> 映射，Hive 表句柄携带的下推过滤形式</td><td><code>type/Filter.h:65</code>、<code>connectors/hive/TableHandle.h:158</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：<code>next</code> 返回 <code>nullptr</code> 与 <code>std::nullopt</code> 分别表示什么？</summary>
+<p><code>nullptr</code> 表示当前 split 已耗尽，需要 <code>addSplit</code> 下一个；<code>std::nullopt</code> 表示异步等待，等 future 完成后继续（<code>connectors/Connector.h:265</code>、<code>connectors/Connector.h:271</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：remainingFilter 是否全部下推到 reader？</summary>
+<p>不是。只有能转成叶子过滤的部分被抽取下推，其余在 <code>HiveDataSource::next</code> 中用 <code>ExprSet</code> 评估（<code>connectors/hive/HiveDataSource.cpp:135</code>、<code>connectors/hive/HiveDataSource.cpp:577</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：为什么不能把顶层 split 的 <code>ConnectorSplit</code> 直接序列化？</summary>
+<p>基类 <code>serialize()</code> 是 <code>VELOX_UNSUPPORTED</code>，必须使用具体 split（如 <code>HiveConnectorSplit</code>）的 <code>registerSerDe</code>/<code>create</code>（<code>connectors/Connector.h:75</code>、<code>connectors/hive/HiveConnectorSplit.h:120</code>）。</p>
+</details>
+
+<p><a href="../09-connectors-formats.html#s3">链回原章 9.3 核心概念</a> · <a href="../09-connectors-formats.html#s5">9.5 关键流程</a> · <a href="../09-connectors-formats.html#s9">9.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch09-connectors-formats-serde.html">第 9 章类图</a></p>
+<p class="meta">上一张：<a href="card-08.html">第 8 章</a> · 下一张：<a href="card-10.html">第 10 章 上游基线与 GFV 增项边界</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

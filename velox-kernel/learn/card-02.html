@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 2 章 类型系统 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 2 章 类型系统 · 一页版</h1>
+<p class="lead">类型系统回答三件事：一列数据是什么类型、值在内存里长什么样、类型对象怎么构造与传递。它是 velox 最底层的基础之一，后面的向量、表达式和函数签名都依赖它。</p>
+<p class="meta">对应原章：<a href="../02-type-system.html">第 2 章 类型系统</a>；卡片 2/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>运行期用 <code>TypeKind</code> 给类型打标签，用不可变的 <code>Type</code> 树描述逻辑类型（标量、ARRAY、MAP、ROW 等）。</li>
+  <li>用 <code>TypeTraits&lt;KIND&gt;::NativeType</code> 规定每种类型在向量里的物理表示（例如 BIGINT 是 <code>int64_t</code>）。</li>
+  <li>类型对象可序列化，能随计划从一个进程传到另一个进程；GFV 中 Flink 的 <code>LogicalType</code> 先映射成 velox4j 的 Java 类型，再经 JSON 进入 C++ 的 <code>Type</code>。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Type</code> / <code>TypePtr</code></td><td>不可变类型树节点，用 <code>shared_ptr&lt;const Type&gt;</code> 共享；同时是可序列化对象</td><td><code>type/Type.h:397</code>、<code>type/Type.h:442</code></td></tr>
+<tr><td><code>TypeKind</code></td><td>运行期类型标签；DECIMAL、DATE、INTERVAL 没有独立 kind，复用底层整数类型的 kind</td><td><code>type/Type.h:66-88</code>、<code>type/Type.h:745</code></td></tr>
+<tr><td><code>TypeTraits&lt;KIND&gt;::NativeType</code></td><td>该类型在向量中的物理表示；脱离向量后的拷贝用 <code>DeepCopiedType</code></td><td><code>type/Type.h:240-250</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：类型怎么被构造</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch02-flow-1.svg" alt="类型构造" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 2-1 类型构造（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>标量类型通过 <code>INTEGER()</code> 之类的访问函数取得，返回的是静态单例。</li>
+  <li>DECIMAL 按精度选短/长十进制类型；ARRAY、MAP、ROW 等复合类型每次都新建实例，子类型递归构造。</li>
+  <li>更上层的模板入口 <code>Type::create&lt;KIND&gt;</code> 与 <code>CppToType&lt;T&gt;::create()</code> 最终都转发到类型工厂。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// type/Type.cpp:878-887（复合类型工厂）
+auto rowType = ROW({"id", "name"}, {BIGINT(), VARCHAR()});
+auto arrayType = ARRAY(INTEGER());
+
+// type/Type.cpp:923-935（标量访问函数，返回静态单例）
+// VELOX_DEFINE_SCALAR_ACCESSOR(INTEGER) → INTEGER()
+
+// 读法：
+// rowType-&gt;name() = "ROW"，第 0 个子类型是 BIGINT，第 1 个是 VARCHAR
+// DECIMAL(p ≤ 18) 的 kind() 仍是 BIGINT，DATE 的 kind() 是 INTEGER
+// （type/Type.h:745、type/Type.h:1263）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>逻辑类型 vs 物理类型</td><td><code>name()</code> 是逻辑类型名，<code>kindName()</code> 是物理类型名，多个逻辑类型可共享同一物理名</td><td><code>type/Type.h:482-492</code></td></tr>
+<tr><td><code>variant</code></td><td>脱离向量存储、带 <code>TypeKind</code> 的单个值</td><td><code>type/Variant.h:157</code></td></tr>
+<tr><td><code>Subfield</code> / <code>Filter</code></td><td>嵌套列的访问路径；可下推到读取器的简单过滤条件</td><td><code>type/Subfield.h:56</code>、<code>type/Filter.h:71</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：为什么不能用 <code>kind() == BIGINT</code> 判断逻辑类型？</summary>
+<p>因为 DECIMAL(p≤18) 与 INTERVAL DAY TO SECOND 也复用 BIGINT/HUGEINT 的 kind；应先用 <code>isDecimal()</code>/<code>isIntervalDayTime()</code> 等逻辑判定（<code>type/Type.h:832-842</code>、<code>type/Type.h:1310-1313</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：<code>equivalent()</code> 与 <code>operator==</code> 有什么区别？</summary>
+<p><code>equivalent()</code> 是弱匹配，忽略 ROW 字段名与 OPAQUE 的 <code>type_index</code>；<code>operator==</code> 严格比较（<code>type/Type.h:507-517</code>、<code>type/Type.h:587-595</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：在 GFV 中 TIME 与日时间间隔到达 velox 是什么类型？</summary>
+<p>TIME 映射为 INTEGER；schema 层的 <code>DayTimeIntervalType</code> 映射为 BIGINT（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:81-83</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:125-128</code>）。</p>
+</details>
+
+<p><a href="../02-type-system.html#s3">链回原章 2.3 核心概念</a> · <a href="../02-type-system.html#s5">2.5 关键流程</a> · <a href="../02-type-system.html#s9">2.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch02-type-system.html">第 2 章类图</a></p>
+<p class="meta">上一张：<a href="card-01.html">第 1 章</a> · 下一张：<a href="card-03.html">第 3 章 向量与编码</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

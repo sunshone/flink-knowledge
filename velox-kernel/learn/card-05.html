@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 5 章 表达式编译与求值 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 5 章 表达式编译与求值 · 一页版</h1>
+<p class="lead">这一层把计划里的表达式树（<code>ITypedExpr</code>）变成可执行表达式树（<code>Expr</code>），并在批量数据上整列求值。编译发生在算子构造阶段，求值发生在每批数据到来时。</p>
+<p class="meta">对应原章：<a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>；卡片 5/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>编译：<code>ExprSet</code> 构造时调用 <code>compileExpressions</code>，解析函数名、绑定签名、做常量折叠，把每个 <code>ITypedExpr</code> 编成可执行节点。</li>
+  <li>求值：<code>Expr::eval</code> 按 <code>SelectivityVector</code> 选中的行集计算；函数实现是整列的 <code>VectorFunction</code>，需要自己处理空值与错误集合。</li>
+  <li>优化：剥离输入列的公共包装编码（Peeling）、复用公共子表达式、按确定性判断表达式能否当作常量。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>ExprSet</code></td><td>一起求值的一组顶层 <code>Expr</code>，负责公共子表达式复用与重置</td><td><code>expression/Expr.h:701-711</code></td></tr>
+<tr><td><code>VectorFunction</code></td><td>整列函数接口，核心是 <code>apply(rows, args, outputType, context, result)</code></td><td><code>expression/VectorFunction.h:79-84</code></td></tr>
+<tr><td><code>EvalCtx</code></td><td>一次求值的上下文：基行、错误集合、剥离后的字段、是否最终选择集</td><td><code>expression/EvalCtx.h:218-220</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：从 TypedExpr 到可执行的 ExprSet</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch05-flow-1.svg" alt="编译流程（ExprSet 构造到 compileExpressions）" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 5-1 编译流程（<code>ExprSet</code> 构造 → <code>compileExpressions</code>）（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>构造 <code>ExprSet</code> 触发编译：创建作用域、复用已编译的子表达式、递归编译输入并展平。</li>
+  <li>遇到 <code>CallTypedExpr</code> 时按“特殊形式表 → 向量函数表 → 简单函数表”的顺序解析函数名，再用签名绑定确定实现。</li>
+  <li>计算表达式元数据并做常量折叠；折叠失败（用户错误）时保留原表达式，错误延迟到运行期。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// expression/ExprCompiler.cpp:416-444（节选，省略返回类型校验与报错分支）
+} else if (auto call = dynamic_cast&lt;const core::CallTypedExpr*&gt;(expr.get())) {
+  if (auto specialForm = specialFormRegistry().getSpecialForm(call-&gt;name())) {
+    result = specialForm-&gt;constructSpecialForm(...);
+  } else if (auto functionWithMetadata = getVectorFunctionWithMetadata(
+                 call-&gt;name(), inputTypes, getConstantInputs(compiledInputs), config)) {
+    result = std::make_shared&lt;Expr&gt;(
+        resultType, std::move(compiledInputs),
+        functionWithMetadata-&gt;first, functionWithMetadata-&gt;second,
+        call-&gt;name(), trackCpuUsage);
+  } else if (auto simpleFunctionEntry =
+                 simpleFunctions().resolveFunction(call-&gt;name(), inputTypes)) {
+    ...
+    auto func = simpleFunctionEntry-&gt;createFunction()-&gt;createVectorFunction(...);
+    result = std::make_shared&lt;Expr&gt;(...);
+  }
+}
+// 记住顺序：特殊形式 → 向量函数 → 简单函数</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>特殊形式（<code>SpecialForm</code>）</td><td>需要自定义参数求值或错误处理的表达式（如 cast、AND/OR），重写 <code>evalSpecialForm</code></td><td><code>expression/Expr.h:211-214</code>、<code>expression/SpecialForm.h:22</code></td></tr>
+<tr><td>默认空值行为（<code>defaultNullBehavior</code>）</td><td>任一入参为 NULL 则结果为 NULL，引擎保证 <code>apply</code> 看不到这些行</td><td><code>expression/FunctionMetadata.h:39-42</code></td></tr>
+<tr><td><code>SignatureBinder</code></td><td>用实参类型解析签名中的类型变量与整数变量，并计算返回类型</td><td><code>expression/SignatureBinder.h:60-68</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：特殊形式与向量函数重名时，解析器先选哪个？</summary>
+<p>特殊形式优先：<code>ExprCompiler</code> 先查特殊形式表，再查向量函数表，最后查简单函数表（<code>expression/ExprCompiler.cpp:416-425</code>）。想让 cast 行为生效，必须注册 <code>FunctionCallToSpecialForm</code>，只注册同名向量函数无效。</p>
+</details>
+<details class="case">
+<summary>自测 2：UDF 抛出普通的 <code>std::exception</code> 会怎样？</summary>
+<p>velox 在 <code>applyFunction</code> 中把非 <code>VeloxException</code> 转为 <code>VELOX_USER_FAIL</code>；需要行级错误时应通过 <code>context.setError</code> 报告（<code>expression/Expr.cpp:1529-1535</code>、<code>expression/EvalCtx.h:269</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：<code>isFinalSelection()</code> 为 false 时，函数实现写结果要注意什么？</summary>
+<p>只能写 <code>rows</code> 选中的行，并且先 <code>BaseVector::ensureWritable</code>；整列覆写会破坏其他行的结果（<code>expression/VectorFunction.h:56-73</code>）。</p>
+</details>
+
+<p><a href="../05-expression-eval.html#s3">链回原章 5.3 核心概念</a> · <a href="../05-expression-eval.html#s5">5.5 关键流程</a> · <a href="../05-expression-eval.html#s9">5.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch05-expression-eval.html">第 5 章类图</a></p>
+<p class="meta">上一张：<a href="card-04.html">第 4 章</a> · 下一张：<a href="card-06.html">第 6 章 函数库与注册机制</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

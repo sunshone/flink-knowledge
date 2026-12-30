@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实验 2：内存与溢写排查 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>实验 2：内存与溢写排查</h1>
+<p class="lead">目标：跑一个 velox 溢写单测建立直观感受；掌握“为什么没溢写”的排查清单；知道在 <code>OperatorStats</code> 里看哪几个溢写字段。对应原章：<a href="../08-memory-spill.html">第 8 章</a>、<a href="../07-exec-engine.html">第 7 章</a>。</p>
+<p class="meta">时长 60 分钟。前置：已读卡片 8、卡片 7；<code>flink-velox-unit-test</code> 技能可用，且 <code>velox4j</code> 曾构建过一次（单测脚本复用它下载的依赖）。</p>
+
+<h2 id="model">第 1 步　先记住四句话</h2>
+<table class="grid">
+<thead><tr><th>事实</th><th>说明</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>管理器与池树</td><td>进程级 <code>MemoryManager</code> 持有一个分配器和一个仲裁器，并创建根池；查询内存池是四层树：查询 / 任务 / 节点 / 算子池</td><td><code>common/memory/Memory.h:173-175</code>、<code>common/memory/MemoryPool.h:45-69</code></td></tr>
+<tr><td>仲裁</td><td>池容量不足时向仲裁器申请增长，仲裁器通过回收其他查询（溢写、中止）腾出容量</td><td><code>common/memory/MemoryArbitrator.h:62-73</code></td></tr>
+<tr><td>溢写</td><td>可溢写算子把 <code>RowContainer</code> 中的行按分区写入磁盘文件，释放内存</td><td><code>exec/Spiller.h:90-95</code></td></tr>
+<tr><td>GFV 的仲裁器</td><td>velox4j 用自定义 <code>ListenableArbitrator</code>（kind <code>VELOX4J</code>），不是 velox 的 <code>SharedArbitrator</code></td><td><code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="run">第 2 步　跑一个溢写单测</h2>
+<pre><code># 在 flink-velox-unit-test 技能目录下（或使用脚本绝对路径）
+bash bin/run_velox_test.sh velox_exec_test '*AllTypesSpillerTest.nonSortedSpillFunctions*'</code></pre>
+<ul class="points">
+  <li>目标 <code>velox_exec_test</code> 包含 <code>SpillerTest.cpp</code> 与 <code>SpillTest.cpp</code>（<code>exec/tests/CMakeLists.txt:36-86</code>）；该用例覆盖所有类型的分区溢写与读回。</li>
+  <li>期望：用例 PASS。跑完后对照源码看溢写主循环：算子 <code>reclaim()</code> 调溢写器 <code>spill()</code>，循环 <code>fillSpillRuns()</code> + <code>runSpill()</code> 直到取完行（<code>exec/Spiller.cpp:65-80</code>）。</li>
+  <li>记录溢写量的结构是 <code>common::SpillStats</code>（<code>common/base/SpillStats.h:27-40</code>）：<code>spillRuns</code>、<code>spilledInputBytes</code>、<code>spilledBytes</code>、<code>spilledRows</code>、<code>spilledPartitions</code>、<code>spilledFiles</code>。</li>
+</ul>
+
+<h2 id="checklist">第 3 步　排查清单：症状 → 判定 → 锚点</h2>
+<table class="grid">
+<thead><tr><th>症状</th><th>先查什么</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>完全不溢写</td><td><code>spill_enabled</code> 默认 false；<code>makeSpillConfig()</code> 在它为 false 时直接返回 <code>nullopt</code>，算子拿不到 <code>SpillConfig</code> 就不能溢写</td><td><code>core/QueryConfig.h:749</code>、<code>exec/Driver.cpp:109-113</code>、<code>exec/Operator.h:592-595</code></td></tr>
+<tr><td>开了全局开关仍不溢写</td><td>算子级开关是否存在（默认 true）；节点是否满足溢写条件（如窗口需有分区键）；溢写目录是否可用</td><td><code>core/QueryConfig.h:753-781</code>、<code>core/PlanNode.h:4422-4423</code>、<code>exec/Driver.cpp:109-113</code></td></tr>
+<tr><td>怎么调都不回收</td><td>仲裁器 kind 为空得到 Noop 仲裁器，<code>growCapacity</code> 直接抛错、不会回收；无仲裁器时期待溢写不成立</td><td><code>common/memory/MemoryArbitrator.cpp:96-109</code></td></tr>
+<tr><td>按 SharedArbitrator 键名配参数无效</td><td>GFV 用 velox4j <code>ListenableArbitrator</code>，仅识别其自定义的三个键（如 <code>memory-pool-transfer-capacity</code>）</td><td><code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:27-35</code></td></tr>
+<tr><td>溢写池判断不对</td><td><code>spillMemoryPool()</code> 取进程级实例，velox4j 自建了另一个 MemoryManager；必须用同一实例判断</td><td><code>common/memory/Memory.cpp:398-403</code>、<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:254-255</code></td></tr>
+<tr><td>回收字节数对不上</td><td>算子 <code>reclaim()</code> 返回 void；释放量由 <code>ScopedReclaimedBytesRecorder</code> 按预留差值计算，再由仲裁器 <code>shrink()</code> 归还容量</td><td><code>exec/Operator.h:409-418</code>、<code>exec/Operator.cpp:769-783</code></td></tr>
+<tr><td>回收量为 0</td><td>在不可回收区内触发大分配时回收器直接返回 0；需用 <code>ReclaimableSectionGuard</code> 临时放开</td><td><code>exec/Operator.cpp:756-765</code>、<code>exec/Operator.h:488-506</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="stats">第 4 步　看 OperatorStats 的溢写字段</h2>
+<table class="grid">
+<thead><tr><th>字段</th><th>含义</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>spilledInputBytes</code></td><td>准备溢写时在内存中的字节数</td><td><code>exec/OperatorStats.h:158</code></td></tr>
+<tr><td><code>spilledBytes</code></td><td>实际写到文件的字节数（开压缩时是压缩后字节）</td><td><code>exec/OperatorStats.h:161</code></td></tr>
+<tr><td><code>spilledRows</code></td><td>溢写的行数</td><td><code>exec/OperatorStats.h:164</code></td></tr>
+<tr><td><code>spilledPartitions</code></td><td>溢写分区数</td><td><code>exec/OperatorStats.h:167</code></td></tr>
+<tr><td><code>spilledFiles</code></td><td>当前溢写文件数</td><td><code>exec/OperatorStats.h:170</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="flow">第 5 步　溢写流程 5 步（对照卡片 8 的分配图）</h2>
+<ol class="steps">
+  <li><code>DriverCtx::makeSpillConfig()</code> 检查 <code>spill_enabled</code> 与溢写目录，决定是否产生 <code>SpillConfig</code>（<code>exec/Driver.cpp:109-113</code>）。</li>
+  <li>算子 <code>reclaim()</code> 调用溢写器的 <code>spill()</code>，循环 <code>fillSpillRuns()</code> + <code>runSpill()</code>（<code>exec/Spiller.cpp:65-80</code>）。</li>
+  <li><code>fillSpillRuns()</code> 按哈希定位分区并填充 <code>SpillRun</code>，达到 <code>maxSpillRunRows</code> 结束本轮（<code>exec/Spiller.cpp:82-137</code>）。</li>
+  <li><code>runSpill()</code> 为每个非空分区写文件：<code>writeSpill()</code> 提取最多 64 行/256KB 的向量追加到分区（<code>exec/Spiller.cpp:139-214</code>）。</li>
+  <li>写完用 <code>finishSpill(partitionSet)</code> 把各分区的 <code>SpillFiles</code> 交给调用方；读取时用有序/无序 reader 合并（<code>exec/Spiller.h:34-35</code>、<code>exec/Spill.h:437-448</code>）。</li>
+</ol>
+
+<h2 id="checklist2">验收清单</h2>
+<table class="grid">
+<thead><tr><th>检查项</th><th>通过标准</th></tr></thead>
+<tbody>
+<tr><td>单测</td><td>溢写用例 PASS，能说出它验证的是哪类溢写（全类型非排序溢写）</td></tr>
+<tr><td>开关</td><td>能背出“全局 <code>spill_enabled</code> 默认 false + 算子级默认 true + 需溢出目录”三件套与锚点</td></tr>
+<tr><td>仲裁</td><td>能说明 Noop 仲裁器为什么不回收，GFV 为什么用 <code>ListenableArbitrator</code></td></tr>
+<tr><td>统计</td><td>能在 <code>OperatorStats</code> 指出 5 个溢写字段并说明各自的含义</td></tr>
+<tr><td>边界</td><td>能说出 GFV 是否开启 <code>spill_enabled</code> 仍待核实</td></tr>
+</tbody>
+</table>
+
+<h2 id="bounds">边界</h2>
+<ul class="points">
+  <li>本实验未在本知识库交付时实际执行；命令与锚点均来自 velox 仓库源码与技能 <code>flink-velox-unit-test</code> 的入口说明。</li>
+  <li>GFV 运行时是否经查询配置开启 <code>spill_enabled</code> 在知识库中标注为“（待核实）”（<code>core/QueryConfig.h:749</code>；gluten-flink 与 velox4j 主代码未检索到设置该配置的代码）；本实验只覆盖 velox 内核对溢写机制的理解与排查。</li>
+  <li>实验不涉及 AsyncDataCache 内部实现与连接器缓冲写盘（超纲，属第 8、9 章边界）。</li>
+</ul>
+
+<p><a href="../08-memory-spill.html#s5">原章 8.5 关键流程</a> · <a href="../08-memory-spill.html#s9">8.9 常见陷阱</a> · <a href="../07-exec-engine.html#s8">第 7 章 7.8 GFV 关注点</a> · <a href="card-08.html">卡片 8</a> · <a href="index.html">培训入口</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

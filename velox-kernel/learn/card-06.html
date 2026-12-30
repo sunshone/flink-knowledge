@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 6 章 函数库与注册机制 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 6 章 函数库与注册机制 · 一页版</h1>
+<p class="lead">这一层把“函数名 + 实参类型”变成一个可执行的 C++ 函数对象。注册表在 <code>expression/</code> 下，注册入口和函数实现在 <code>functions/</code> 下；GFV 新增的 Flink 语义函数放在 <code>functions/flinksql/</code>。</p>
+<p class="meta">对应原章：<a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>；卡片 6/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>维护两张进程级注册表：简单函数表（逐行 UDF）与向量函数表（整列函数）；按“函数名 + 实参类型”选出唯一实现。</li>
+  <li>用逻辑签名（含类型变量）表达支持的类型组合，用物理签名区分同一逻辑签名下的多个 C++ 实现，优先级决定选哪一个。</li>
+  <li>提供命名空间：prestosql / sparksql / flinksql 共用同一张表，运行期没有命名空间隔离，靠“函数名 + 签名”覆盖。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>SimpleFunctionRegistry</code></td><td>简单函数表：名字 → 签名 → 多个实现；<code>resolveFunction(name, argTypes)</code> 选出唯一实现</td><td><code>expression/SimpleFunctionRegistry.h:63</code></td></tr>
+<tr><td><code>VectorFunction</code></td><td>整列求值接口（<code>apply</code>）；向量函数表独立于简单函数表</td><td><code>expression/VectorFunction.h:36</code>、<code>expression/VectorFunction.h:244</code></td></tr>
+<tr><td><code>SimpleFunctionAdapter</code></td><td>把逐行 UDF 包装成 <code>VectorFunction</code>，负责解码参数、过滤空值、写结果</td><td><code>expression/SimpleFunctionAdapter.h:68</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：从函数名到具体实现</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch06-flow-1.svg" alt="一次函数调用：从按名解析到绑定具体函数" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 6-1 一次函数调用：从按名解析到绑定具体函数（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>计划侧带入函数名与返回类型；<code>ExprCompiler</code> 先查特殊形式表，再查向量函数表并逐个签名 <code>tryBind</code>。</li>
+  <li>向量路径成功后调用工厂并返回元数据；失败则转查简单函数表，按物理类型与最低优先级选实现。</li>
+  <li>校验计划返回类型等价后，经工厂创建 <code>SimpleFunctionAdapter</code>，与向量路径一样包装成 <code>Expr</code> 节点。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// functions/flinksql/LogicalFunctions.h:31-40（最小简单 UDF：Flink 的 x IS TRUE）
+template &lt;typename T&gt;
+struct IsTrueFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+
+  FOLLY_ALWAYS_INLINE void callNullable(
+      out_type&lt;bool&gt;&amp; result,
+      const arg_type&lt;bool&gt;* x) {
+    result = (x != nullptr) &amp;&amp; *x;
+  }
+};
+
+// functions/flinksql/registration/LogicalFunctionsRegistration.cpp:45
+registerFunction&lt;IsTrueFunction, bool, bool&gt;({prefix + "is_true"});</code></pre>
+<p>读法：<code>callNullable</code> 才收得到 NULL 行（<code>x == nullptr</code> 时结果为 false，永不返回 NULL）；注册时 <code>prefix</code> 在 FLINK preset 下是空串，所以函数名就是 <code>is_true</code>（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code>）。</p>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>逻辑签名 / 物理签名</td><td>逻辑签名用类型变量描述参数与返回类型；物理签名是 UDF 模板参数对应的具体 Velox 类型列表</td><td><code>expression/FunctionSignature.h:110</code>、<code>core/SimpleFunctionMetadata.h:189</code></td></tr>
+<tr><td>默认空值行为（<code>defaultNullBehavior</code>）</td><td>任一入参为 NULL 则结果为 NULL，不调用函数实现；需要处理 NULL 就实现 <code>callNullable</code></td><td><code>expression/FunctionMetadata.h:42</code></td></tr>
+<tr><td>命名空间 / prefix</td><td>三组注册入口共用一个进程内注册表；prefix 拼在函数名前，但 FLINK preset 用空 prefix</td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>、<code>expression/SimpleFunctionRegistry.cpp:44-66</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：为什么 <code>velox::resolveFunction</code> 与编译期的匹配顺序可能不同？</summary>
+<p><code>velox::resolveFunction</code> 先查简单函数再查向量函数（<code>functions/FunctionRegistry.cpp:119-129</code>）；<code>ExprCompiler</code> 按“特殊形式 → 向量函数 → 简单函数”解析（<code>expression/ExprCompiler.cpp:416-453</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：UDF 只写 <code>call(out, const arg_type&lt;T&gt;&amp;)</code>，为什么收不到 NULL 行？</summary>
+<p>未实现 <code>callNullable</code> 时 <code>is_default_null_behavior = true</code>，框架直接短路为 NULL（<code>core/SimpleFunctionMetadata.h:870</code>）；需要处理 NULL 应实现 <code>callNullable(out, const arg_type&lt;T&gt;*)</code>（<code>functions/flinksql/LogicalFunctions.h:35</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：新增 flinksql 函数只注册就能被 Flink 查询调到吗？</summary>
+<p>不能。velox 注册是必要但不充分：还要在 gluten planner 的 <code>RexCallConverterFactory</code> 中加映射条目，并在 GFV 上冒烟验证（<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code>；实验 1 只走到 velox 单测层）。</p>
+</details>
+
+<p><a href="../06-functions-registry.html#s3">链回原章 6.3 核心概念</a> · <a href="../06-functions-registry.html#s5">6.5 关键流程</a> · <a href="../06-functions-registry.html#s9">6.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch06-functions-registry.html">第 6 章类图</a></p>
+<p class="meta">上一张：<a href="card-05.html">第 5 章</a> · 下一张：<a href="card-07.html">第 7 章 执行引擎</a> · 动手：<a href="lab-01-flinksql-function.html">实验 1</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

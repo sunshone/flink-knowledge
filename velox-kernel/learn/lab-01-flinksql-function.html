@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实验 1：注册一个 flinksql 函数 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>实验 1：注册一个 flinksql 函数</h1>
+<p class="lead">目标：以 flinksql 的布尔谓词 <code>is_true</code> 为样板，读懂一个简单 UDF 的“实现 → 注册 → 单测”三处代码；再照模板加一个测试函数，亲手验证默认空值行为（<code>call</code> 与 <code>callNullable</code> 的差别）。</p>
+<p class="meta">时长 60–90 分钟。前置：已读卡片 6、卡片 5；<code>flink-velox-unit-test</code> 技能可用，且 <code>velox4j</code> 曾构建过一次（单测脚本复用它下载的依赖）。对应原章：<a href="../06-functions-registry.html">第 6 章</a>、<a href="../05-expression-eval.html">第 5 章</a>。</p>
+
+<h2 id="why">为什么用 <code>is_true</code> 做样板</h2>
+<p>Flink 的 <code>x IS TRUE</code> 是三值逻辑谓词：输入 TRUE / FALSE / NULL 时，结果分别是 TRUE / FALSE / FALSE，<b>永不返回 NULL</b>。默认空值行为会把 NULL 行短路成 NULL，所以这个函数必须自己用 <code>callNullable</code> 接管空值处理。它正好把“默认空值行为”和“怎么写一个简单 UDF”浓缩在十行代码里。</p>
+
+<h2 id="read">第 1 步　读三处代码</h2>
+<table class="grid">
+<thead><tr><th>位置</th><th>看什么</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>函数实现</td><td><code>IsTrueFunction</code>：<code>VELOX_DEFINE_FUNCTION_TYPES(T)</code> + <code>callNullable(out, const arg_type&lt;bool&gt;*)</code>；<code>x == nullptr</code> 时结果 false</td><td><code>functions/flinksql/LogicalFunctions.h:31-40</code></td></tr>
+<tr><td>函数注册</td><td><code>registerFunction&lt;IsTrueFunction, bool, bool&gt;({prefix + "is_true"})</code>；同组还有 <code>is_false</code> / <code>is_not_true</code> / <code>is_not_false</code></td><td><code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:39-47</code></td></tr>
+<tr><td>命名空间注册入口</td><td><code>registerFunctions(prefix)</code> 调用各家族注册；FLINK preset 用空 prefix 调用它</td><td><code>functions/flinksql/registration/RegistrationFunctions.cpp:20-31</code>、<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code></td></tr>
+<tr><td>单测写法</td><td><code>LogicalFunctionsTest</code> 里用 <code>makeCall("is_true", {boolField()})</code> 直接构造表达式，<code>evaluateBool</code> 求值；<code>isTrueTruthTable</code> 覆盖 <code>{true,false,NULL}</code> 三行</td><td><code>functions/flinksql/tests/LogicalFunctionsTest.cpp:94-105</code></td></tr>
+</tbody>
+</table>
+
+<pre><code>// functions/flinksql/LogicalFunctions.h:31-40（本次要读透的实现）
+template &lt;typename T&gt;
+struct IsTrueFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+
+  FOLLY_ALWAYS_INLINE void callNullable(
+      out_type&lt;bool&gt;&amp; result,
+      const arg_type&lt;bool&gt;* x) {
+    result = (x != nullptr) &amp;&amp; *x;
+  }
+};</code></pre>
+
+<h2 id="run">第 2 步　跑现有单测</h2>
+<pre><code># 在 flink-velox-unit-test 技能目录下（或使用脚本绝对路径）
+bash bin/run_velox_test.sh velox_functions_flinksql_test 'LogicalFunctionsTest.*'</code></pre>
+<ul class="points">
+  <li>目标名 <code>velox_functions_flinksql_test</code>（<code>functions/flinksql/tests/CMakeLists.txt:15-30</code>）；只看 <code>is_true</code> 的真值表可以收窄为 <code>'LogicalFunctionsTest.isTrueTruthTable'</code>。</li>
+  <li>期望：目标编译通过、筛选出的用例全部 PASS；重点看 <code>isTrueTruthTable</code> 对 NULL 行断言 <code>valueAt(2) == false</code> 且输出无 null（<code>functions/flinksql/tests/LogicalFunctionsTest.cpp:94-105</code>）。</li>
+  <li>这一步只改阅读顺序，不改代码；跑通后再继续动手。</li>
+</ul>
+
+<h2 id="lab">第 3 步　动手：用 <code>always_true</code> 观察默认空值行为</h2>
+<p>下面是一个<b>专为演练</b>的小函数，不进入 GFV 语义（练习完成后请还原工作区）。它只依赖现有文件名，不需要改 CMake。</p>
+
+<ol class="steps">
+  <li>在 <code>velox/functions/flinksql/LogicalFunctions.h</code> 末尾新增两个候选实现（先只启用 <code>AlwaysTrueFunction</code>）：
+<pre><code>// 变体 A：普通 call —— 未实现 callNullable，默认空值行为生效
+template &lt;typename T&gt;
+struct AlwaysTrueFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+  FOLLY_ALWAYS_INLINE void call(out_type&lt;bool&gt;&amp; result, const arg_type&lt;bool&gt;&amp; /*x*/) {
+    result = true;
+  }
+};
+
+// 变体 B：callNullable —— 自己接管 NULL 行（留到后面再切换）
+template &lt;typename T&gt;
+struct AlwaysTrueNullableFunction {
+  VELOX_DEFINE_FUNCTION_TYPES(T);
+  FOLLY_ALWAYS_INLINE void callNullable(out_type&lt;bool&gt;&amp; result, const arg_type&lt;bool&gt;* /*x*/) {
+    result = true;
+  }
+};</code></pre>
+  </li>
+  <li>在 <code>velox/functions/flinksql/registration/LogicalFunctionsRegistration.cpp</code> 的 <code>registerLogicalFunctions(prefix)</code> 里追加一行：
+<pre><code>registerFunction&lt;AlwaysTrueFunction, bool, bool&gt;({prefix + "always_true"});</code></pre>
+  </li>
+  <li>在 <code>velox/functions/flinksql/tests/LogicalFunctionsTest.cpp</code> 里加入一个用例（复用已有的 <code>truthTableData()</code> 与 <code>evaluateBool()</code>）：
+<pre><code>TEST_F(LogicalFunctionsTest, alwaysTrueDefaultNull) {
+  flinksql::registerFunctions("");
+  VectorPtr owner;
+  auto* result = evaluateBool(
+      makeCall("always_true", {boolField()}), truthTableData(), owner);
+  ASSERT_EQ(result-&gt;size(), 3);
+  EXPECT_TRUE(result-&gt;valueAt(0));    // TRUE  -&gt; TRUE
+  EXPECT_TRUE(result-&gt;valueAt(1));    // FALSE -&gt; TRUE
+  EXPECT_TRUE(result-&gt;isNullAt(2));   // NULL  -&gt; NULL（默认空值行为短路）
+}</code></pre>
+  </li>
+  <li>重跑单测：
+<pre><code>bash bin/run_velox_test.sh velox_functions_flinksql_test 'LogicalFunctionsTest.alwaysTrueDefaultNull'</code></pre>
+  若 PASS：说明 <code>call</code> 版本在 NULL 行上被框架短路为 NULL，函数实现看不到那一行（<code>expression/FunctionMetadata.h:39-42</code>、<code>core/SimpleFunctionMetadata.h:870</code>）。</li>
+  <li>把注册行改成变体 B（<code>AlwaysTrueNullableFunction</code>），把测试里的 <code>isNullAt(2)</code> 改为 <code>EXPECT_TRUE(result-&gt;valueAt(2))</code>，再跑一次；PASS 说明 <code>callNullable</code> 接管后 NULL 行输出 TRUE。</li>
+  <li>写下一句结论并对照卡片 6：<b>不实现 <code>callNullable</code> 时，任一入参为 NULL 的行不会调用函数实现，结果直接为 NULL。</b></li>
+  <li>清理演练改动（如果只做练习，不提交）：
+<pre><code>git -C "$(jq -r '.repos["velox"].path' .gfvbot/env.json)" checkout -- \
+  velox/functions/flinksql/LogicalFunctions.h \
+  velox/functions/flinksql/registration/LogicalFunctionsRegistration.cpp \
+  velox/functions/flinksql/tests/LogicalFunctionsTest.cpp</code></pre>
+  </li>
+</ol>
+
+<h2 id="chain">第 4 步　把链路说完整</h2>
+<table class="grid">
+<thead><tr><th>环节</th><th>在哪</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>注册表</td><td>简单函数表存“名字 → 签名 → 实现”</td><td><code>expression/SimpleFunctionRegistry.h:63</code></td></tr>
+<tr><td>编译期解析</td><td><code>ExprCompiler</code> 依次查特殊形式表、向量函数表、简单函数表；简单函数经 <code>SimpleFunctionAdapter</code> 包装</td><td><code>expression/ExprCompiler.cpp:416-453</code>、<code>expression/SimpleFunctionAdapter.h:68</code></td></tr>
+<tr><td>GFV 加载</td><td><code>initForFlink()</code> 先 sparksql 基线，再 <code>functions::flinksql::registerFunctions()</code>（空 prefix）</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code></td></tr>
+<tr><td>gluten 映射</td><td>Flink 函数名要能到达 velox 函数，还需在 <code>RexCallConverterFactory</code> 有映射条目；本实验只走到 velox 单测层</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code></td></tr>
+</tbody>
+</table>
+
+<div class="note">
+  <p><b>再往上一层（可选）。</b>如果要让新函数在真实 GFV 查询里生效，需按 <code>flink-velox-flinksql-registration</code> 技能补 gluten 映射条目，再按 <code>flink-velox-build</code> 重新构建并部署、用单条 SQL 冒烟。真正新增表达式函数时，还必须在 <code>functions/flinksql/tests/</code> 覆盖类型矩阵与 NULL/边界行为，并在 <code>registration/CMakeLists.txt</code> 或 <code>tests/CMakeLists.txt</code> 登记新文件（当前只需要改已有文件，故无 CMake 改动）。</p>
+</div>
+
+<h2 id="checklist">验收清单</h2>
+<table class="grid">
+<thead><tr><th>检查项</th><th>通过标准</th></tr></thead>
+<tbody>
+<tr><td>样板阅读</td><td>能指出 <code>is_true</code> 的实现、注册、单测三处位置与锚点</td></tr>
+<tr><td>现有单测</td><td><code>LogicalFunctionsTest.*</code> 全部 PASS</td></tr>
+<tr><td>变体 A</td><td><code>alwaysTrueDefaultNull</code> PASS，且 NULL 行结果为 NULL</td></tr>
+<tr><td>变体 B</td><td>改用 <code>callNullable</code> 后 NULL 行结果为 TRUE，用例 PASS</td></tr>
+<tr><td>结论</td><td>能用一句话说明 <code>defaultNullBehavior</code> 与 <code>callNullable</code> 的关系（锚点 <code>expression/FunctionMetadata.h:39-42</code>）</td></tr>
+<tr><td>工作区</td><td>练习代码已还原（或明确标记为演练分支，不提交）</td></tr>
+</tbody>
+</table>
+
+<h2 id="bounds">边界</h2>
+<ul class="points">
+  <li>本实验未在本知识库交付时实际执行；命令与锚点均来自 velox 仓库源码与技能 <code>flink-velox-unit-test</code> 的入口说明。</li>
+  <li>实验只到 velox C++ 单测层，不覆盖 gluten 映射、构建部署与 GFV 查询验证；这些属于 <code>stateless-expression-development</code> 工作流。</li>
+  <li><code>always_true</code> 是演练用函数，不是 Flink 语义函数，不得合入产品代码。</li>
+</ul>
+
+<p><a href="../06-functions-registry.html#s5">原章 6.5 关键流程</a> · <a href="../06-functions-registry.html#s9">6.9 常见陷阱</a> · <a href="card-06.html">卡片 6</a> · <a href="index.html">培训入口</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

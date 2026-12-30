@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>术语表 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>术语表</h1>
+<p class="lead">按章分组的核心术语，每条一句话说明并给出首个源码锚点；括号里的章号是首次出现的位置。卡片里遇到不认识的词先查这里，再点链接回原章。</p>
+<p class="meta">共 80 条。锚点格式与全站一致：相对 <code>repos/velox/velox/</code> 的路径加行号；跨仓库带 <code>gluten:</code> / <code>velox4j:</code> 前缀。</p>
+
+<p class="toc">
+  <a href="#ch01">第 1 章 公共基础层</a><br>
+  <a href="#ch02">第 2 章 类型系统</a><br>
+  <a href="#ch03">第 3 章 向量与编码</a><br>
+  <a href="#ch04">第 4 章 Plan 表示与接入</a><br>
+  <a href="#ch05">第 5 章 表达式编译与求值</a><br>
+  <a href="#ch06">第 6 章 函数库与注册机制</a><br>
+  <a href="#ch07">第 7 章 执行引擎</a><br>
+  <a href="#ch08">第 8 章 内存管理与溢写/仲裁</a><br>
+  <a href="#ch09">第 9 章 连接器、文件格式与序列化</a><br>
+  <a href="#ch10">第 10 章 上游基线与 GFV 增项边界</a>
+</p>
+
+<h2 id="ch01">第 1 章 公共基础层</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>错误来源（error source）</td><td><code>USER</code> / <code>RUNTIME</code> / <code>SYSTEM</code> 三值字符串，区分坏输入与内部异常</td><td><code>common/base/VeloxException.h:40-56</code></td></tr>
+<tr><td>错误码（error code）</td><td>不是枚举，而是 <code>folly::fixed_string</code> 常量，分用户错误码与运行时错误码两组</td><td><code>common/base/VeloxException.h:58-132</code></td></tr>
+<tr><td><code>Status</code></td><td>可值拷贝的错误值对象；<code>state_ == nullptr</code> 即成功</td><td><code>common/base/Status.h:192-195</code></td></tr>
+<tr><td><code>ContinueFuture</code></td><td><code>folly::SemiFuture&lt;folly::Unit&gt;</code> 的别名，表示“可继续了”的信号</td><td><code>common/future/VeloxPromise.h:65</code></td></tr>
+<tr><td><code>ConfigBase</code></td><td>以 <code>unordered_map&lt;string,string&gt;</code> 为存储、带读写锁的配置容器</td><td><code>common/config/Config.h:50-159</code></td></tr>
+<tr><td><code>Entry&lt;T&gt;</code></td><td>把键、默认值、序列化、反序列化绑在一起的定义</td><td><code>common/config/Config.h:52-77</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch02">第 2 章 类型系统</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>TypeKind</code></td><td>运行期类型标签；复合类型从 30 起，为新增标量预留空间</td><td><code>type/Type.h:66-88</code></td></tr>
+<tr><td><code>Type</code> / <code>TypePtr</code></td><td>不可变类型树，以 <code>shared_ptr&lt;const Type&gt;</code> 共享，同时可序列化</td><td><code>type/Type.h:397</code>、<code>type/Type.h:442</code></td></tr>
+<tr><td>逻辑类型 vs 物理类型</td><td><code>name()</code> 是逻辑类型名，<code>kindName()</code> 是物理类型名，多个逻辑类型可共享物理名</td><td><code>type/Type.h:482-492</code></td></tr>
+<tr><td><code>TypeTraits&lt;KIND&gt;::NativeType</code></td><td>类型在向量中的物理表示；脱离向量后的拷贝用 <code>DeepCopiedType</code></td><td><code>type/Type.h:240-250</code></td></tr>
+<tr><td><code>variant</code></td><td>脱离向量存储、带 <code>TypeKind</code> 的单个值</td><td><code>type/Variant.h:157</code></td></tr>
+<tr><td><code>Subfield</code> / <code>Filter</code></td><td>嵌套列的访问路径；可下推到读取器的简单过滤条件</td><td><code>type/Subfield.h:56</code>、<code>type/Filter.h:71</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch03">第 3 章 向量与编码</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>向量（vector）</td><td>一列 <code>length_</code> 行的类型化值，带可选 null 位图</td><td><code>vector/BaseVector.h:52</code></td></tr>
+<tr><td>编码（encoding）</td><td>同一逻辑列的物理布局；<code>BaseVector::encoding()</code> 返回枚举值</td><td><code>vector/BaseVector.h:88</code></td></tr>
+<tr><td>FLAT</td><td>定宽值数组加 null 位图，最通用的可写形态</td><td><code>vector/FlatVector.h:580</code></td></tr>
+<tr><td>CONSTANT / DICTIONARY</td><td>整列同一个值 / 整列是基向量按 <code>indices_</code> 的映射</td><td><code>vector/ConstantVector.h:37</code>、<code>vector/DictionaryVector.h:37</code></td></tr>
+<tr><td>SEQUENCE / BIASED</td><td>游程编码 / 每值减去公共 bias 后用更窄整型存储</td><td><code>vector/SequenceVector.h:26</code>、<code>vector/BiasVector.h:56</code></td></tr>
+<tr><td><code>DecodedVector</code></td><td>把任意包装编码归一为“基向量 + 索引 + 合并 nulls”的只读视图</td><td><code>vector/DecodedVector.h:32</code></td></tr>
+<tr><td><code>SelectivityVector</code></td><td>位图形式的“选中行集合”，过滤时原地传递，不重排数据</td><td><code>vector/SelectivityVector.h:33</code></td></tr>
+<tr><td><code>Buffer</code></td><td>向量的实际载荷内存；<code>AlignedBuffer</code> 自有内存，<code>BufferView</code> 是外部内存视图</td><td><code>buffer/Buffer.h:35</code>、<code>buffer/Buffer.h:37</code></td></tr>
+<tr><td>null 位图约定</td><td>位置 1 表示非 null，清零才是 null；<code>nulls_ == nullptr</code> 表示确定无 null</td><td><code>common/base/Nulls.h:26</code>、<code>vector/BaseVector.h:98</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch04">第 4 章 Plan 表示与接入</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>PlanNode</code></td><td>一个算子的不可变逻辑表示，持有 id、输出类型与源节点列表</td><td><code>core/PlanNode.h:154</code></td></tr>
+<tr><td><code>PlanNodeId</code></td><td>节点的字符串标识，序列化时写入 <code>obj["id"]</code></td><td><code>core/PlanNode.h:160</code></td></tr>
+<tr><td><code>PlanFragment</code></td><td>根 PlanNode 加执行策略与分组执行叶子集合，用于构造 Task</td><td><code>core/PlanFragment.h:42</code></td></tr>
+<tr><td><code>ExecutionStrategy</code></td><td>kUngrouped 或 kGrouped，决定 split 如何分配给 Driver</td><td><code>core/PlanFragment.h:27</code></td></tr>
+<tr><td><code>ITypedExpr</code> / <code>TypedExprPtr</code></td><td>强类型表达式节点；PlanNode 的 projections/filter 持有其指针</td><td><code>core/ITypedExpr.h:29</code>、<code>core/ITypedExpr.h:26</code></td></tr>
+<tr><td><code>QueryCtx</code></td><td>查询级共享上下文：内存池、执行器、QueryConfig、连接器属性等</td><td><code>core/QueryCtx.h:33</code></td></tr>
+<tr><td><code>QueryConfig</code></td><td><code>ConfigBase</code> 的只读包装，构造时校验，不允许运行中修改</td><td><code>core/QueryConfig.h:28</code></td></tr>
+<tr><td><code>ISerializable</code></td><td>以 <code>folly::dynamic</code> 为载体的序列化接口，反序列化按名字查注册表</td><td><code>common/serialization/Serializable.h:84</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch05">第 5 章 表达式编译与求值</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Expr</code></td><td>编译产物：持有输入 <code>Expr</code>、可选 <code>VectorFunction</code> 与元数据</td><td><code>expression/Expr.h:141</code></td></tr>
+<tr><td><code>ExprSet</code></td><td>一起求值的一组顶层 <code>Expr</code>，负责公共子表达式复用与重置</td><td><code>expression/Expr.h:701-711</code></td></tr>
+<tr><td><code>EvalCtx</code></td><td>一次求值的上下文：基行、错误集合、剥离后的字段、是否最终选择集</td><td><code>expression/EvalCtx.h:218-220</code></td></tr>
+<tr><td>特殊形式（<code>SpecialForm</code>）</td><td>需要自定义参数求值或错误处理的表达式，重写 <code>evalSpecialForm</code></td><td><code>expression/Expr.h:211-214</code></td></tr>
+<tr><td><code>VectorFunction</code></td><td>对整列向量计算的函数抽象，核心接口是 <code>apply</code></td><td><code>expression/VectorFunction.h:79-84</code></td></tr>
+<tr><td><code>defaultNullBehavior</code></td><td>任一参数为 NULL 则结果为 NULL，引擎保证 <code>apply</code> 看不到这些行</td><td><code>expression/FunctionMetadata.h:39-42</code></td></tr>
+<tr><td>编码剥离（Peeling）</td><td>把输入列的公共包装外层剥掉，在内层行上计算后再包装回去</td><td><code>expression/PeeledEncoding.h:29-33</code></td></tr>
+<tr><td><code>SignatureBinder</code></td><td>用实参类型解析签名中的类型变量与整数变量，并计算返回类型</td><td><code>expression/SignatureBinder.h:60-68</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch06">第 6 章 函数库与注册机制</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>注册表（Registry）</td><td>进程级单例映射“函数名 → 签名 → 实现”，简单函数表与向量函数表各一张</td><td><code>expression/SimpleFunctionRegistry.cpp:22</code>、<code>expression/VectorFunction.cpp:60</code></td></tr>
+<tr><td>函数名规范化</td><td>注册与查找都先把名字转小写再作 key</td><td><code>expression/FunctionSignature.cpp:25</code></td></tr>
+<tr><td>逻辑签名（<code>FunctionSignature</code>）</td><td>用类型变量书写的参数/返回类型声明，如 <code>map(K,V) -&gt; array(K)</code></td><td><code>expression/FunctionSignature.h:110</code></td></tr>
+<tr><td>物理签名</td><td>UDF 模板参数对应的 Velox 类型列表，区分同一逻辑签名的多个 C++ 实现</td><td><code>core/SimpleFunctionMetadata.h:189</code></td></tr>
+<tr><td>优先级（priority）</td><td>按签名中泛型/变长的出现情况分级，数值小者优先</td><td><code>core/SimpleFunctionMetadata.h:167</code></td></tr>
+<tr><td>简单函数（Simple/UDF）</td><td>逐行 <code>call(out, args...)</code> 写法，由适配器转成向量函数</td><td><code>expression/SimpleFunctionAdapter.h:68</code></td></tr>
+<tr><td>向量函数（<code>VectorFunction</code>）</td><td>直接对整列求值，实现 <code>apply(...)</code></td><td><code>expression/VectorFunction.h:79</code></td></tr>
+<tr><td>有状态向量函数</td><td>每个表达式实例按输入类型与常量入参单独创建</td><td><code>expression/VectorFunction.h:265</code></td></tr>
+<tr><td>命名空间 / prefix</td><td>三组注册入口共用同一张表；prefix 拼在函数名前（FLINK preset 用空 prefix）</td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code>、<code>functions/flinksql/registration/LogicalFunctionsRegistration.cpp:45</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch07">第 7 章 执行引擎</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Task</code></td><td>执行一个 PlanFragment 的单元，持有 DriverFactory、Driver、内存池与统计</td><td><code>exec/Task.h:43</code></td></tr>
+<tr><td>执行模式（<code>kSerial</code> / <code>kParallel</code>）</td><td>调用线程经 <code>Task::next()</code> 同步执行 / 经 executor 多线程执行</td><td><code>exec/Task.h:46-54</code></td></tr>
+<tr><td><code>Pipeline</code> / <code>DriverFactory</code></td><td>一组首尾相接的 PlanNode 加末端消费者；DriverFactory 是 pipeline 的模板</td><td><code>exec/Driver.h:695-699</code></td></tr>
+<tr><td><code>Driver</code></td><td>pipeline 的一个并行实例，独占一条算子链，是调度、阻塞、取消的基本单位</td><td><code>exec/Driver.h:366</code></td></tr>
+<tr><td><code>Operator</code></td><td>算子基类，按 <code>needsInput</code>/<code>addInput</code>/<code>getOutput</code> 拉模型逐批处理</td><td><code>exec/Operator.h:224-231</code></td></tr>
+<tr><td><code>SourceOperator</code></td><td>pipeline 首个算子的基类，不接受输入</td><td><code>exec/Operator.h:708-735</code></td></tr>
+<tr><td><code>BlockingReason</code></td><td>阻塞原因枚举，如 kWaitForSplit、kWaitForJoinBuild、kWaitForMemory</td><td><code>exec/Driver.h:185-220</code></td></tr>
+<tr><td><code>BlockingState</code></td><td>Driver 阻塞时保存 future 与算子指针，future 完成后重新入队 Driver</td><td><code>exec/Driver.h:224-266</code></td></tr>
+<tr><td><code>JoinBridge</code></td><td>build pipeline 向 probe pipeline 交付哈希表的桥接对象</td><td><code>exec/JoinBridge.h:22</code></td></tr>
+<tr><td><code>OperatorStats</code> / <code>TaskStats</code></td><td>算子级 / 任务级 / 计划节点级统计</td><td><code>exec/OperatorStats.h:88</code>、<code>exec/TaskStats.h:51</code>、<code>exec/PlanNodeStats.h:38</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch08">第 8 章 内存管理与溢写/仲裁</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>内存池（<code>MemoryPool</code>）</td><td>提供分配接口并做用量记账；分 <code>kLeaf</code> 与 <code>kAggregate</code> 两种</td><td><code>common/memory/MemoryPool.h:94-104</code></td></tr>
+<tr><td>容量（capacity）</td><td>根池当前允许的预留上限，由仲裁器初始分配并动态调整</td><td><code>common/memory/MemoryPool.h:309-314</code></td></tr>
+<tr><td>最大容量（maxCapacity）</td><td>根池硬上限，只有根池持有该值</td><td><code>common/memory/MemoryPool.cpp:226</code></td></tr>
+<tr><td>预留（reservation）</td><td>叶池向上逐层传播的量化预留量，按 MB 粒度取整</td><td><code>common/memory/MemoryPool.h:473-484</code></td></tr>
+<tr><td><code>MemoryAllocator</code></td><td>真正向 OS 要内存的组件，提供连续/非连续两类分配</td><td><code>common/memory/MemoryAllocator.h:179-191</code></td></tr>
+<tr><td><code>MemoryArbitrator</code></td><td>在多个查询根池之间分配与回收容量的组件</td><td><code>common/memory/MemoryArbitrator.h:62-74</code></td></tr>
+<tr><td><code>MemoryReclaimer</code></td><td>池参与仲裁的钩子集合：进入/离开仲裁、可回收量、回收、中止</td><td><code>common/memory/MemoryArbitrator.h:287-305</code></td></tr>
+<tr><td>溢写（spill）</td><td>可溢写算子把数据序列化到磁盘文件以释放内存</td><td><code>exec/Spiller.h:90-95</code></td></tr>
+<tr><td>溢写分区</td><td>按哈希位把行划分为若干分区，每个分区对应一组溢写文件</td><td><code>exec/Spill.h:389-391</code></td></tr>
+<tr><td>不可回收区</td><td>算子正在执行且不允许被回收的状态</td><td><code>exec/Operator.h:481-487</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch09">第 9 章 连接器、文件格式与序列化</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Connector</code></td><td>按 connectorId 注册的对象，只负责创建 DataSource/DataSink</td><td><code>connectors/Connector.h:569</code></td></tr>
+<tr><td><code>ConnectorSplit</code></td><td>一个待处理数据分片的描述，含 connectorId、权重、可缓存标记</td><td><code>connectors/Connector.h:60</code></td></tr>
+<tr><td><code>DataSource</code></td><td>split 驱动的批式读取接口，<code>addSplit</code> 后反复 <code>next</code></td><td><code>connectors/Connector.h:260</code></td></tr>
+<tr><td><code>DataSink</code></td><td>写入接口：<code>appendData</code> → <code>finish</code> → <code>close</code></td><td><code>connectors/Connector.h:196</code></td></tr>
+<tr><td><code>ScanSpec</code></td><td>列级扫描计划树，节点带 channel、投影标记、过滤与常量值</td><td><code>dwio/common/ScanSpec.h:42</code></td></tr>
+<tr><td><code>Reader</code> / <code>RowReader</code></td><td>文件级（行数、统计、schema）与行级（按批读向量）两层读取抽象</td><td><code>dwio/common/Reader.h:172</code>、<code>dwio/common/Reader.h:43</code></td></tr>
+<tr><td><code>VectorSerde</code></td><td>向量序列化 SPI，Kind 分 kPresto / kCompactRow / kUnsafeRow</td><td><code>vector/VectorStream.h:201</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="ch10">第 10 章 上游基线与 GFV 增项边界</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>fork 基线 / 增项</td><td>三仓库都是上游 fork；增项指相对上游新增或修改的文件</td><td><code>velox4j:src/main/cpp/velox-ref.txt:1</code>、<code>gluten:gluten-flink/velox4j-ref.txt:1</code></td></tr>
+<tr><td>flinksql 命名空间</td><td><code>facebook::velox::functions::flinksql</code>，以空 prefix 注册、覆盖同名同签名条目</td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code></td></tr>
+<tr><td>注册覆盖</td><td><code>registerFunction</code> 模板默认 <code>overwrite = true</code>，同名同签名后注册者替换先注册者</td><td><code>functions/Registerer.h:46</code></td></tr>
+<tr><td>FLINK preset</td><td>velox4j 的初始化预设之一，当前实现为 sparksql 基线 + flinksql 覆盖</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Config.h:23</code></td></tr>
+<tr><td>RexCall 转换器</td><td>gluten-flink 中把一个 Flink RexCall 翻译成 velox4j <code>CallTypedExpr</code> 的策略对象</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverter.java:26</code></td></tr>
+<tr><td>TypedExpr JSON 桥接</td><td>gluten 在 Java 侧构造表达式/计划对象，经 Jackson 序列化，C++ 侧反序列化还原</td><td><code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code></td></tr>
+<tr><td><code>RecordClock</code></td><td>flinksql 时间函数共享的每线程记录级时钟</td><td><code>functions/flinksql/RecordClock.h:38</code></td></tr>
+</tbody>
+</table>
+
+<p class="meta">共 <b>80</b> 条（按章计数：6 + 6 + 9 + 8 + 8 + 9 + 10 + 10 + 7 + 7）。<a href="index.html">返回培训入口</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

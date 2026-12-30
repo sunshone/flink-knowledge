@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一条 SQL 在 GFV 里的旅程 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>一条 SQL 在 GFV 里的旅程</h1>
+<p class="lead">15 分钟看清全局：下面这条固定 SQL 从 Flink 出发，经过 gluten 与 velox4j，最后落到 velox 的算子和函数上执行，再把结果送回 Flink。读完你应该能指出 5 个参与者、5 段路，以及每段对应的原章。</p>
+<p class="meta">示例 SQL 只用于串讲流程，不需要此刻运行。所有结论与锚点来自现有总览页与第 3、4、6、7、10 章。</p>
+
+<pre class="sql"><code>SELECT id + 1 AS next_id,
+       replace(name, 'a', 'x') AS masked
+FROM t
+WHERE id &gt; 0</code></pre>
+
+<h2 id="overview">先看全景：谁把 SQL 送到 velox</h2>
+<p>下图把五次交接画在一张时序图上。先看图里 5 个参与者的顺序，下面再逐段展开。</p>
+<figure class="diagram" id="fig-journey">
+<div class="frame">
+<img src="../diagrams/gfv-query-path.svg" alt="GFV 栈中一次查询的路径" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption><b>图 0-1</b> GFV 栈中一次查询的路径（复用总览页的时序图）；每段的锚点见下表</figcaption>
+</figure>
+
+<table class="grid">
+<thead><tr><th>参与者</th><th>在旅程中的角色</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>Flink TaskManager 的算子线程</td><td>velox 的 Task 在这个线程上以串行方式同步执行</td><td><code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code>、<code>exec/Task.cpp:647</code></td></tr>
+<tr><td>gluten-flink 规划器</td><td>把 Flink Calc 节点替换成自己的算子树，直接构造 velox4j 的 Java PlanNode，不经过 Substrait</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code></td></tr>
+<tr><td>velox4j（Java 层）</td><td>承载 Java PlanNode，并把 Query 以 JSON 传给 C++ 层</td><td><code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61</code></td></tr>
+<tr><td>velox4j（C++ 层，JNI）</td><td>反序列化计划、按 FLINK preset 注册函数、创建 QueryCtx 时把 executor 传空</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code>、<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code></td></tr>
+<tr><td>velox 的 Task 与 Driver</td><td>编译表达式、按算子链逐批执行，导出前先展平结果向量</td><td><code>exec/Task.cpp:647</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code></td></tr>
+</tbody>
+</table>
+
+<h2 id="steps">五段旅程</h2>
+
+<h3>第 1 段　Flink 计划：Calc 节点被替换</h3>
+<p>Flink 优化后的计划里有一个 Calc 节点负责投影与过滤；gluten 用 <code>StreamExecCalc</code> 替换它，读取输入/输出的 <code>RowType</code>，并把 Flink 的 <code>RowType</code> 镜像成 velox4j 的 <code>RowType</code>。</p>
+<ul class="points">
+  <li>锚点：<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:124</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:128</code></li>
+  <li>你要记住：<b>类型先被镜像</b>，后面的表达式与计划都在 velox4j 的类型体系里描述。</li>
+</ul>
+
+<h3>第 2 段　表达式翻译：Flink RexCall 变成 CallTypedExpr</h3>
+<p><code>RexNodeConverter.toTypedExpr</code> 对每个 RexCall 调用 <code>RexCallConverterFactory</code>；工厂按 Flink 算子名筛出唯一转换器。示例里的 <code>replace</code> 与 <code>+</code> 被翻译成 velox4j 的 <code>CallTypedExpr(返回类型, 参数, 函数名)</code>，随后装入 <code>ProjectNode</code> / <code>FilterNode</code>，再包进 <code>StatefulPlanNode</code>。</p>
+<ul class="points">
+  <li>锚点：<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/RexNodeConverter.java:184</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:200</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/BaseRexCallConverters.java:90</code>、<code>gluten:gluten-flink/planner/src/main/java/org/apache/flink/table/planner/plan/nodes/exec/stream/StreamExecCalc.java:149</code></li>
+  <li>你要记住：<b>这里只翻译名字与类型</b>，并不决定用哪个 C++ 实现；真正的实现在第 4 段被解析。</li>
+</ul>
+
+<h3>第 3 段　过语言边界：JSON 进 C++，还原成 velox PlanNode</h3>
+<p>运行时 <code>GlutenOneInputOperator</code> 在 <code>open()</code> 后组装 Query，经 JNI 的 <code>createQueryExecutor</code> 把 JSON 提交到 C++ 侧；C++ 用 <code>ISerializable::deserialize&lt;Query&gt;</code> 还原出 velox <code>core::PlanNode</code> 树，函数调用已是 <code>core::CallTypedExpr</code>。</p>
+<ul class="points">
+  <li>锚点：<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/table/runtime/operators/GlutenOneInputOperator.java:147</code>、<code>velox4j:src/main/cpp/main/velox4j/jni/JniWrapper.cc:125</code>、<code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61</code></li>
+  <li>你要记住：<b>GFV 不走 Substrait</b>，计划以 JSON 形式经 <code>ISerializable</code> 进入 velox。</li>
+</ul>
+
+<h3>第 4 段　初始化与函数解析：命中 flinksql 实现</h3>
+<p>进程启动时 FLINK preset 先执行 <code>initForSpark()</code> 注册 sparksql 基线，再叠加 <code>functions::flinksql::registerFunctions()</code>，后者以同名同签名覆盖基线。velox 算子构造表达式集时，<code>ExprCompiler</code> 对 <code>CallTypedExpr</code> 按“特殊形式表 → 向量函数表 → 简单函数表”的顺序解析；<code>replace</code> 在 flinksql 中注册为向量函数，因此命中 flinksql 实现。</p>
+<ul class="points">
+  <li>锚点：<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code>、<code>expression/ExprCompiler.cpp:416-453</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code></li>
+  <li>你要记住：<b>运行期没有命名空间隔离</b>，flinksql 对 sparksql 的覆盖粒度是“函数名 + 签名”。</li>
+</ul>
+
+<h3>第 5 段　执行与回传：算子线程上同步跑，Arrow 送回结果</h3>
+<p>velox4j 创建 <code>QueryCtx</code> 时把 executor 传空，Task 以 <code>kSerial</code> 模式创建；<code>Task::next</code> 校验串行模式，在 Flink 算子线程上同步拉取每批结果。结果向量在导出前先被展平，再经 Arrow C Data Interface 转成 Flink 可直接使用的列数据。</p>
+<ul class="points">
+  <li>锚点：<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code>、<code>exec/Task.cpp:647</code>、<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code></li>
+  <li>你要记住：<b>velox 不自己开线程</b>；每一批都是 Flink 算子线程同步调用 <code>Task::next</code> 得到的。</li>
+</ul>
+
+<div class="warn">
+  <p><b>类型映射提醒。</b>Flink 类型镜像到 velox 时有三处容易踩的差异：日时间间隔映射为 BIGINT、TIME 映射为 INTEGER、时间戳精度未透传（<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:70-83</code>、<code>gluten:gluten-flink/runtime/src/main/java/org/apache/gluten/util/LogicalTypeConverter.java:125-128</code>）。</p>
+</div>
+
+<h2 id="recap">一张表回顾五段</h2>
+<table class="grid">
+<thead><tr><th>段</th><th>发生在哪</th><th>做什么</th><th>对应原章</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>gluten-flink planner</td><td>Calc → <code>StreamExecCalc</code>，RowType 镜像</td><td><a href="../10-gfv-boundary.html#s5">第 10 章</a>、<a href="../04-plan-representation.html#s5">第 4 章</a></td></tr>
+<tr><td>2</td><td>gluten-flink planner</td><td>RexCall → <code>CallTypedExpr</code>，装入 Project/Filter → StatefulPlanNode</td><td><a href="../10-gfv-boundary.html#s5">第 10 章</a></td></tr>
+<tr><td>3</td><td>JNI / velox4j C++</td><td>Query JSON → 反序列化 <code>core::PlanNode</code></td><td><a href="../04-plan-representation.html#s5">第 4 章</a>、<a href="../10-gfv-boundary.html#s5">第 10 章</a></td></tr>
+<tr><td>4</td><td>velox 进程与表达式编译</td><td>FLINK preset 注册；ExprCompiler 三级解析函数</td><td><a href="../06-functions-registry.html#s5">第 6 章</a>、<a href="../05-expression-eval.html#s5">第 5 章</a></td></tr>
+<tr><td>5</td><td>velox Task/Driver → Arrow → Flink</td><td>串行同步执行，展平后经 Arrow 回传</td><td><a href="../07-exec-engine.html#s5">第 7 章</a>、<a href="../03-vector-encoding.html#s5">第 3 章</a></td></tr>
+</tbody>
+</table>
+
+<h2 id="quiz">自测 5 题</h2>
+<details class="case">
+<summary>1. GFV 的计划用什么方式进入 velox？为什么不走 Substrait？</summary>
+<p>gluten-flink 直接构造 velox4j 的 Java PlanNode，经 JSON 由 <code>ISerializable::deserialize&lt;core::PlanNode&gt;</code> 还原（<code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61</code>）；gluten-flink 的 planner 与 runtime 主代码中无 substrait 引用（详见 <a href="../04-plan-representation.html#s8">第 4 章 4.8</a>、<a href="../10-gfv-boundary.html#s8">第 10 章 10.8</a>）。</p>
+</details>
+<details class="case">
+<summary>2. 进程启动时 FLINK preset 到底注册了什么？</summary>
+<p><code>initForFlink()</code> = <code>initForSpark()</code> + <code>functions::flinksql::registerFunctions()</code>（再加 flinksql 聚合），flinksql 以空 prefix 注册，靠同名同签名覆盖 sparksql；因此 sparksql 基线仍在（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code>）。</p>
+</details>
+<details class="case">
+<summary>3. 示例 SQL 里的 <code>replace</code> 在哪一步被决定用哪个 C++ 实现？</summary>
+<p>在第 4 段：velox 算子构造表达式集时，<code>ExprCompiler</code> 对 <code>CallTypedExpr</code> 按特殊形式 → 向量函数 → 简单函数的顺序解析，命中 flinksql 注册的 <code>replace</code> 向量函数（<code>expression/ExprCompiler.cpp:416-453</code>、<code>functions/flinksql/registration/StringFunctionsRegistration.cpp:36</code>）。</p>
+</details>
+<details class="case">
+<summary>4. velox 的 Task 在哪个线程上运行？并行还是串行？</summary>
+<p>velox4j 创建 QueryCtx 时 executor 传空（<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code>），Task 以 <code>kSerial</code> 模式创建并被 <code>Task::next</code> 校验（<code>exec/Task.cpp:647</code>），所以在 Flink 算子线程上同步执行。</p>
+</details>
+<details class="case">
+<summary>5. 结果向量为什么到 Flink 侧总是 FLAT 列？</summary>
+<p>velox4j 在导出前强制 <code>flattenVector</code>（<code>velox4j:src/main/cpp/main/velox4j/arrow/Arrow.cc:53</code>），再经 Arrow C Data Interface 转换，所以 dictionary 等编码不会穿到 Flink 侧（详见 <a href="../03-vector-encoding.html#s9">第 3 章 3.9</a>）。</p>
+</details>
+
+<h2 id="next">接下来读什么</h2>
+<ul class="points">
+  <li>按章读一页版：<a href="card-01.html">卡片 1</a> → … → <a href="card-10.html">卡片 10</a>；不确定术语时查 <a href="glossary.html">术语表</a>。</li>
+  <li>要动手：<a href="lab-01-flinksql-function.html">实验 1：注册一个 flinksql 函数</a>、<a href="lab-02-memory-spill.html">实验 2：内存与溢写排查</a>。</li>
+  <li>要查细节：<a href="../index.html">总览（参考手册）</a>与对应章节页面；结构与类关系见各章 <a href="../class-diagrams/velox-kernel-class-diagrams.html">交互式类图</a>。</li>
+</ul>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

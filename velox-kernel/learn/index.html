@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>培训入口 · velox 内核知识库</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>培训入口</h1>
+<p class="lead">这里是 <code>velox-kernel</code> 的教学层，面向零 velox 基础的新人。现有十章是参考手册（查得到），本教学层补上入门顺序（学得会）：先用一条 SQL 看清全局，再按章读十张一页版卡片，最后用两个实验动手验证。</p>
+<p class="meta">全部事实与锚点取自现有十章与知识库 <code>references/ch01</code>–<code>ch10</code>，不新增未核实的结论。每张卡片都链回原章对应小节；遇到“（待核实）”标注，原样保留。</p>
+
+<div class="note">
+  <p><b>怎么选路径。</b>第一次接触 velox / GFV：走“零基础通识”。要开发或修改 flinksql 表达式：走“表达式开发”。遇到 OOM、溢写不生效：走“内存与溢写排障”。每条路径都从 <a href="00-sql-journey.html">一条 SQL 的旅程</a> 开始，约 15 分钟。</p>
+</div>
+
+<h2 id="paths">三条学习路径</h2>
+<table class="grid">
+<thead><tr><th>路径</th><th>顺序</th><th>时长</th><th>完成标志</th></tr></thead>
+<tbody>
+<tr>
+  <td>零基础通识</td>
+  <td><a href="00-sql-journey.html">L0 一条 SQL 的旅程</a> → <a href="card-01.html">卡片 1</a> → <a href="card-02.html">2</a> → <a href="card-03.html">3</a> → <a href="card-04.html">4</a> → <a href="card-05.html">5</a> → <a href="card-06.html">6</a> → <a href="card-07.html">7</a> → <a href="card-08.html">8</a> → <a href="card-09.html">9</a> → <a href="card-10.html">10</a> → <a href="glossary.html">术语表</a></td>
+  <td>约 2 小时</td>
+  <td>不看资料能说出一次查询经过的 5 段和 5 个参与者；每张卡片的 3 道自测题答对 2 道以上</td>
+</tr>
+<tr>
+  <td>表达式开发</td>
+  <td><a href="00-sql-journey.html">L0</a> → <a href="card-06.html">卡片 6（函数库与注册）</a> → <a href="card-05.html">卡片 5（表达式编译）</a> → <a href="card-02.html">卡片 2（类型系统）</a> → <a href="card-10.html">卡片 10（GFV 边界）</a> → <a href="lab-01-flinksql-function.html">实验 1：注册一个 flinksql 函数</a> → 原章 6 / 5 / 2 / 10</td>
+  <td>约 3 小时</td>
+  <td>能说清“函数名 + 实参类型”如何绑定到 C++ 实现；实验 1 的单测通过并解释 NULL 行为</td>
+</tr>
+<tr>
+  <td>内存与溢写排障</td>
+  <td><a href="card-08.html">卡片 8（内存与溢写）</a> → <a href="card-07.html">卡片 7（执行引擎）</a> → <a href="lab-02-memory-spill.html">实验 2：内存与溢写排查</a> → 原章 8 / 7</td>
+  <td>约 2.5 小时</td>
+  <td>能按清单判断“为什么没溢写”；能在 OperatorStats 里指出 spilledBytes 等字段</td>
+</tr>
+</tbody>
+</table>
+
+<h2 id="cards">十章一页版卡片</h2>
+<p>每张卡片固定五段：一句话定位、三个核心对象、一次流程（复用原章的流程图）、一个最小例子、术语与自测题。每页约 500–800 字，读完不超过一屏；需要细节时点“链回原章”。</p>
+<div class="cards">
+  <a class="card" href="card-01.html"><b>第 1 章 公共基础层</b><span>报错、异步等待、配置、文件与开关</span></a>
+  <a class="card" href="card-02.html"><b>第 2 章 类型系统</b><span>TypeKind、不可变 Type 树、值的内存表示</span></a>
+  <a class="card" href="card-03.html"><b>第 3 章 向量与编码</b><span>BaseVector、编码、DecodedVector、Buffer</span></a>
+  <a class="card" href="card-04.html"><b>第 4 章 Plan 表示与接入</b><span>PlanNode、ITypedExpr、PlanFragment、序列化</span></a>
+  <a class="card" href="card-05.html"><b>第 5 章 表达式编译与求值</b><span>ExprSet、VectorFunction、EvalCtx、编译流程</span></a>
+  <a class="card" href="card-06.html"><b>第 6 章 函数库与注册机制</b><span>两张注册表、签名绑定、简单 UDF、flinksql 命名空间</span></a>
+  <a class="card" href="card-07.html"><b>第 7 章 执行引擎</b><span>Task、Driver、Operator、阻塞与续接</span></a>
+  <a class="card" href="card-08.html"><b>第 8 章 内存管理与溢写/仲裁</b><span>内存池、预留、仲裁器、回收、溢写</span></a>
+  <a class="card" href="card-09.html"><b>第 9 章 连接器、文件格式与序列化</b><span>Connector、DataSource、dwio、VectorSerde</span></a>
+  <a class="card" href="card-10.html"><b>第 10 章 上游基线与 GFV 增项边界</b><span>三仓基线、FLINK preset、增项与未使用能力</span></a>
+</div>
+
+<h2 id="labs">两个实验</h2>
+<table class="grid">
+<thead><tr><th>实验</th><th>做什么</th><th>时长</th><th>前置</th></tr></thead>
+<tbody>
+<tr><td><a href="lab-01-flinksql-function.html">实验 1：注册一个 flinksql 函数</a></td><td>读 <code>is_true</code> 的实现、注册与单测；照模板加一个测试函数，观察 <code>call</code> 与 <code>callNullable</code> 在 NULL 行上的差异</td><td>60–90 分钟</td><td>已读卡片 6、5；单测脚本 <code>flink-velox-unit-test</code> 可用</td></tr>
+<tr><td><a href="lab-02-memory-spill.html">实验 2：内存与溢写排查</a></td><td>跑一个 velox 溢写单测；按“症状 → 判定 → 锚点”清单排查溢写未生效；读 OperatorStats 的溢写字段</td><td>60 分钟</td><td>已读卡片 8、7；单测脚本可用</td></tr>
+</tbody>
+</table>
+
+<h2 id="how">讲师怎么用</h2>
+<table class="grid">
+<thead><tr><th>场景</th><th>用法</th><th>时间</th></tr></thead>
+<tbody>
+<tr><td>新人通识课</td><td>讲 L0 一条 SQL 的旅程 + 卡片 1、5、6、10 各 5 分钟；其余卡片留给课后自学</td><td>60–90 分钟</td></tr>
+<tr><td>表达式开发专项</td><td>卡片 6、5 + 实验 1；原章 6、5、2、10 作课后查阅</td><td>2–3 小时</td></tr>
+<tr><td>排障专项</td><td>卡片 8、7 + 实验 2 的排查清单</td><td>2 小时</td></tr>
+<tr><td>日常答疑</td><td>先让提问者读对应卡片与术语表，再回到原章对应小节与源码锚点</td><td>按需</td></tr>
+</tbody>
+</table>
+
+<h2 id="source">内容来源与检查</h2>
+<ul class="points">
+  <li>卡片与 L0 的结论全部来自现有十章（<code>../01-*.html</code>–<code>../10-*.html</code>）与知识库章节文档；锚点保留 <code>路径:行号</code> 原始格式，跨仓库带 <code>gluten:</code> 或 <code>velox4j:</code> 前缀。</li>
+  <li>流程图直接引用原章已生成的 <code>../diagrams/chNN-flow-1.svg</code> 与 <code>../diagrams/gfv-query-path.svg</code>；完整结构与交互式类图见各章页面与 <code>../class-diagrams/</code>。</li>
+  <li>待核实内容原样标注“（待核实）”，正式结论前需回到源码确认。</li>
+  <li>新增页面检查：在 <code>velox-kernel</code> 目录下运行 <code>python3 &lt;scripts&gt;/check_html.py .</code> 与 <code>python3 &lt;scripts&gt;/check_html.py learn</code>，并对本目录页面的源码锚点做有效性校验。</li>
+</ul>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

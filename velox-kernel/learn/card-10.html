@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 10 章 上游基线与 GFV 增项边界 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 10 章 上游基线与 GFV 增项边界 · 一页版</h1>
+<p class="lead">这一章横向收口三个仓库（velox、velox4j、gluten）：各自的基线在哪、GFV 改了什么、一条 Flink 表达式怎样跨仓库落到 velox 函数、哪些上游能力 GFV 没有接入。</p>
+<p class="meta">对应原章：<a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>；卡片 10/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>三仓库都是上游 fork，用三级引用链钉住版本：gluten → velox4j → velox。</li>
+  <li>GFV 增项集中在 flinksql 命名空间、<code>experimental/stateful</code>、流式连接器，以及 velox4j 的计划节点镜像与 FLINK preset。</li>
+  <li>明确“不用什么”：不走 Substrait、不用 velox 远程 Exchange、不用远程函数、不注册 prestosql 标量命名空间。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>initForFlink</code> / FLINK preset</td><td><code>initForSpark()</code> + <code>functions::flinksql::registerFunctions()</code>；flinksql 以空 prefix 同名同签名覆盖 sparksql</td><td><code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code></td></tr>
+<tr><td><code>RexCallConverterFactory</code></td><td>gluten 侧把 Flink RexCall 翻译成 velox4j <code>CallTypedExpr</code> 的唯一转换器选择点</td><td><code>gluten:gluten-flink/planner/src/main/java/org/apache/gluten/rexnode/functions/RexCallConverterFactory.java:241</code></td></tr>
+<tr><td>三级引用链</td><td>gluten 钉住 velox4j 提交，velox4j 钉住 velox 提交，升级按此顺序对齐</td><td><code>gluten:gluten-flink/velox4j-ref.txt:1</code>、<code>velox4j:src/main/cpp/velox-ref.txt:1</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：Flink 标量表达式落到 velox 函数</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch10-flow-1.svg" alt="一个 Flink 标量表达式从 Flink 计划到 velox 函数" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 10-1 一个 Flink 标量表达式从 Flink 计划到 velox 函数（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>Flink 的 Calc 节点被替换为 <code>StreamExecCalc</code>，输入/输出 RowType 镜像为 velox4j 类型。</li>
+  <li>每个 RexCall 经 <code>RexCallConverterFactory</code> 选唯一转换器，产出 <code>CallTypedExpr</code>，装入 Project/Filter 后包进 <code>StatefulPlanNode</code>。</li>
+  <li>运行时提交 Query JSON，C++ 反序列化还原计划；velox 表达式编译时按名解析，命中 flinksql 注册的实现。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231
+void initForFlink() {
+  // FLINK preset reuses initForSpark() because velox/functions/flinksql/ does
+  // not yet provide a complete scalar/aggregate/window function set ...
+  initForSpark();
+  functions::flinksql::registerFunctions();
+  aggregate::flinksql::registerAggregateFunctions();
+}
+
+// 结论：FLINK preset 仍以 sparksql 为基线；
+// flinksql 以空 prefix 注册，对 sparksql 的覆盖粒度是“函数名 + 签名”
+// （functions/flinksql/registration/StringFunctionsRegistration.cpp:39）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>fork 基线 / 增项</td><td>三仓库是上游 fork；增项指相对上游新增或修改的文件，用 git 作者集与 <code>--diff-filter=A</code> 区分</td><td><code>velox4j:src/main/cpp/velox-ref.txt:1</code>、<code>gluten:gluten-flink/velox4j-ref.txt:1</code></td></tr>
+<tr><td>flinksql 命名空间</td><td><code>facebook::velox::functions::flinksql</code>，以空 prefix 注册并覆盖同名同签名的 sparksql 条目</td><td><code>functions/flinksql/registration/StringFunctionsRegistration.cpp:39</code></td></tr>
+<tr><td><code>RecordClock</code></td><td>flinksql 时间函数共享的每线程记录级时钟；未钉住时每次调用取新值</td><td><code>functions/flinksql/RecordClock.h:38</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：为什么 GFV 不走 Substrait 路径？</summary>
+<p>gluten-flink 直接构造 velox4j 的 Java PlanNode，经 JSON 由 <code>ISerializable::deserialize&lt;core::PlanNode&gt;</code> 还原（<code>velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61</code>）；velox4j main 与 gluten-flink planner/runtime 主代码 grep substrait 无结果。</p>
+</details>
+<details class="case">
+<summary>自测 2：新增一个 Flink 表达式函数，正确做法是什么？</summary>
+<p>只在 <code>functions/flinksql/</code> 下实现并经 flinksql 注册入口暴露；语义一致时复用既有实现类，语义不一致时新增同名覆盖；不得把 sparksql/prestosql 注册当运行时实现（<code>functions/flinksql/registration/RegistrationFunctions.cpp:20-31</code>、<code>functions/flinksql/LogicalFunctions.h:31-40</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：为什么说“FLINK preset 已与 sparksql 解耦”是错的？</summary>
+<p><code>initForFlink()</code> 先跑 <code>initForSpark()</code>，再叠加 flinksql 注册，源码注释留有 TODO；排查函数命中结果时必须同时看两张注册表（<code>velox4j:src/main/cpp/main/velox4j/init/Init.cc:220-231</code>）。</p>
+</details>
+
+<p><a href="../10-gfv-boundary.html#s3">链回原章 10.3 核心概念</a> · <a href="../10-gfv-boundary.html#s5">10.5 关键流程</a> · <a href="../10-gfv-boundary.html#s9">10.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch10-gfv-boundary.html">第 10 章类图</a></p>
+<p class="meta">上一张：<a href="card-09.html">第 9 章</a> · 回到 <a href="index.html">培训入口</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

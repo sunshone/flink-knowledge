@@ -62,6 +62,7 @@ table.changelog th { background: var(--soft); font-family: var(--sans); font-wei
 figure.diagram { margin: 18px 0; }
 figure.diagram .frame { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
 figure.diagram svg.diagram-svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+figure.diagram .frame img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 figure.diagram figcaption { font-size: 13.5px; color: var(--muted); margin-top: 6px; }
 figure.diagram figcaption b { color: var(--ink); }
 a.zoom { font-size: 12.5px; }

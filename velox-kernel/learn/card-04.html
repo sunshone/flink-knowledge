@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 4 章 Plan 表示与接入 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 4 章 Plan 表示与接入 · 一页版</h1>
+<p class="lead">这一层只“描述计划”，不优化也不执行：<code>PlanNode</code> 树表示算子，<code>ITypedExpr</code> 树表示表达式，<code>PlanFragment</code> 描述一个可执行的片段。执行引擎在下一层把 PlanFragment 变成 Task。</p>
+<p class="meta">对应原章：<a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>；卡片 4/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>给出算子的不可变逻辑表示（FilterNode、ProjectNode、TableScanNode 等）与强类型表达式树。</li>
+  <li>让计划跨进程传递：<code>ISerializable</code> 用 <code>folly::dynamic</code>（可直接转 JSON）序列化，按 <code>obj["name"]</code> 查注册表还原。</li>
+  <li>提供 Substrait 双向转换（velox 侧）；但 GFV 不走 Substrait：gluten 直接构造 velox4j 的 Java PlanNode，经 JSON 还原成 velox 计划。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>PlanNode</code></td><td>算子的不可变逻辑表示，持有 id、输出类型与源节点；子类实现各自的语义</td><td><code>core/PlanNode.h:154</code></td></tr>
+<tr><td><code>ITypedExpr</code> / <code>TypedExprPtr</code></td><td>强类型表达式节点（字面量、函数调用、字段访问等），PlanNode 的 projections/filter 持有其指针</td><td><code>core/ITypedExpr.h:29</code>、<code>core/ITypedExpr.h:26</code></td></tr>
+<tr><td><code>PlanFragment</code></td><td>根 PlanNode + 执行策略 + 分组执行叶子集合，用于构造 Task</td><td><code>core/PlanFragment.h:42</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：Substrait Plan 转成 velox PlanNode</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch04-flow-1.svg" alt="流程 A：Substrait Plan 转成 Velox PlanNode" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 4-1 流程 A：Substrait Plan → Velox PlanNode（原章流程图；注意 GFV 实际不走这条路径）</figcaption>
+</figure>
+<ol class="steps">
+  <li>入口把字节反序列化为 Substrait <code>Plan</code>，校验类型扩展并建立函数映射。</li>
+  <li>按 Rel 类型分派（Aggregate/Project/Filter/Read/Fetch/Sort 等），递归转换子输入。</li>
+  <li>表达式经表达式转换器生成 <code>ITypedExpr</code>，最后组装成 <code>PlanNode</code> 树。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// core/PlanNode.h:826-835（ProjectNode 构造：id、输出列名、投影表达式、输入节点）
+auto project = std::make_shared&lt;ProjectNode&gt;(
+    nextId(), std::vector&lt;std::string&gt;{"next_id"},
+    std::move(projections), input);
+
+// core/PlanNode.h:613-624：FilterNode 构造时校验过滤表达式必须是 BOOLEAN
+// VELOX_USER_CHECK(filter_-&gt;type()-&gt;isBoolean(), ...)
+
+// GFV 实际路径：velox4j 的 Java PlanNode 序列化成 JSON，
+// C++ 侧用 ISerializable::deserialize&lt;core::PlanNode&gt; 还原
+// （velox4j:src/main/cpp/main/velox4j/query/Query.cc:59-61）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>QueryCtx</code></td><td>查询级共享上下文：内存池、执行器、QueryConfig、连接器属性、溢写与追踪计数等</td><td><code>core/QueryCtx.h:33</code></td></tr>
+<tr><td><code>ISerializable</code></td><td>以 <code>folly::dynamic</code> 为载体的序列化接口；反序列化按名字查注册表</td><td><code>common/serialization/Serializable.h:84</code>、<code>common/serialization/Serializable.h:180</code></td></tr>
+<tr><td><code>ExecutionStrategy</code></td><td>kUngrouped（任意 driver 处理任意 split）或 kGrouped（每个 split 组只在一个 driver 处理）</td><td><code>core/PlanFragment.h:27</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：<code>PlanFragment</code> 能不能序列化后跨进程传？</summary>
+<p>不能，<code>PlanFragment</code> 不是 <code>ISerializable</code>（<code>core/PlanFragment.h:42</code>）。跨进程只能传 <code>PlanNode</code>/<code>ITypedExpr</code> 的 JSON，再在目标侧重建 <code>PlanFragment</code> 与 <code>QueryCtx</code>。</p>
+</details>
+<details class="case">
+<summary>自测 2：反序列化 PlanNode 前必须做什么？</summary>
+<p>宿主必须先调用 <code>PlanNode::registerSerDe</code> 与 <code>ITypedExpr::registerSerDe</code>，否则反序列化按名字找不到创建函数（<code>core/PlanNode.cpp:3013</code>、<code>core/Expressions.cpp:57</code>、<code>common/serialization/Serializable.h:196</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：velox 侧把 Substrait 转成 PlanNode 的类叫什么？支持 Join 吗？</summary>
+<p>类名是 <code>SubstraitVeloxPlanConverter</code>（<code>substrait/SubstraitToVeloxPlan.h:28</code>），只支持 Aggregate/Project/Filter/Read/Fetch/Sort，其他（含 Join/Exchange）NYI（<code>substrait/SubstraitToVeloxPlan.cpp:542</code>）。</p>
+</details>
+
+<p><a href="../04-plan-representation.html#s3">链回原章 4.3 核心概念</a> · <a href="../04-plan-representation.html#s5">4.5 关键流程</a> · <a href="../04-plan-representation.html#s9">4.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch04-plan-representation.html">第 4 章类图</a></p>
+<p class="meta">上一张：<a href="card-03.html">第 3 章</a> · 下一张：<a href="card-05.html">第 5 章 表达式编译与求值</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

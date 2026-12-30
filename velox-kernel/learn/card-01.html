@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 1 章 公共基础层 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 1 章 公共基础层 · 一页版</h1>
+<p class="lead">这一层给整个 velox 提供四件基础工具：报错、异步等待、配置、文件访问。它不处理数据类型或算子执行，只保证别的模块能统一地失败、等待、读配置和打开文件。</p>
+<p class="meta">对应原章：<a href="../01-common-base.html">第 1 章 公共基础层</a>；卡片 1/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>出错时怎么统一：所有错误都走 <code>VeloxException</code>，区分来源（USER / RUNTIME / SYSTEM）、错误码与上下文，方便 Driver、Task、JNI 各层按同一方式传播。</li>
+  <li>算子暂时算不动怎么办：用 <code>ContinueFuture</code> 交出“稍后可继续”的信号，由 Driver 挂上后续动作并重新入队，不阻塞线程。</li>
+  <li>配置与文件怎么统一：配置项由 <code>ConfigBase</code> 与 <code>Entry&lt;T&gt;</code> 定义和读取；文件按 scheme 从 <code>FileSystem</code> 注册表取得实现。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>VeloxException</code> 与检查宏</td><td>携带错误来源、错误码与上下文的异常；面向用户输入用 <code>VELOX_USER_CHECK</code>，内部状态用 <code>VELOX_CHECK</code></td><td><code>common/base/VeloxException.h:40-56</code>、<code>common/base/Exceptions.h:255-263</code></td></tr>
+<tr><td><code>ContinueFuture</code></td><td>“可继续了”的信号；阻塞算子返回 <code>BlockingReason</code> 并交出它，Driver 在 future 完成后重新入队</td><td><code>common/future/VeloxPromise.h:65</code>、<code>exec/Driver.cpp:170-201</code></td></tr>
+<tr><td><code>ConfigBase</code> / <code>Entry&lt;T&gt;</code></td><td>键值配置容器（带读写锁）；<code>Entry&lt;T&gt;</code> 把键、默认值、序列化与反序列化绑在一起</td><td><code>common/config/Config.h:50-77</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：检查宏失败后异常怎么走</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch01-flow-1.svg" alt="一次 VELOX_USER_CHECK 失败后的异常传播与转换" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 1-1 一次 <code>VELOX_USER_CHECK</code> 失败后的异常传播与转换（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>检查宏展开后构造 <code>VeloxUserError</code>，固定来源 <code>USER</code>、错误码 <code>INVALID_ARGUMENT</code>，并采集栈与线程局部上下文。</li>
+  <li>异常从算子传播到 Driver：Driver 对 <code>VeloxException</code> 原样重抛；Task 的 <code>setError</code> 只记录第一个错误并转 <code>kFailed</code>。</li>
+  <li>到 JNI 出口，velox4j 捕获 <code>std::exception</code> 并转成 Java 异常；非 <code>VeloxException</code> 的异常会被包装成运行时错误。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// common/base/Exceptions.h:255-263（宏展开的核心）
+#define _VELOX_USER_CHECK_IMPL(expr, exprStr, ...)               \
+  _VELOX_CHECK_AND_THROW_IMPL(                                   \
+      expr, exprStr,                                             \
+      ::facebook::velox::VeloxUserError,                         \
+      ::facebook::velox::error_source::kErrorSourceUser.c_str(), \
+      ::facebook::velox::error_code::kInvalidArgument.c_str(),   \
+      /* isRetriable */ false, ##__VA_ARGS__)
+
+// 使用时：条件为假就抛出用户错误
+VELOX_USER_CHECK(lhs == rhs, "mismatch: {} vs {}", lhs, rhs);
+
+// 后续传播：Driver 原样重抛（exec/Driver.cpp:363-383）
+//            Task 记录第一个错误并转 kFailed（exec/Task.cpp:2978-2994）
+//            JNI 出口转 Java 异常（velox4j:src/main/cpp/main/velox4j/jni/JniCommon.h:32-45）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>错误来源（error source）</td><td><code>USER</code> / <code>RUNTIME</code> / <code>SYSTEM</code> 三值字符串常量，区分坏输入与内部异常</td><td><code>common/base/VeloxException.h:40-56</code></td></tr>
+<tr><td><code>Status</code></td><td>可值拷贝的错误值对象，<code>state_ == nullptr</code> 即成功</td><td><code>common/base/Status.h:192-195</code></td></tr>
+<tr><td><code>BlockingState</code></td><td>Driver 阻塞时保存 future 与算子指针，future 完成后重新入队 Driver</td><td><code>exec/Driver.h:224-266</code>、<code>exec/Driver.cpp:170-203</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：<code>VELOX_CHECK</code> 与 <code>VELOX_USER_CHECK</code> 抛出的异常有什么不同？</summary>
+<p><code>VELOX_CHECK</code>/<code>VELOX_FAIL</code> 抛 <code>VeloxRuntimeError</code>（来源 <code>RUNTIME</code>、错误码 <code>INVALID_STATE</code>）；面向用户输入应使用 <code>VELOX_USER_CHECK</code>/<code>VELOX_USER_FAIL</code>，抛 <code>VeloxUserError</code>（<code>USER</code>/<code>INVALID_ARGUMENT</code>）（<code>common/base/Exceptions.h:195-203</code>、<code>common/base/Exceptions.h:255-263</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：为什么不可变 <code>ConfigBase</code> 上调 <code>set</code> 会失败？</summary>
+<p>不可变实例只能读；需要修改时在构造时传 <code>mutable = true</code>（<code>common/config/Config.h:79-82</code>、<code>common/config/Config.h:86-102</code>）。另外可变实例不能用 <code>rawConfigs()</code> 返回裸引用，要用 <code>rawConfigsCopy()</code>（<code>common/config/Config.cpp:127-139</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：算子在 Driver 线程上想等待外部事件，应该怎么做？</summary>
+<p>不要在 Driver 线程阻塞等待；返回 <code>BlockingReason</code> 并把 <code>ContinueFuture</code> 交给 Driver，由 Driver 的 <code>BlockingState</code> 在 future 完成后重新入队（<code>exec/Operator.h:292</code>、<code>exec/Driver.cpp:170-191</code>）。</p>
+</details>
+
+<p><a href="../01-common-base.html#s3">链回原章 1.3 核心概念</a> · <a href="../01-common-base.html#s5">1.5 关键流程</a> · <a href="../01-common-base.html#s9">1.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch01-common-base.html">第 1 章类图</a></p>
+<p class="meta">下一张：<a href="card-02.html">第 2 章 类型系统</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 8 章 内存管理与溢写/仲裁 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 8 章 内存管理与溢写/仲裁 · 一页版</h1>
+<p class="lead">这一层为查询执行提供内存管理：按池记账、按池限额，超限时由仲裁器回收（可溢写的算子把数据写到磁盘，或中止查询）。</p>
+<p class="meta">对应原章：<a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>；卡片 8/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>记账：一个查询的内存池组织成四层树（查询 / 任务 / 节点 / 算子池），分配按预留向上逐层传播并量化（按 MB 取整）。</li>
+  <li>限额与仲裁：池容量不足时向仲裁器申请增长；仲裁器通过回收其他查询或本查询（溢写、中止）腾出容量。</li>
+  <li>溢写：可溢写算子把 <code>RowContainer</code> 中的行按分区写入磁盘文件，释放内存。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>MemoryPool</code></td><td>提供分配接口并做用量记账；分 <code>kLeaf</code>（可分配）与 <code>kAggregate</code>（只能建子池）</td><td><code>common/memory/MemoryPool.h:94-104</code>、<code>common/memory/MemoryPool.h:45-69</code></td></tr>
+<tr><td><code>MemoryArbitrator</code></td><td>在多个查询根池之间分配与回收容量，每个 <code>MemoryManager</code> 一个</td><td><code>common/memory/MemoryArbitrator.h:62-74</code></td></tr>
+<tr><td><code>MemoryReclaimer</code></td><td>池参与仲裁的钩子集合：进入/离开仲裁、可回收量、回收、中止</td><td><code>common/memory/MemoryArbitrator.h:287-305</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：分配路径</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch08-flow-1.svg" alt="分配路径：allocate 到 reserve 到 allocator" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 8-1 分配路径：allocate → reserve → allocator（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>叶池收到分配请求，对齐取整后调预留；预留增量逐层传播到父池，直到根池判定容量。</li>
+  <li>量化的预留量在逐层池上记账；实际字节由分配器（连续或非连续分配）向系统申请。</li>
+  <li>容量不足时在仲裁区内申请增长；非连续分配还会计入预留，避免大小类碎片失控。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// exec/Driver.cpp:109-115（算子能不能溢写，先看这里）
+std::optional&lt;common::SpillConfig&gt; DriverCtx::makeSpillConfig(
+    int32_t operatorId) const {
+  const auto& queryConfig = task-&gt;queryCtx()-&gt;queryConfig();
+  if (!queryConfig.spillEnabled()) {
+    return std::nullopt;
+  }
+  if (task-&gt;spillDirectory().empty() &amp;&amp; !task-&gt;hasCreateSpillDirectoryCb()) {
+    return std::nullopt;
+  }
+  ...
+}
+
+// 读法：
+// spill_enabled 默认 false（core/QueryConfig.h:749）
+// 各算子的 *_spill_enabled 默认 true（core/QueryConfig.h:753-781）
+// 两者需同时满足；算子 canSpill() ⇔ 持有 spillConfig_（exec/Operator.h:592-595）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td>容量 <code>capacity</code> vs <code>maxCapacity</code></td><td>根池当前允许的预留上限由仲裁器动态调整；<code>maxCapacity</code> 是硬上限，只有根池持有</td><td><code>common/memory/MemoryPool.h:309-314</code>、<code>common/memory/MemoryPool.cpp:226</code></td></tr>
+<tr><td>预留 <code>reservation</code></td><td>叶池向上逐层传播的量化预留量；<code>usedReservation</code> 是实际分配字节，仅在叶池维护</td><td><code>common/memory/MemoryPool.h:473-484</code>、<code>common/memory/MemoryPool.h:1027-1030</code></td></tr>
+<tr><td>溢写（spill）/ 溢写分区</td><td>可溢写算子把数据序列化到磁盘；按哈希位把行划分为若干分区，每分区对应一组溢写文件</td><td><code>exec/Spiller.h:90-95</code>、<code>exec/Spill.h:389-391</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：只设 <code>spill_enabled=true</code>，为什么还不一定溢写？</summary>
+<p>还需要算子级开关 <code>*_spill_enabled</code>（默认 true）与溢出目录（<code>exec/Driver.cpp:109-113</code>）、节点满足溢写条件（如窗口需有分区键，<code>core/PlanNode.h:4422-4423</code>），并且仲裁器不能是 Noop（<code>common/memory/MemoryArbitrator.cpp:96-109</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：GFV 用 velox 的 <code>SharedArbitrator</code> 吗？</summary>
+<p>不用。velox4j 注册并使用自定义 <code>ListenableArbitrator</code>（kind <code>VELOX4J</code>）（<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:205</code>）；它只识别自定义配置键（<code>velox4j:src/main/cpp/main/velox4j/memory/MemoryManager.cc:27-35</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：算子 <code>reclaim()</code> 需要返回自己释放了多少字节吗？</summary>
+<p>不需要，接口返回 void；释放量由 <code>ScopedReclaimedBytesRecorder</code> 按预留差值计算，再由仲裁器 <code>shrink()</code> 归还容量（<code>exec/Operator.h:409-418</code>、<code>exec/Operator.cpp:769-783</code>）。</p>
+</details>
+
+<p><a href="../08-memory-spill.html#s3">链回原章 8.3 核心概念</a> · <a href="../08-memory-spill.html#s5">8.5 关键流程</a> · <a href="../08-memory-spill.html#s9">8.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch08-memory-spill.html">第 8 章类图</a></p>
+<p class="meta">上一张：<a href="card-07.html">第 7 章</a> · 下一张：<a href="card-09.html">第 9 章 连接器、文件格式与序列化</a> · 动手：<a href="lab-02-memory-spill.html">实验 2</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>

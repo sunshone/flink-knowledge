@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第 7 章 执行引擎 · 一页版 · velox 内核知识库培训</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="index.html">velox 内核知识库 · 培训</a>
+  <nav>
+    <a href="index.html">培训入口</a>
+    <a href="00-sql-journey.html">一条 SQL 的旅程</a>
+    <a href="glossary.html">术语表</a>
+    <a href="lab-01-flinksql-function.html">实验 1：注册函数</a>
+    <a href="lab-02-memory-spill.html">实验 2：内存与溢写</a>
+    <a href="../index.html">总览（参考手册）</a>
+    <a href="../01-common-base.html">第 1 章 公共基础层</a>
+    <a href="../02-type-system.html">第 2 章 类型系统</a>
+    <a href="../03-vector-encoding.html">第 3 章 向量与编码</a>
+    <a href="../04-plan-representation.html">第 4 章 Plan 表示与接入</a>
+    <a href="../05-expression-eval.html">第 5 章 表达式编译与求值</a>
+    <a href="../06-functions-registry.html">第 6 章 函数库与注册机制</a>
+    <a href="../07-exec-engine.html">第 7 章 执行引擎</a>
+    <a href="../08-memory-spill.html">第 8 章 内存管理与溢写/仲裁</a>
+    <a href="../09-connectors-formats.html">第 9 章 连接器、文件格式与序列化</a>
+    <a href="../10-gfv-boundary.html">第 10 章 上游基线与 GFV 增项边界</a>
+  </nav>
+</header>
+<main class="wrap">
+
+<h1>第 7 章 执行引擎 · 一页版</h1>
+<p class="lead">执行引擎把一个 <code>PlanFragment</code> 变成可运行的 <code>Task</code>，把 PlanNode 实例化成算子链，按拉模型逐批处理数据：下游算子向上游要数据，一批一批往前推。</p>
+<p class="meta">对应原章：<a href="../07-exec-engine.html">第 7 章 执行引擎</a>；卡片 7/10。</p>
+
+<h2>① 这一层解决什么问题</h2>
+<ul class="points">
+  <li>组织执行：Task 管理 split、Driver 与统计；Driver 是一条 pipeline 的一个并行实例；Operator 组成算子链。</li>
+  <li>驱动数据：Driver 循环调用算子的 <code>addInput</code> / <code>getOutput</code>，按 <code>needsInput</code> 决定何时要输入。</li>
+  <li>处理“暂时算不动”：算子返回 <code>BlockingReason</code> 并交出 <code>ContinueFuture</code>，Driver 在 future 完成后重新入队。</li>
+</ul>
+
+<h2>② 三个核心对象</h2>
+<table class="grid">
+<thead><tr><th>对象</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Task</code></td><td>执行一个 PlanFragment 的单元；<code>kSerial</code> 由调用线程同步执行，<code>kParallel</code> 走 executor</td><td><code>exec/Task.h:43</code>、<code>exec/Task.h:46-54</code></td></tr>
+<tr><td><code>Driver</code></td><td>pipeline 的一个并行实例，独占一条算子链，是调度、阻塞、取消的基本单位</td><td><code>exec/Driver.h:366</code></td></tr>
+<tr><td><code>Operator</code></td><td>算子基类：<code>needsInput</code> / <code>addInput</code> / <code>getOutput</code> / <code>isBlocked</code> / <code>isFinished</code></td><td><code>exec/Operator.h:224-231</code>、<code>exec/Operator.h:279-285</code></td></tr>
+</tbody>
+</table>
+
+<h2>③ 一次流程：Task 生命周期</h2>
+<figure class="diagram">
+<div class="frame">
+<img src="../diagrams/ch07-flow-1.svg" alt="Task 生命周期（并行模式）" style="display:block;max-width:100%;height:auto;margin:0 auto">
+</div>
+<figcaption>图 7-1 Task 生命周期（并行模式）（原章流程图）</figcaption>
+</figure>
+<ol class="steps">
+  <li>构造 Task 并挂入任务表；添加 split 与 <code>noMoreSplits</code>，<code>start</code> 规划出各条 pipeline 与 DriverFactory。</li>
+  <li>为每条 pipeline 创建 Driver 并全部入队；Driver 运行结束时从任务表中移除，全部完成后 Task 转 <code>kFinished</code>。</li>
+  <li>出错时转 <code>kFailed</code>；<code>terminate</code> 统一清理资源与统计。</li>
+</ol>
+
+<h2>④ 最小例子</h2>
+<pre><code>// exec/Operator.h:226-299（算子必须实现的最小契约，两类钩子成对出现）
+virtual bool needsInput() const = 0;
+virtual void addInput(RowVectorPtr input) = 0;   // 处理一批输入
+virtual RowVectorPtr getOutput() = 0;            // 返回非空输出或 nullptr
+virtual BlockingReason isBlocked(ContinueFuture* future) = 0;
+virtual bool isFinished() = 0;
+
+// 注意：契约里没有 finish() / isBlocking()，收尾用 noMoreInput() + isFinished()
+// sink 算子的 getOutput() 必须返回 nullptr，结果经自定义机制交给消费者
+// （exec/Operator.h:281-284）</code></pre>
+
+<h2>⑤ 术语与自测</h2>
+<table class="grid">
+<thead><tr><th>术语</th><th>一句话</th><th>锚点</th></tr></thead>
+<tbody>
+<tr><td><code>Pipeline</code> / <code>DriverFactory</code></td><td>一组首尾相接的 PlanNode 加末端消费者；DriverFactory 是 pipeline 的模板</td><td><code>exec/Driver.h:695-699</code></td></tr>
+<tr><td><code>BlockingReason</code> / <code>BlockingState</code></td><td>阻塞原因枚举；阻塞时保存 future 与算子指针，future 完成后重新入队 Driver</td><td><code>exec/Driver.h:185-220</code>、<code>exec/Driver.h:224-266</code></td></tr>
+<tr><td><code>SourceOperator</code> / <code>Sink</code></td><td>pipeline 首个算子（不接受输入）；末尾算子（getOutput 返回 nullptr）</td><td><code>exec/Operator.h:708-735</code>、<code>exec/Operator.h:281-284</code></td></tr>
+</tbody>
+</table>
+<details class="case">
+<summary>自测 1：为什么算子构造函数里不能从内存池分配内存？</summary>
+<p>基类 <code>initialize()</code> 会校验此时池占用为 0；实际分配应放在 <code>initialize()</code> 或首次 <code>addInput</code>（<code>exec/Operator.h:197-200</code>、<code>exec/Operator.cpp:221-231</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 2：<code>isBlocked()</code> 返回阻塞原因但没有设置 future 会怎样？</summary>
+<p>Driver 会直接 CHECK 失败：阻塞时必须给出有效 future（<code>exec/Driver.cpp:1185-1188</code>）。</p>
+</details>
+<details class="case">
+<summary>自测 3：GFV 里的 velox Task 是并行还是串行？在哪个线程跑？</summary>
+<p>velox4j 创建 QueryCtx 时 executor 传空（<code>velox4j:src/main/cpp/main/velox4j/query/QueryExecutor.cc:52</code>），Task 以 <code>kSerial</code> 模式创建，<code>Task::next</code> 校验串行模式（<code>exec/Task.cpp:647</code>），在 Flink 算子线程上同步执行。</p>
+</details>
+
+<p><a href="../07-exec-engine.html#s3">链回原章 7.3 核心概念</a> · <a href="../07-exec-engine.html#s5">7.5 关键流程</a> · <a href="../07-exec-engine.html#s9">7.9 常见陷阱</a> · <a href="../class-diagrams/velox-kernel-ch07-exec-engine.html">第 7 章类图</a></p>
+<p class="meta">上一张：<a href="card-06.html">第 6 章</a> · 下一张：<a href="card-08.html">第 8 章 内存管理与溢写/仲裁</a></p>
+
+</main>
+<script src="../assets/app.js"></script>
+</body>
+</html>
