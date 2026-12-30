@@ -1,49 +1,55 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 470" role="img" aria-label="同一逻辑列的 FLAT、CONSTANT、DICTIONARY、SEQUENCE、BIASED 编码内存布局示意" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
-  <rect x="0" y="0" width="980" height="470" fill="#ffffff"/>
-  <text x="12" y="24" font-size="14" font-weight="700" fill="#1f2937">逻辑列（4 行）：[10, NULL, 30, 30]　　nulls 位图：1 0 1 1（置 1 表示非 null）</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 490" role="img" aria-label="向量编码内存布局示意：示例 1 的逻辑列 [10, NULL, 30, 30] 仅由 FLAT 表示；示例 2 为 CONSTANT、DICTIONARY、SEQUENCE、BIASED 各自的独立示例" font-family="-apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <rect x="0" y="0" width="980" height="490" fill="#ffffff"/>
 
-  <text x="12" y="78" font-size="13" font-weight="700" fill="#4338ca">FLAT</text>
-  <text x="100" y="58" font-size="12" fill="#64748b">values_</text>
-  <rect x="100" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="128" y="83" font-size="13" fill="#1f2937">10</text>
-  <rect x="175" y="62" width="70" height="32" fill="#fee2e2" stroke="#181818"/><text x="203" y="83" font-size="13" fill="#1f2937">—</text>
-  <rect x="250" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="278" y="83" font-size="13" fill="#1f2937">30</text>
-  <rect x="325" y="62" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="353" y="83" font-size="13" fill="#1f2937">30</text>
-  <text x="420" y="58" font-size="12" fill="#64748b">nulls_</text>
-  <rect x="420" y="62" width="150" height="32" fill="#f8fafc" stroke="#181818"/><text x="432" y="83" font-size="13" fill="#1f2937">1　0　1　1</text>
+  <rect x="10" y="10" width="960" height="126" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="24" y="34" font-size="14" font-weight="700" fill="#1f2937">示例 1：逻辑列 [10, NULL, 30, 30] —— 只有 FLAT 直接表示这一列</text>
+  <text x="24" y="54" font-size="12" fill="#64748b">null 位图：1 0 1 1（置 1 表示非 null；common/base/Nulls.h:26）</text>
+  <text x="24" y="90" font-size="13" font-weight="700" fill="#4338ca">FLAT</text>
+  <text x="110" y="72" font-size="12" fill="#64748b">values_</text>
+  <rect x="110" y="76" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="138" y="97" font-size="13" fill="#1f2937">10</text>
+  <rect x="185" y="76" width="70" height="32" fill="#fee2e2" stroke="#181818"/><text x="213" y="97" font-size="13" fill="#1f2937">—</text>
+  <rect x="260" y="76" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="288" y="97" font-size="13" fill="#1f2937">30</text>
+  <rect x="335" y="76" width="70" height="32" fill="#eef2ff" stroke="#181818"/><text x="363" y="97" font-size="13" fill="#1f2937">30</text>
+  <text x="430" y="72" font-size="12" fill="#64748b">nulls_</text>
+  <rect x="430" y="76" width="150" height="32" fill="#f8fafc" stroke="#181818"/><text x="442" y="97" font-size="13" fill="#1f2937">1　0　1　1</text>
+  <text x="610" y="97" font-size="12" fill="#64748b">逻辑列：[10, NULL, 30, 30]</text>
 
-  <text x="12" y="154" font-size="13" font-weight="700" fill="#4338ca">CONSTANT</text>
-  <rect x="100" y="138" width="110" height="32" fill="#eef2ff" stroke="#181818"/><text x="140" y="159" font-size="13" fill="#1f2937">30</text>
-  <text x="226" y="159" font-size="12" fill="#64748b">整列同值；示例为 [30,30,30,30]（无 null）</text>
+  <text x="24" y="166" font-size="14" font-weight="700" fill="#1f2937">示例 2：其他四种编码各自的示例（与示例 1 的 [10, NULL, 30, 30] 无关）</text>
 
-  <text x="12" y="230" font-size="13" font-weight="700" fill="#4338ca">DICTIONARY</text>
-  <text x="100" y="210" font-size="12" fill="#64748b">基向量</text>
-  <rect x="100" y="214" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="124" y="235" font-size="13" fill="#1f2937">10</text>
-  <rect x="167" y="214" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="191" y="235" font-size="13" fill="#1f2937">30</text>
-  <text x="252" y="210" font-size="12" fill="#64748b">indices_</text>
-  <rect x="252" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="266" y="235" font-size="13" fill="#1f2937">0</text>
-  <rect x="294" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="308" y="235" font-size="13" fill="#1f2937">1</text>
-  <rect x="336" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="350" y="235" font-size="13" fill="#1f2937">1</text>
-  <rect x="378" y="214" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="392" y="235" font-size="13" fill="#1f2937">1</text>
-  <text x="440" y="235" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
+  <text x="24" y="208" font-size="13" font-weight="700" fill="#4338ca">CONSTANT</text>
+  <rect x="110" y="190" width="110" height="32" fill="#eef2ff" stroke="#181818"/><text x="150" y="211" font-size="13" fill="#1f2937">30</text>
+  <text x="240" y="211" font-size="12" fill="#334155">逻辑列：[30, 30, 30, 30]（整列同值，无 NULL）</text>
 
-  <text x="12" y="306" font-size="13" font-weight="700" fill="#4338ca">SEQUENCE</text>
-  <text x="100" y="286" font-size="12" fill="#64748b">values</text>
-  <rect x="100" y="290" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="124" y="311" font-size="13" fill="#1f2937">10</text>
-  <rect x="167" y="290" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="191" y="311" font-size="13" fill="#1f2937">30</text>
-  <text x="252" y="286" font-size="12" fill="#64748b">sequenceLengths_</text>
-  <rect x="252" y="290" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="266" y="311" font-size="13" fill="#1f2937">1</text>
-  <rect x="294" y="290" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="308" y="311" font-size="13" fill="#1f2937">3</text>
-  <text x="360" y="311" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
+  <text x="24" y="268" font-size="13" font-weight="700" fill="#4338ca">DICTIONARY</text>
+  <text x="110" y="248" font-size="11" fill="#64748b">基向量</text>
+  <rect x="110" y="252" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="134" y="273" font-size="13" fill="#1f2937">10</text>
+  <rect x="177" y="252" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="201" y="273" font-size="13" fill="#1f2937">30</text>
+  <text x="262" y="248" font-size="11" fill="#64748b">indices_</text>
+  <rect x="262" y="252" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="276" y="273" font-size="13" fill="#1f2937">0</text>
+  <rect x="304" y="252" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="318" y="273" font-size="13" fill="#1f2937">1</text>
+  <rect x="346" y="252" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="360" y="273" font-size="13" fill="#1f2937">1</text>
+  <rect x="388" y="252" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="402" y="273" font-size="13" fill="#1f2937">1</text>
+  <text x="450" y="273" font-size="12" fill="#166534">→ 逻辑列：[10, 30, 30, 30]</text>
 
-  <text x="12" y="382" font-size="13" font-weight="700" fill="#4338ca">BIASED</text>
-  <rect x="100" y="366" width="96" height="32" fill="#f8fafc" stroke="#181818"/><text x="112" y="387" font-size="13" fill="#1f2937">bias = 10</text>
-  <text x="212" y="362" font-size="12" fill="#64748b">values（窄整型）</text>
-  <rect x="212" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="226" y="387" font-size="13" fill="#1f2937">0</text>
-  <rect x="264" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="278" y="387" font-size="13" fill="#1f2937">20</text>
-  <rect x="316" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="330" y="387" font-size="13" fill="#1f2937">20</text>
-  <rect x="368" y="366" width="52" height="32" fill="#f8fafc" stroke="#181818"/><text x="382" y="387" font-size="13" fill="#1f2937">20</text>
-  <text x="440" y="387" font-size="13" fill="#166534">→ 10, 30, 30, 30</text>
+  <text x="24" y="328" font-size="13" font-weight="700" fill="#4338ca">SEQUENCE</text>
+  <text x="110" y="308" font-size="11" fill="#64748b">values</text>
+  <rect x="110" y="312" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="134" y="333" font-size="13" fill="#1f2937">10</text>
+  <rect x="177" y="312" width="62" height="32" fill="#eef2ff" stroke="#181818"/><text x="201" y="333" font-size="13" fill="#1f2937">30</text>
+  <text x="262" y="308" font-size="11" fill="#64748b">sequenceLengths_</text>
+  <rect x="262" y="312" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="276" y="333" font-size="13" fill="#1f2937">1</text>
+  <rect x="304" y="312" width="42" height="32" fill="#f8fafc" stroke="#181818"/><text x="318" y="333" font-size="13" fill="#1f2937">3</text>
+  <text x="366" y="333" font-size="12" fill="#166534">→ 逻辑列：[10, 30, 30, 30]</text>
 
-  <text x="12" y="446" font-size="12" fill="#64748b">示意，非字节级精确。DICTIONARY / SEQUENCE / BIASED 都是包装编码，经 valueVector() 指向基向量（vector/BaseVector.h:700）；null 位图约定见 common/base/Nulls.h:26。</text>
+  <text x="24" y="388" font-size="13" font-weight="700" fill="#4338ca">BIASED</text>
+  <rect x="110" y="372" width="96" height="32" fill="#f8fafc" stroke="#181818"/><text x="122" y="393" font-size="13" fill="#1f2937">bias = 10</text>
+  <text x="222" y="368" font-size="11" fill="#64748b">values（窄整型）</text>
+  <rect x="222" y="372" width="50" height="32" fill="#f8fafc" stroke="#181818"/><text x="237" y="393" font-size="13" fill="#1f2937">0</text>
+  <rect x="274" y="372" width="50" height="32" fill="#f8fafc" stroke="#181818"/><text x="286" y="393" font-size="13" fill="#1f2937">20</text>
+  <rect x="326" y="372" width="50" height="32" fill="#f8fafc" stroke="#181818"/><text x="338" y="393" font-size="13" fill="#1f2937">20</text>
+  <rect x="378" y="372" width="50" height="32" fill="#f8fafc" stroke="#181818"/><text x="390" y="393" font-size="13" fill="#1f2937">20</text>
+  <text x="450" y="393" font-size="12" fill="#166534">→ 逻辑列：[10, 30, 30, 30]</text>
+
+  <text x="24" y="442" font-size="12" fill="#64748b">示意，非字节级精确。DICTIONARY / SEQUENCE / BIASED 是包装编码，经 valueVector() 指向基向量（vector/BaseVector.h:700）。</text>
+  <text x="24" y="462" font-size="12" fill="#64748b">示例 2 的四行是各自独立的编码示例，不共享示例 1 的取值；CONSTANT 只能表示整列同值（不能表示含 NULL 的任意列）。</text>
 </svg>
